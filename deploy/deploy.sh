@@ -62,10 +62,24 @@ if [ -n "$client_id" ]; then
     --query Parameter.Value --output text | openssl rsa -pubout 2>/dev/null)"
 fi
 
+# Where the server keeps built cells, for CloudFront to read them there: the same code's answer, for the OSM source
+# the function will have (this run's CELLGEN_OSM_S3, else the stack's sticky one).
+osm="${CELLGEN_OSM_S3-$(aws cloudformation describe-stacks --stack-name koldenworld \
+  --query "Stacks[0].Parameters[?ParameterKey=='OsmSource'].ParameterValue" --output text 2>/dev/null || true)}"
+[ "$osm" != None ] || osm=""
+cells="$(CELLGEN_OSM_S3="$osm" cargo run --quiet --manifest-path crates/cellgen/Cargo.toml -- cells)"
+bucket="$(aws cloudformation describe-stacks --stack-name koldenworld \
+  --query "Stacks[0].Parameters[?ParameterKey=='Bucket'].ParameterValue" --output text 2>/dev/null || true)"
+case "$cells" in
+  "s3://${bucket:-koldenworld-data-2}/"*) ;;
+  *) echo "built cells at $cells, outside the stack's bucket" >&2; exit 1 ;;
+esac
+echo "built cells in $cells"
+
 echo "function and distribution${cert:+ (with the domain)}${client_id:+ (with sign-in)}"
 aws cloudformation deploy --stack-name koldenworld --template-file deploy/app.yml \
   --parameter-overrides "ImageUri=$repo:$tag" "CertificateArn=$cert" \
-    "GoogleClientId=$client_id" "CloudFrontPublicKey=$public_key" \
+    "GoogleClientId=$client_id" "CloudFrontPublicKey=$public_key" "CellsPath=/${cells#s3://*/}" \
     ${CELLGEN_OSM_S3+"OsmSource=$CELLGEN_OSM_S3"} \
   --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset
 

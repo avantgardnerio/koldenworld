@@ -56,7 +56,9 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
-  cellgen players [<address>]                   players, most recent first, with where they've been seen (only those
+  cellgen cells                                 where the server keeps built cells (S3 URL; CELLGEN_OSM_S3 and
+                                                CELLGEN_CELLS_S3 as for serve): deploy.sh points CloudFront there
+  cellgen players [<address>]                players, most recent first, with where they've been seen (only those
                                                 seen from <address>, an address from the logs); DSQL_ENDPOINT
   cellgen ban <email> | unban <email>          bans a player (out within the hour) or lets them back; DSQL_ENDPOINT
   cellgen migrate <DSQL endpoint> <role ARN>    the database's migrations, as admin (db.rs); the server's role mapped
@@ -377,6 +379,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let host = value("--host")?.map_or("127.0.0.1", String::as_str);
             serve::serve(host, port, value("--static")?.map(PathBuf::from))
+        }
+        Some("cells") => {
+            println!("{}", serve::cells());
+            Ok(())
         }
         Some(command @ ("players" | "ban" | "unban")) => {
             let endpoint =

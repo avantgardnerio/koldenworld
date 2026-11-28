@@ -83,14 +83,23 @@ pub async fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
         .map_err(|e| e.to_string())?
 }
 
-/// Writes an object (whole: a reader sees the old one or the new one, never part).
-pub async fn put(url: &str, bytes: Vec<u8>, content_type: &str) -> Result<(), String> {
+/// Writes an object (whole: a reader sees the old one or the new one, never part), with the headers S3 will answer
+/// with when it's read straight from the bucket (by CloudFront): its type, and optionally encoding and Cache-Control.
+pub async fn put(
+    url: &str,
+    bytes: Vec<u8>,
+    content_type: &str,
+    content_encoding: Option<&str>,
+    cache_control: Option<&str>,
+) -> Result<(), String> {
     let (bucket, key) = split(url).ok_or(format!("{url} isn't an s3://bucket/key URL"))?;
     let request = CLIENT
         .put_object()
         .bucket(bucket)
         .key(key)
         .content_type(content_type)
+        .set_content_encoding(content_encoding.map(Into::into))
+        .set_cache_control(cache_control.map(Into::into))
         .body(bytes.into());
     RUNTIME
         .spawn(async move { request.send().await.map(|_| ()) })

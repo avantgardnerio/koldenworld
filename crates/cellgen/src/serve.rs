@@ -1,11 +1,14 @@
 //! The game's server, the one thing deployed (the container): with --static, the viewer's release build (vite build)
 //! at /, and the cells: GET /ground/<token>/ground.arrow, ground_triangles.arrow and terrain.arrow (and a coarse tile's
 //! buildings.arrow and buildings_triangles.arrow massing, a fine cell's buildings.arrow, pois.arrow, nodes.arrow and
-//! edges.arrow). Built cells live in S3, shared by every instance: cells/<data>/<format>/<token>/<table>.arrow under
+//! edges.arrow). Built cells live in S3, shared by every instance: <data>/<format>/ground/<token>/<table>.arrow under
 //! CELLGEN_CELLS_S3 (default CELLS_S3), where <data> names the OSM cell files they're built from and <format> the
-//! tables' versions, so neither new data nor a new format serves stale cells. On a miss the cell is built (its inputs
-//! from the cell files and elevation data, Inputs::from_files, then cell::build, on Tokio's blocking pool), every table
-//! written to S3, and the one asked for answered. Requests here for a cell being built wait for that one build.
+//! tables' versions, so neither new data nor a new format serves stale cells. Each is stored gzipped (Content-Encoding:
+//! gzip) and answered as stored: the browser unzips it. The path after <format> is the request's, so CloudFront reads
+//! built cells straight from the bucket (deploy/app.yml, `cellgen cells` tells it where) and comes here only on a
+//! miss. On a miss the cell is built (its inputs from the cell files and elevation data, Inputs::from_files, then
+//! cell::build, on Tokio's blocking pool), every table written to S3, and the one asked for answered. Requests here
+//! for a cell being built wait for that one build.
 //! GET /aircraft?lat=&lon=&nm= answers with live air traffic around a point (aircraft.rs).
 //! With sign-in configured (auth.rs, at /auth/), cells and air traffic are for signed-in players only.
 
@@ -35,6 +38,8 @@ const TABLES: [&str; 8] = [
 /// Where built cells go, unless CELLGEN_CELLS_S3 says otherwise.
 const CELLS_S3: &str = "s3://koldenworld-data-2/cells";
 const ARROW: &str = "application/vnd.apache.arrow.file";
+/// Browsers keep nothing on disk; CloudFront keeps copies anyway, by its cache policy.
+const CACHE_CONTROL: &str = "no-store";
 
 struct App {
     cells: String,      // s3://…/cells/<data>/<format>: where this server's built cells are
@@ -51,17 +56,8 @@ pub fn serve(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let aircraft = Aircraft::new()?;
     tokio::runtime::Runtime::new()?.block_on(async {
-        let cells = format!(
-            "{}/{}/g{}-r{}-b{}",
-            std::env::var("CELLGEN_CELLS_S3")
-                .unwrap_or_else(|_| CELLS_S3.into())
-                .trim_end_matches('/'),
-            crate::local::source_name(),
-            cell::GROUND_VERSION,
-            crate::road_table::ROAD_GRAPH_VERSION,
-            crate::building_table::BUILDINGS_VERSION
-        );
-        println!("built cells in {cells}/<token>/");
+        let cells = cells();
+        println!("built cells in {cells}/ground/<token>/");
         let auth = Auth::from_env().await.map_err(std::io::Error::other)?;
         println!(
             "{}",
@@ -96,6 +92,20 @@ pub fn serve(
         axum::serve(listener, router).await
     })?;
     Ok(())
+}
+
+/// Where this server's built cells are: s3://…/cells/<data>/<format> (see the module's notes).
+pub fn cells() -> String {
+    format!(
+        "{}/{}/g{}-r{}-b{}",
+        std::env::var("CELLGEN_CELLS_S3")
+            .unwrap_or_else(|_| CELLS_S3.into())
+            .trim_end_matches('/'),
+        crate::local::source_name(),
+        cell::GROUND_VERSION,
+        crate::road_table::ROAD_GRAPH_VERSION,
+        crate::building_table::BUILDINGS_VERSION
+    )
 }
 
 /// One line per request (stdout: CloudWatch on Lambda): status, time taken, method, path and query, and who asked:
@@ -220,12 +230,14 @@ async fn table(
     if !has {
         return (StatusCode::NOT_FOUND, "no such table at this level\n").into_response();
     }
-    let url = format!("{}/{token}/{table}", app.cells);
+    let url = format!("{}/ground/{token}/{table}", app.cells);
+    // Gzipped bytes, as stored.
     let found = |bytes: Vec<u8>| {
         (
             [
                 (header::CONTENT_TYPE, ARROW),
-                (header::CACHE_CONTROL, "no-store"),
+                (header::CONTENT_ENCODING, "gzip"),
+                (header::CACHE_CONTROL, CACHE_CONTROL),
                 (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
             ],
             bytes,
@@ -295,15 +307,20 @@ async fn build(app: Arc<App>, c: Cell) -> Result<HashMap<&'static str, Vec<u8>>,
             tables.insert("buildings.arrow", v);
             tables.insert("buildings_triangles.arrow", t);
         }
+        for bytes in tables.values_mut() {
+            *bytes = gzip(bytes)?;
+        }
         Ok((tables, built.log))
     })
     .await??;
     let built = started.elapsed();
     let mut puts = tokio::task::JoinSet::new();
     for (name, bytes) in &tables {
-        let url = format!("{}/{token}/{name}", app.cells);
+        let url = format!("{}/ground/{token}/{name}", app.cells);
         let bytes = bytes.clone();
-        puts.spawn(async move { s3::put(&url, bytes, ARROW).await });
+        puts.spawn(
+            async move { s3::put(&url, bytes, ARROW, Some("gzip"), Some(CACHE_CONTROL)).await },
+        );
     }
     while let Some(put) = puts.join_next().await {
         put??;
@@ -316,4 +333,12 @@ async fn build(app: Arc<App>, c: Cell) -> Result<HashMap<&'static str, Vec<u8>>,
         println!("  {line}");
     }
     Ok(tables)
+}
+
+/// A table gzipped, as stored and served.
+fn gzip(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(bytes)?;
+    z.finish()
 }

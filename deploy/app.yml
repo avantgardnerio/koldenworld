@@ -47,6 +47,11 @@ Parameters:
     Description: The OSM cell files cells are built from (CELLGEN_OSM_S3), e.g. a splitter run's
       s3://koldenworld-data-2/osm/planet-261116/runs/<run>/raw; empty is cellgen's default (the planet).
 
+  CellsPath:
+    Type: String
+    Description: Where in Bucket the server keeps built cells, e.g. /cells/<data>/<format> (`cellgen cells`, without
+      s3://<bucket>); CloudFront reads /ground/<token>/<table> from there before asking the function.
+
 Conditions:
   HasOsmSource: !Not [!Equals [!Ref OsmSource, ""]]
   HasDomain: !Not [!Equals [!Ref CertificateArn, ""]]
@@ -152,6 +157,9 @@ Resources:
       ReservedConcurrentExecutions: !If [HasAuth, 20, 5]
       Environment:
         Variables:
+          # Streamed, not buffered: a buffered reply is capped at 6 MB after base64, and dense cities' coarse
+          # massing (buildings.arrow) runs 5–8 MB.
+          AWS_LWA_INVOKE_MODE: response_stream
           CELLGEN_OSM_S3: !If [HasOsmSource, !Ref OsmSource, !Ref AWS::NoValue]
           AUTH_ORIGIN: !If [HasAuth, !If [HasDomain, !Sub "https://${Domain}", !Ref AWS::NoValue], !Ref AWS::NoValue]
           AUTH_AT_EDGE: !If [HasAuth, "1", !Ref AWS::NoValue]
@@ -166,6 +174,7 @@ Resources:
     Properties:
       TargetFunctionArn: !Ref Function
       AuthType: AWS_IAM
+      InvokeMode: RESPONSE_STREAM
 
   # Only this distribution may call the URL: invoking through the URL, and invoking the function (only via the URL).
   CloudFrontUrl:
@@ -210,6 +219,30 @@ Resources:
         OriginAccessControlOriginType: lambda
         SigningBehavior: always
         SigningProtocol: sigv4
+
+  # Built cells straight from the bucket: only this distribution may read them, and only them.
+  CellsAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: koldenworld-cells
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  CellsRead:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub arn:aws:s3:::${Bucket}/cells/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
   # The server answers no-store (so browsers keep nothing on disk); CloudFront keeps copies anyway, by these TTLs.
   # Cells don't change for a version, and a deploy clears the cache.
@@ -272,6 +305,22 @@ Resources:
               OriginSSLProtocols: [TLSv1.2]
               # The most CloudFront allows without a quota increase: a cold cell takes seconds, not this.
               OriginReadTimeout: 60
+          # Built cells, stored gzipped by the server: /ground/<token>/<table> is <CellsPath>/ground/<token>/<table>.
+          - Id: cells
+            DomainName: !Sub ${Bucket}.s3.${AWS::Region}.amazonaws.com
+            OriginPath: !Ref CellsPath
+            OriginAccessControlId: !GetAtt CellsAccess.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        # A cell not built yet (S3 answers 403: CloudFront may not list) goes to the function, which builds it.
+        OriginGroups:
+          Quantity: 1
+          Items:
+            - Id: cells-or-build
+              FailoverCriteria:
+                StatusCodes: { Quantity: 6, Items: [403, 404, 500, 502, 503, 504] }
+              Members:
+                Quantity: 2
+                Items: [{ OriginId: cells }, { OriginId: lambda }]
         DefaultCacheBehavior:
           # The viewer's files: CloudFront's managed CachingOptimized (a day without headers; a deploy clears it).
           TargetOriginId: lambda
@@ -284,7 +333,7 @@ Resources:
           OriginRequestPolicyId: acba4595-bd28-49b8-b9fe-13317c0390fa
         CacheBehaviors:
           - PathPattern: /ground/*
-            TargetOriginId: lambda
+            TargetOriginId: cells-or-build
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD]
             Compress: true
