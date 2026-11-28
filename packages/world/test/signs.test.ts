@@ -14,20 +14,21 @@ describe("streetSigns", () => {
       road(2, [4, 2, 5], [[0, -100], [0, 0], [0, 100]], "North Lincoln Street"),
     ], enuProjection(frame));
     const signs = streetSigns(g, () => true);
-    expect(signs).toHaveLength(1);
-    const [s] = signs, d = edgeHalfWidth(g, 0) + SIGN_SETBACK;
-    expect(s!.x).toBeCloseTo(d, 3);
-    expect(s!.y).toBeCloseTo(-d, 3);
-    expect(s!.blades.map((b) => b.text).sort()).toEqual(["E 7th Ave", "N Lincoln St"]);
+    expect(signs.count).toBe(1);
+    const d = edgeHalfWidth(g, 0) + SIGN_SETBACK;
+    expect(signs.x[0]).toBeCloseTo(d, 3);
+    expect(signs.y[0]).toBeCloseTo(-d, 3);
+    expect([...signs.text].map((t) => signs.texts[t]).sort()).toEqual(["E 7th Ave", "N Lincoln St"]);
+    expect(signs.gone[0]).toBe(0);
   });
 
   it("skips plain joints, unnamed streets, one street's own junctions, and intersections it doesn't own", () => {
     const cross = (a: string | null, b: string | null) => buildRoadGraph([
       road(1, [1, 2, 3], [[-100, 0], [0, 0], [100, 0]], a), road(2, [4, 2, 5], [[0, -100], [0, 0], [0, 100]], b),
     ], enuProjection(frame));
-    expect(streetSigns(cross(null, null), () => true)).toHaveLength(0);
-    expect(streetSigns(cross("Colfax", "Colfax"), () => true)).toHaveLength(0);
-    expect(streetSigns(cross("Colfax", "Speer"), () => false)).toHaveLength(0);
+    expect(streetSigns(cross(null, null), () => true).count).toBe(0);
+    expect(streetSigns(cross("Colfax", "Colfax"), () => true).count).toBe(0);
+    expect(streetSigns(cross("Colfax", "Speer"), () => false).count).toBe(0);
   });
 
   it("abbreviates like US street signs", () => {

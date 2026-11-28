@@ -4,13 +4,18 @@
 // distinct color and text drawn into one canvas atlas; lit and fogged like the
 // buildings. Holds GPU handles only.
 
-import { SIGN, type BusinessSign, type StreetSign } from "@game/world";
+import { SIGN, type BusinessSign, type StreetSigns } from "@game/world";
 import { businessColor } from "./style.ts";
 import type { Frame } from "./flat-layer.ts";
 
 const POLE = { height: 3.0, half: 0.04 };
 const BLADE = { length: 0.95, height: 0.2, half: 0.012, at: [2.85, 2.6] };  // heights of the two blades' centers
-const SLOT = { w: 256, h: 48 }, COLS = 8, MAX_ROWS = 85;  // atlas: COLS × rows slots, one per color and text
+/**
+ * A carried sign: where the hands hold its pole (m: right, ahead, up from the feet), how far up it, and its tilt; how
+ * far a swing sweeps it around (radians, counterclockwise from above: from behind the right shoulder to the left).
+ */
+const CARRY = { hands: [0.05, 0.3, 1.15], grip: 0.8, dir: [0.25, -0.55, 0.8], sweep: 3.8 };
+const SLOT ={ w: 256, h: 48 }, COLS = 8, MAX_ROWS = 85;  // atlas: COLS × rows slots, one per color and text
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
@@ -81,21 +86,70 @@ export interface TextBox {
 
 const GREEN = "#1f6b3a";
 
-/** Street signs as boxes: a gray pole, and green blades with white names. */
-export function streetSignBoxes(signs: StreetSign[]): TextBox[] {
+/** Street signs (those not gone) as boxes: a gray pole, and green blades with white names. */
+export function streetSignBoxes(s: StreetSigns): TextBox[] {
   const up = [0, 0, 1], boxes: TextBox[] = [];
-  for (const s of signs) {
-    boxes.push({ center: [s.x, s.y, s.z + POLE.height / 2], axes: [[1, 0, 0], [0, 1, 0], up], half: [POLE.half, POLE.half, POLE.height / 2], color: "#8d9096" });
-    s.blades.forEach((b, i) => {
-      const along = [Math.cos(b.dir), Math.sin(b.dir), 0], across = [-Math.sin(b.dir), Math.cos(b.dir), 0];
+  for (let k = 0; k < s.count; k++) {
+    if (s.gone[k]) continue;
+    const [x, y, z] = [s.x[k]!, s.y[k]!, s.z[k]!];
+    boxes.push({ center: [x, y, z + POLE.height / 2], axes: [[1, 0, 0], [0, 1, 0], up], half: [POLE.half, POLE.half, POLE.height / 2], color: "#8d9096" });
+    for (let i = 0; i < 2; i++) {
+      const dir = s.dir[2 * k + i]!, along = [Math.cos(dir), Math.sin(dir), 0], across = [-Math.sin(dir), Math.cos(dir), 0];
       boxes.push({
-        center: [s.x + along[0]! * BLADE.length / 2, s.y + along[1]! * BLADE.length / 2, s.z + BLADE.at[i]!],
+        center: [x + along[0]! * BLADE.length / 2, y + along[1]! * BLADE.length / 2, z + BLADE.at[i]!],
         axes: [along, across, up], half: [BLADE.length / 2, BLADE.half, BLADE.height / 2],
-        color: GREEN, text: b.text, textColor: "#ffffff", border: "#ffffff", faces: "both",
+        color: GREEN, text: s.texts[s.text[2 * k + i]!], textColor: "#ffffff", border: "#ffffff", faces: "both",
       });
-    });
+    }
   }
   return boxes;
+}
+
+/**
+ * A yanked street sign as boxes, in the arms of whoever carries it (their frame: x to their right, y ahead, z up, from
+ * their feet): its pole through their hands (patrol ready's grip) CARRY.grip m up from its foot, back over the right
+ * shoulder, its blades (texts, the first higher) at its top.
+ */
+export function carriedSignBoxes(texts: readonly [string, string]): TextBox[] {
+  const n = Math.hypot(...CARRY.dir), d = CARRY.dir.map((v) => v / n);
+  // Across the pole: a level-ish axis, and the one across both.
+  const a0 = [0, d[2]!, -d[1]!], an = Math.hypot(...a0), a = a0.map((v) => v / an);
+  const b = [d[1]! * a[2]! - d[2]! * a[1]!, d[2]! * a[0]! - d[0]! * a[2]!, d[0]! * a[1]! - d[1]! * a[0]!];
+  const at = (t: number) => CARRY.hands.map((v, i) => v + d[i]! * (t - CARRY.grip));
+  const boxes: TextBox[] = [{ center: at(POLE.height / 2), axes: [a, b, d], half: [POLE.half, POLE.half, POLE.height / 2], color: "#8d9096" }];
+  [a, b].forEach((along, i) => {
+    const across = i === 0 ? b : a;
+    boxes.push({
+      center: at(BLADE.at[i]!).map((v, k) => v + along[k]! * BLADE.length / 2),
+      axes: [along, across, d], half: [BLADE.length / 2, BLADE.half, BLADE.height / 2],
+      color: GREEN, text: texts[i], textColor: "#ffffff", border: "#ffffff", faces: "both",
+    });
+  });
+  return boxes;
+}
+
+/**
+ * A carried sign, `p` of the way through a swing (0 at rest, 1 swung through): turned about the hands, its pole first
+ * lowered toward level (all the way halfway), and swept around from over the right shoulder, across the front, to the
+ * left. In the carrier's frame: the turn (3×3, column-major) into `rot`, and the shift after it (so the hands stay put)
+ * into `shift`.
+ */
+export function swingCarried(p: number, rot: Float32Array, shift: Float32Array): void {
+  const n = Math.hypot(...CARRY.dir), d = CARRY.dir.map((v) => v / n);
+  // Lowering: about the level axis across the pole (d × up), by its elevation at most.
+  const kn = Math.hypot(d[1]!, d[0]!), k = [d[1]! / kn, -d[0]! / kn, 0];
+  const phi = -Math.asin(d[2]!) * Math.sin(Math.PI * p), theta = CARRY.sweep * p;
+  const [cf, sf, ct, st] = [Math.cos(phi), Math.sin(phi), Math.cos(theta), Math.sin(theta)];
+  const turn = (v: number[]) => {
+    // Rodrigues about k, then about up.
+    const kv = k[0]! * v[0]! + k[1]! * v[1]! + k[2]! * v[2]!;
+    const kx = [k[1]! * v[2]! - k[2]! * v[1]!, k[2]! * v[0]! - k[0]! * v[2]!, k[0]! * v[1]! - k[1]! * v[0]!];
+    const w = v.map((x, i) => x * cf + kx[i]! * sf + k[i]! * kv * (1 - cf));
+    return [w[0]! * ct - w[1]! * st, w[0]! * st + w[1]! * ct, w[2]!];
+  };
+  rot.set([...turn([1, 0, 0]), ...turn([0, 1, 0]), ...turn([0, 0, 1])]);
+  const h = turn(CARRY.hands);
+  shift.set(CARRY.hands.map((v, i) => v - h[i]!));
 }
 
 /** Business signs as boxes: a panel on the wall in its business's color, its name in white on the front. */

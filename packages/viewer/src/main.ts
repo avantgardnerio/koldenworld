@@ -33,7 +33,7 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, readGlb, VEHICLE_MODELS, VEHICLE_SCALE, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  type CellFiles, type CellId, type CellTerrain, type Frame as CellFrame, type Vec3,
+  ACTIONS, type CellFiles, type CellId, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
@@ -58,7 +58,7 @@ import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, typ
 import { attachInput, isIdle } from "./input.ts";
 import { forgetPlace, lastPlace, pickPlace, rememberPlace } from "./place-picker.ts";
 import { attachPlaceSearch } from "./place-search.ts";
-import { businessSignBoxes, createSignLayer, streetSignBoxes, type SignLayer } from "./sign-layer.ts";
+import { businessSignBoxes, carriedSignBoxes, createSignLayer, streetSignBoxes, swingCarried, type SignLayer, type TextBox } from "./sign-layer.ts";
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
@@ -134,6 +134,8 @@ const CAR_DISTANCE = 1500;
 const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
 const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
+/** m from their feet to a thing's foot within which they can do something to it (a click). */
+const REACH = 1.5;
 /** Cells within this distance (m) get people on their sidewalks; beyond 1.3× it they lose them. */
 const PEOPLE_DISTANCE = 800;
 
@@ -241,8 +243,10 @@ interface CellGpu {
   traffic?: TrafficCell;  // this cell's roads in the traffic sim
   graph?: FlatLayer;
   buildings?: SolidLayer;
-  signs?: SignLayer;
-  doors?: Doors;         // a fine cell's businesses' doors, drawn as props in their doorways
+  streetSigns?: StreetSigns;  // the street name signs, gone or not
+  shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
+  signs?: SignLayer;          // drawn: those not gone, and the business signs
+  doors?: Doors;        // a fine cell's businesses' doors, drawn as props in their doorways
   doorOpen?: Float32Array;  // per door: how far open, 0 (shut) .. 1 (slid aside into the wall)
   shopUnits?: Units;        // each door's share of its building, inside
   unitLayouts?: { layout: Layout; kind: string }[];  // per unit: how it's furnished, by its business's kind
@@ -334,6 +338,10 @@ async function start(): Promise<void> {
     // Businesses: shopfronts on their buildings' ground floors, and a sign each.
     const shops = businessSigns(c.buildings, c.pois);
     const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors);
+    const signTable = streetSigns(c.graph, (x, y) => {
+      const [lon, lat] = enuUnprojection(frame)(x, y);
+      return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;
+    });
     // Owned objects reach past the cell's edge; roads by up to half their width beyond their centerlines.
     const flat = Math.max(groundReach, reach(c.graph.points, 2) + 20, reach(c.buildings.points, 2));
     for (let i = 0; i < c.buildings.count; i++) z1 = Math.max(z1, c.buildings.base[i]! + c.buildings.height[i]!);
@@ -361,13 +369,8 @@ async function start(): Promise<void> {
         : peopleView.add(traffic.add(c.graph, placeVehicles(c.graph, seed), model), seed ^ 0x9e3779b9),
       buildings: createSolidLayer(gl!, tris, BUILDING_COLORS_RGB, BUILDING_WINDOWS, PAINTS),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      signs: createSignLayer(gl!, [
-        ...streetSignBoxes(streetSigns(c.graph, (x, y) => {
-          const [lon, lat] = enuUnprojection(frame)(x, y);
-          return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;
-        })),
-        ...businessSignBoxes(shops.signs),
-      ]),
+      streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs),
+      signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
       unitLayouts: Array.from(units.door, (d) => {
@@ -440,6 +443,11 @@ async function start(): Promise<void> {
   // Props: doors in their doorways (as the cars are drawn, a model per kind of prop).
   const propRenderer = createCarRenderer(gl, createCarModels(gl, propMeshes(), new ImageData(new Uint8ClampedArray(PROPS_PALETTE), 16, 1)));
   const propInstances: CarInstances = { data: PROPS.map(() => new Float32Array(6 * 256)), count: PROPS.map(() => 0) };
+  // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
+  // mesh in their frame, and that frame → the view's.
+  let within: { g: CellGpu; sign: number; action: string } | undefined;
+  let carriedSign: SignLayer | undefined;
+  const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
   // People (P): rows of them walking the sidewalks.
   const personRenderer = createPersonRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const personInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
@@ -625,6 +633,19 @@ async function start(): Promise<void> {
     // Shops: their doors (sliding open for someone on foot close by), and the insides of those near the camera.
     propInstances.count.fill(0);
     const walker = foot?.pose(vf).pos;
+    // The street sign within their reach (on foot, hands empty), if any: what a click would do to it.
+    let reachable = REACH;
+    within = undefined;
+    if (walker && foot?.holding === "hands" && !foot.carrying) {
+      for (const g of visible) {
+        const s = g.streetSigns;
+        for (let k = 0; s && k < s.count; k++) {
+          if (s.gone[k]) continue;
+          const at = toView(g.model, s.x[k]!, s.y[k]!, s.z[k]!), d = Math.hypot(at[0] - walker[0], at[1] - walker[1], at[2] - walker[2]);
+          if (d < reachable) [reachable, within] = [d, { g, sign: k, action: ACTIONS.streetSign[0] }];
+        }
+      }
+    }
     for (const g of visible) {
       if (!g.doors || !g.doorOpen || !g.shopUnits || !g.interiors) continue;
       openDoors(g.doors, g.doorOpen, g.model, walker, dt);
@@ -669,6 +690,21 @@ async function start(): Promise<void> {
     if (foot) {
       foot.instance(vf, playerInstances);
       playerRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
+      if (foot.carrying) {
+        // The sign in their arms: its boxes are in their frame (x right, y ahead, z up), so that frame → the view's.
+        if (!carriedSign) carriedSign = createSignLayer(gl, carriedSignBoxes(foot.carrying));
+        const { pos, fwd } = foot.pose(vf), up = [0, 0, 1];
+        const r = [fwd[1] * up[2]! - fwd[2] * up[1]!, fwd[2] * up[0]! - fwd[0] * up[2]!, fwd[0] * up[1]! - fwd[1] * up[0]!];
+        const rn = Math.hypot(r[0]!, r[1]!, r[2]!), [rx, ry, rz] = r.map((v) => v / rn) as Vec3;
+        const u = [ry * fwd[2] - rz * fwd[1], rz * fwd[0] - rx * fwd[2], rx * fwd[1] - ry * fwd[0]];
+        // Swinging, turned about their hands first.
+        swingCarried(foot.swing, carriedTurn, carriedShift);
+        const onto = (v: ArrayLike<number>, o: number): Vec3 =>
+          [0, 1, 2].map((i) => [rx, ry, rz][i]! * v[o]! + fwd[i]! * v[o + 1]! + u[i]! * v[o + 2]!) as Vec3;
+        const [c0, c1, c2, t] = [onto(carriedTurn, 0), onto(carriedTurn, 3), onto(carriedTurn, 6), onto(carriedShift, 0)];
+        carriedModel.set([...c0, 0, ...c1, 0, ...c2, 0, pos[0] + t[0], pos[1] + t[1], pos[2] + t[2], 1]);
+        carriedSign?.draw(f, carriedModel, sun);
+      }
       if (foot.holding === "pistol") pistolRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.holding === "rifle") {
         // Slung; shouldered aiming, patrol ready otherwise.
@@ -745,7 +781,7 @@ async function start(): Promise<void> {
       foot ? undefined
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
       drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
-      foot && (foot.nearCar ? "F: get in" : foot.car ? undefined : "V: fly"),
+      foot && (within ? `Click: ${within.action}` :foot.nearCar ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot),
     );
     const m = (t: number) => (t / 1e6).toFixed(2);
@@ -780,7 +816,18 @@ async function start(): Promise<void> {
       return;
     }
     if (foot) {
-      // On foot: WASD relative to the camera, Shift to run, Space to jump; the mouse turns the camera behind them.
+      // On foot: WASD relative to the camera, Shift to run, Space to jump; the mouse turns the camera behind them. A
+      // click with empty hands does what's in reach: yanks a street sign out, into their arms.
+      if (input.fire && within && foot.holding === "hands" && !foot.carrying) {
+        const { g, sign } = within, s = g.streetSigns!;
+        s.gone[sign] = 1;
+        g.signs?.dispose();
+        g.signs = createSignLayer(gl, [...streetSignBoxes(s), ...(g.shopSigns ?? [])]);
+        foot.carrying = [s.texts[s.text[2 * sign]!]!, s.texts[s.text[2 * sign + 1]!]!];
+        carriedSign?.dispose();
+        carriedSign = within = undefined;
+        input.fire = 0;  // the click that yanked it doesn't swing it too
+      }
       foot.step(input, dt);
       camera = foot.camera();
       render(dt);

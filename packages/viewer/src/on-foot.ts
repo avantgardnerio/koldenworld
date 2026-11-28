@@ -55,6 +55,8 @@ const SHOT_HOLD = 0.3;
  * moves slower and softer than the feet).
  */
 const SWAY = { walk: [0.011, 0.006], run: [0.04, 0.03], air: 1.2, ease: 4, rate: 0.5, follow: 5 } as const;
+/** Swinging a sign: s to swing it through, and back to rest. */
+const SWING = { out: 0.3, back: 0.4 };
 
 export class OnFoot {
   readonly walker: Walker;
@@ -103,6 +105,10 @@ export class OnFoot {
     const aiming = this.aiming;
     // The trigger works only aimed: otherwise the gun stays pointed at the ground.
     if (aiming) for (let k = 0; k < (input.fire ?? 0); k++) if (fire(this.inventory)) this.shoot();
+    // Carrying a sign, a click swings it (once the last swing is over), toward where the camera looks.
+    this.sinceSwing += dt;
+    if (this.carrying && input.fire && this.sinceSwing >= SWING.out + SWING.back) this.sinceSwing = 0;
+    if (this.sinceSwing < SWING.out) this.walker.heading = this.yaw;
     if (aiming && this.sinceShot >= SHOT_HOLD) this.aimPitch = this.pitch;
     // Forward is where the camera looks, level; right is to its right.
     const [fx, fy] = [Math.cos(this.yaw), Math.sin(this.yaw)], [rx, ry] = [fy, -fx];
@@ -147,9 +153,24 @@ export class OnFoot {
     return held(this.inventory);
   }
 
-  /** Takes inventory slot i in hand. */
+  /** A street sign they've yanked out and carry in both hands: its blades' texts. */
+  carrying?: readonly [string, string];
+  private sinceSwing = Infinity;  // s
+
+  /**
+   * How far through a swing of the sign they are: 0 at rest, rising to 1 (swung through, to the left) in SWING.out s,
+   * eased; back to rest in SWING.back.
+   */
+  get swing(): number {
+    const t = this.sinceSwing, ease = (x: number) => x * x * (3 - 2 * x);
+    if (t < SWING.out) return ease(t / SWING.out);
+    if (t < SWING.out + SWING.back) return 1 - ease((t - SWING.out) / SWING.back);
+    return 0;
+  }
+
+  /** Takes inventory slot i in hand (not while their hands are full with a sign). */
   select(i: number): void {
-    select(this.inventory, i);
+    if (!this.carrying) select(this.inventory, i);
   }
 
   /** Reloads the gun in hand. */
@@ -257,9 +278,10 @@ export class OnFoot {
   /** Writes them, walking (and aiming, if they are), into `out` (one instance), in a view frame. */
   instance(view: Frame, out: PersonInstances): void {
     const { pos, fwd } = this.pose(view), w = this.walker;
-    // A gun not aimed: a pistol carried at the side, a rifle in patrol ready; aimed, raised.
+    // A gun not aimed: a pistol carried at the side, a rifle in patrol ready; aimed, raised. A sign: both hands on it.
     const rifle = this.holding === "rifle";
-    const pose = this.aiming ? (rifle ? POSE.aimRifle : POSE.aim) : rifle ? POSE.patrol : heldGun(this.inventory) ? POSE.carry : POSE.upright;
+    const pose = this.aiming ? (rifle ? POSE.aimRifle : POSE.aim) : rifle || this.carrying ? POSE.patrol
+      : heldGun(this.inventory) ? POSE.carry : POSE.upright;
     out.data.set([...pos, ...fwd, w.phase, walkerGait(w), pose, this.aimPitch], 0);
     out.count = 1;
   }

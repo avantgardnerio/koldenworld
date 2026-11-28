@@ -40,7 +40,7 @@ export {
   carveWater, WATER_CARVE,
   type WaterAreaInput, type WaterwayInput,
 } from "./water.ts";
-export { SIGN_SETBACK, signText, streetSigns, type StreetSign } from "./signs.ts";
+export { ACTIONS, SIGN_SETBACK, signText, streetSigns, type StreetSigns } from "./signs.ts";
 export { readGlb, type ModelMesh } from "./glb.ts";
 export {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftKind, aircraftMesh, aircraftMeshes, parseAircraft, tailColor, TAIL_COLORS,
