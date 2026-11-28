@@ -76,12 +76,13 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # The inputs: OSM cell files and elevation.
+              # The inputs: OSM cell files, elevation and the sea.
               - Effect: Allow
                 Action: s3:GetObject
                 Resource:
                   - !Sub arn:aws:s3:::${Bucket}/osm/*
                   - !Sub arn:aws:s3:::${Bucket}/dem/*
+                  - !Sub arn:aws:s3:::${Bucket}/sea/*
               # Built cells: read, and written on a miss.
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject]
