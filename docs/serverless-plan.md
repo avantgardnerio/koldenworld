@@ -16,8 +16,9 @@ Done and committed:
 - **OSM cell files on S3:** the SedonaDB splitter (`../sedona-db`, branch `osm-pbf-reader`) writes
   `coarse=<level-6 token>/{ways,nodes}.parquet` straight to S3. Dense node-location array (`WayNodesExec`) instead
   of two 13 B-row sorts; memory reserved from the pool; KLL-sketched cuts for the final routing (`range_sketch.rs`,
-  from Ballista); `SEDONA_SPILL_COMPRESSION`. Planet 261116 → `s3://koldenworld-data-2/osm/planet-261116/runs/20261127T171143Z-…/raw/` (the Batch job's run;
-  the earlier hand-run `…/raw/`, `cells/` and `shapes/` were deleted 2026-11-27).
+  from Ballista); `SEDONA_SPILL_COMPRESSION`. Planet 261116 → `s3://koldenworld-data-2/osm/planet-261116/runs/20261128T210637Z-…/raw/` (the Batch job's run,
+  with `areas.parquet`; the earlier hand-run `…/raw/`, `cells/` and `shapes/` were deleted 2026-11-27, run
+  `20261127T171143Z-…`'s `raw/` and its built cells 2026-11-28).
 - **cellgen without Postgres** (steps 1a–1c): `local::load_box` reads any box's OSM from the level-6 files it
   touches; `from_extracted` for roads, water, airports, buildings reproduces each Postgres query exactly
   (`boxes.rs`: ST_Intersects, &&, ST_ForcePolygonCCW). The ground server (`cellgen serve`, port 5175) builds every cell
@@ -190,9 +191,10 @@ crate's pure parts to `wasm32`. Not a way to read the data from the browser: the
   one on-demand r6id.8xlarge, NVMe at /scratch) and submits; `deploy/osm-logs.sh <job>` follows it. Each run writes
   `s3://koldenworld-data-2/osm/planet-<date>/runs/<UTC>-<tag>/{raw,report}` (report: plans with metrics, log);
   `CELLGEN_OSM_S3=<run>/raw deploy/deploy.sh` points the game at one. Planet 261116: 26.6 min (95 before spilled
-  channels ended the one-core write), the game on run `20261127T171143Z-…` since.
-- **Relations** (multipolygon lakes, buildings) aren't in the cell files; deliberately deferred (only Lake Dylan
-  looked missing).
+  channels ended the one-core write); 31.3 min with the areas stage (multipolygons, +4 min), the game on run
+  `20261128T210637Z-…` since 2026-11-28.
+- **Relations:** multipolygons are in the cell files since 2026-11-28 (`areas.parquet`: assembled rings, big ones
+  cut into pieces on a 0.05° grid; cellgen loads each piece as a relation). Far tiles still draw no water.
 - **Row-group pruning** in `local.rs` (it reads whole level-6 files; the largest is 2 GB, `coarse=47c7`).
 - A way node's tags are looked up only in its own level-6 cell's `nodes.parquet`.
 
