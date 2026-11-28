@@ -11,7 +11,7 @@
 // - Driving: a speedometer (km/h; R in reverse) with the heading above it,
 //   and the wheel (left–right) and pedal (throttle up, brake down) beside it.
 // - On foot: the inventory along the bottom (what's in hand outlined, a gun's
-//   rounds beside it), a red dot sight's reticle with a gun in hand (a dot in
+//   rounds beside it; their money, if any, to its left), a red dot sight's reticle with a gun in hand (a dot in
 //   a ring, bright aiming; swaying with their steps, where shots go), and a
 //   hint now and then (what F does).
 //
@@ -35,6 +35,7 @@ export interface HandData {
   slots: string[];    // the inventory's items, by name
   selected: number;   // the one in hand
   rounds?: string;    // a gun in hand: what's in it ("18/18", "reloading")
+  money: number;      // $
   crosshair: boolean; // a gun in hand
   aiming: boolean;
   sway: [number, number];  // the crosshair off the middle, radians right and up
@@ -95,6 +96,7 @@ export class Instruments {
       this.box(x, y, bw, bh, on ? ACCENT : "rgb(255 255 255 / 0.35)");
       this.text(`${i + 1}  ${name}${on && d.rounds ? `  ${d.rounds}` : ""}`, x, y + 5, 13, "center", on ? INK : "rgb(244 251 255 / 0.6)");
     });
+    if (d.money > 0) this.text(`$${d.money}`, x0 - bw / 2 - 14, y + 5, 15, "right");
     if (!d.crosshair) return;
     // Off the middle by its sway, as the view projects it.
     const f = h / 2 / Math.tan(FOV_Y / 2);

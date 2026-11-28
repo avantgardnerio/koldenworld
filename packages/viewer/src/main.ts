@@ -6,7 +6,7 @@
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
-//   (place-picker.ts), forgetting the remembered place.
+//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded pistol and rifle from the start.
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -45,7 +45,7 @@ import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarModels, type CarRenderer } from "./car-layer.ts";
-import { BODY, heldGun, ITEMS } from "@game/sim";
+import { BODY, createInventory, give, heldGun, ITEMS } from "@game/sim";
 import { gunshot } from "./audio.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -156,6 +156,7 @@ const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart + (performance.now() - clockOrigin) * timescale);
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
 const showPeople = params.get("people") !== "0";
+const armed = params.get("armed") === "1";
 const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
@@ -863,6 +864,9 @@ async function start(): Promise<void> {
   // camera. F: out of the car, on foot beside it; back in, near it; flying, on foot on the ground under the camera.
   let drive: Drive | undefined;
   let foot: OnFoot | undefined;
+  // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle, till they find more.
+  const inventory = createInventory();
+  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, ITEMS[k].gun!.magazine);
   let wheel = 0, pedal = 0;  // the mouse's steering wheel and pedal, −1..1
   const loaded: LoadedWorld = { groundAt, walls: (cell) => streamer.get(cell)?.walls };
   addEventListener("keydown", (e) => {
@@ -893,6 +897,7 @@ async function start(): Promise<void> {
   });
   /** On foot: their shots flash, trace and go bang. */
   const onFoot = (o: OnFoot): OnFoot => {
+    o.inventory = inventory;
     o.onShot = (muzzle, end, hit, gun) => {
       effects.shot(muzzle, end, hit, performance.now() / 1000);
       gunshot(gun === "rifle" ? "rifle" : "pistol");
@@ -965,7 +970,7 @@ signedIn().then(async (who) => {
 function handData(foot: OnFoot): HandData {
   const inv = foot.inventory, gun = heldGun(inv);
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
-  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
+  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, money: inv.money, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
 }
 
 /** Adds one car (position and forward direction, in the view frame) to a model's instances. */

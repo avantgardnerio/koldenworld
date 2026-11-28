@@ -68,7 +68,8 @@ export class OnFoot {
   private yaw: number;    // the camera's heading, radians counterclockwise from east
   private pitch = VIEW.start;
   private w: LoadedWorld;
-  readonly inventory: Inventory = createInventory();
+  /** What they carry: their own, kept from one time on foot to the next (main's), else empty-handed. */
+  inventory: Inventory = createInventory();
   /** Hears of each shot: the muzzle and where it stopped (ECEF), whether it hit something, and the gun. */
   onShot?: (muzzle: Vec3, end: Vec3, hit: boolean, gun: ItemKind) => void;
   private sinceShot = Infinity;  // s

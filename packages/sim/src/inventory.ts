@@ -1,10 +1,11 @@
 // What the player carries, and the one thing in their hand. Pure.
 //
-// The inventory is slots, each an item (ITEMS): empty hands first, then what
-// they've got (a pistol, a rifle). One is selected: in their hand. A gun has
-// a magazine: each shot uses a round, at most one every `interval` s;
-// reloading takes `reload` s, and an empty gun starts reloading itself on the
-// next pull of the trigger.
+// The inventory is slots, each an item (ITEMS): empty hands first (always
+// there), then whatever they've found, in the order they found it; and money,
+// a count. One slot is selected: in their hand. A gun has a magazine: each
+// shot uses a round, at most one every `interval` s; reloading takes
+// `reload` s, and an empty gun starts reloading itself on the next pull of
+// the trigger.
 
 export type ItemKind = "hands" | "pistol" | "rifle";
 
@@ -28,12 +29,38 @@ export interface Inventory {
   rounds: number[];   // per slot, in its magazine (0 for what isn't a gun)
   cooldown: number;   // s before the next shot can go
   reloading: number;  // s left reloading (0: not)
+  money: number;      // $
 }
 
-/** Empty hands, a loaded pistol and a loaded rifle, hands selected. */
+/** Nothing but empty hands (selected), and no money. */
 export function createInventory(): Inventory {
-  const items: ItemKind[] = ["hands", "pistol", "rifle"];
-  return { items, selected: 0, rounds: items.map((k) => ITEMS[k].gun?.magazine ?? 0), cooldown: 0, reloading: 0 };
+  return { items: ["hands"], selected: 0, rounds: [0], cooldown: 0, reloading: 0, money: 0 };
+}
+
+/**
+ * Adds what they've found: a gun with `rounds` in it (at most its magazine), in a slot of its own after the others;
+ * one they've already got, its rounds go into that one's (up to full). Returns its slot.
+ */
+export function give(inv: Inventory, kind: ItemKind, rounds = 0): number {
+  const full = ITEMS[kind].gun?.magazine ?? 0;
+  let i = inv.items.indexOf(kind);
+  if (i < 0) {
+    i = inv.items.push(kind) - 1;
+    inv.rounds.push(0);
+  }
+  inv.rounds[i] = Math.min(full, inv.rounds[i]! + rounds);
+  return i;
+}
+
+/** Takes slot i away (not empty hands); its rounds go with it. In hand, it leaves them empty-handed. */
+export function drop(inv: Inventory, i: number): void {
+  if (i <= 0 || i >= inv.items.length) return;
+  inv.items.splice(i, 1);
+  inv.rounds.splice(i, 1);
+  if (inv.selected === i) {
+    inv.selected = 0;
+    inv.reloading = 0;
+  } else if (inv.selected > i) inv.selected--;
 }
 
 /** What's in their hand. */
