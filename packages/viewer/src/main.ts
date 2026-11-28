@@ -5,7 +5,8 @@
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
-//   the old fixed sun. The URL describes the whole view.
+//   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts).
+//   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
 // (S2 level 7, ~70 km: terrain, land cover, lakes) out to the horizon (up to
@@ -50,6 +51,7 @@ import { Instruments, type HandData } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
 import { VagrantView, type RoamCell } from "./vagrant-view.ts";
 import { createPersonRenderer, PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
+import { Promo, SCENES } from "./promo.ts";
 import { createFlatLayer, type FlatLayer, type FlatMesh } from "./flat-layer.ts";
 import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, type GlobeCamera } from "./globe-camera.ts";
 import { attachInput, isIdle } from "./input.ts";
@@ -135,14 +137,16 @@ const PEOPLE_DISTANCE = 800;
 
 const params = new URLSearchParams(location.search);
 const fixedRadius = params.has("radius") ? Number(params.get("radius")) : undefined;
-const showCars = params.get("cars") !== "0";
+/** ?promo=<scene>: a staged shot (promo.ts), at its own time and without traffic unless the URL says. */
+const promoScene = params.has("promo") ? SCENES[params.get("promo")!] : undefined;
+const showCars = params.has("cars") || !promoScene ? params.get("cars") !== "0" : false;
 /** traffic=0: cars stand where they start (tests that look at exact pixels). */
 const moving = showCars && params.get("traffic") !== "0";
 const showPlanes = params.get("planes") !== "0";
 // The sun: where it really is by day, the day's arc again through the night (sunNoNight), so it's never night.
 // ?sun=fixed: the old fixed sun (tests); ?time=<ISO>: the clock starts there; ?timescale=<n>: it runs n times as fast.
 const fixedSun = params.get("sun") === "fixed";
-const clockStart = params.has("time") ? Date.parse(params.get("time")!) : Date.now();
+const clockStart = params.has("time") ? Date.parse(params.get("time")!) : promoScene ? Date.parse(promoScene.time) : Date.now();
 const timescale = Number(params.get("timescale") ?? 1) || 1;
 const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart + (performance.now() - clockOrigin) * timescale);
@@ -397,7 +401,14 @@ async function start(): Promise<void> {
   });
 
   const aspect = () => canvas.clientWidth / Math.max(1, canvas.clientHeight);
-  let camera: GlobeCamera = parseGlobeHash(location.hash) ?? DEFAULT_CAMERA;
+  const hashCamera = parseGlobeHash(location.hash);
+  let camera: GlobeCamera = hashCamera ?? DEFAULT_CAMERA;
+  // A promo scene, from its own camera unless the URL has one.
+  const promo = promoScene
+    && new Promo(promoScene, { groundAt: (lat, lon) => groundAt(lat, lon), walls: (cell) => streamer.get(cell)?.walls });
+  const promoCamera = promo && !hashCamera;
+  if (promo) document.body.classList.add("promo");  // no instruments, help or status over the shot
+  if (promoCamera) camera = promo.cameraAt(camera.h);
   history.replaceState(null, "", formatGlobeHash(camera));
 
   /** The ground's height under a point, from its loaded cell; the last known height while it loads. */
@@ -533,6 +544,7 @@ async function start(): Promise<void> {
     })();
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
+    if (promoCamera) camera = promo.cameraAt(ground);
     if (camera.h < ground + MIN_ALTITUDE) camera = { ...camera, h: ground + MIN_ALTITUDE };
     const dpr = devicePixelRatio;
     const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
@@ -630,7 +642,7 @@ async function start(): Promise<void> {
     }
     propRenderer.draw(f, sun, 0, propInstances);
     let carTriangles = 0;
-    if (carRenderer && (showCars || drive || foot)) {
+    if (carRenderer && (showCars || drive || foot || promo)) {
       if (showCars) {
         // Horizontal distance to the cell's anchor (which sits at the ellipsoid, not at the ground or the camera).
         const near = (tc: TrafficCell) => Math.hypot(tc.model[12]!, tc.model[13]!);
@@ -645,6 +657,10 @@ async function start(): Promise<void> {
       if (drive) addCar(carInstances, PLAYER_MODEL, drive.pose(vf));
       const parked = foot?.carPose(vf);
       if (parked) addCar(carInstances, PLAYER_MODEL, parked);
+      if (promo) {
+        const car = promo.car(vf);
+        addCar(carInstances, car.model, car);
+      }
       carTriangles = carRenderer.draw(f, sun, ROAD_BIAS, carInstances);
     }
     if (foot) {
@@ -656,6 +672,12 @@ async function start(): Promise<void> {
         slingRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
         (foot.aiming ? rifleRenderer : rifleCarryRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
       }
+    }
+    if (promo) {
+      const { men, pistols, women } = promo.people(vf);
+      playerRenderer.draw(f, sun, ROAD_BIAS, men);
+      pistolRenderer.draw(f, sun, ROAD_BIAS, pistols);
+      womanRenderer.draw(f, sun, ROAD_BIAS, women);
     }
     let personTriangles = 0;
     if (showPeople) {

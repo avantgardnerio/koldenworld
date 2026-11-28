@@ -234,6 +234,25 @@ export const PATROL = (() => {
 })();
 
 /**
+ * Port arms with a pistol, leaning back against something (a car's side): the whole figure tipped back `lean` radians
+ * about its feet, the right forearm up in front of the shoulder so the pistol (along it) points at the sky, a little
+ * out to the right; the left arm hangs. `right`: [swing, roll, elbow] as PATROL's.
+ */
+export const PORT = { lean: 0.22, right: [0.5, 0.25, 2.25] as [number, number, number] };
+
+/**
+ * Leaning on someone `gap` m to her right (standing as PORT does, tipped back as much): tipped `lean` radians toward
+ * them about her feet, her right hand on their chest. `right`: the arm that puts it there, as PATROL's (reached in
+ * her frame before she tips sideways, which turns the hand onto them).
+ */
+export const CLING = (() => {
+  const gap = 0.75, lean = 0.1;
+  const chest: Vec3 = [gap - 0.1, 0.14, 1.25];  // on them, left of their middle
+  const c = Math.cos(lean), s = Math.sin(lean);
+  return { gap, lean, right: reachArm(ARM_X, [chest[0] * c - chest[2] * s, chest[1], chest[0] * s + chest[2] * c]) };
+})();
+
+/**
  * The arm (from the shoulder at x) that puts the hand's middle at a point: [swing, roll, elbow], radians. The shader
  * bends the forearm forward at the elbow, swings the arm forward at the shoulder, then rolls it about the forward axis
  * through the shoulder; out of reach, the arm points at it.

@@ -1,11 +1,15 @@
 // Sign-in with Google (the server's auth.rs): before the game starts, /auth/me says who's signed in. A 401 means sign-in
 // is on and nobody is: a screen with the Google button, which comes back here (same place, same query). Anything else
 // (a player, null for a server without sign-in, or no server at all, as in the hermetic e2e test) lets the game start;
-// a player gets their name and a sign-out link in the footer.
+// a player gets their name and a sign-out link in the footer. The screen's background is a promo shot (promo.ts), a different one
+// each time: any picture in assets/promo/.
 //
 // CloudFront's cookies last an hour (so a ban bites within one); /auth/me renews them, every RENEW while the game runs
 // and as soon as a tab that slept longer comes back. If renewal says 401 (signed out, or banned), the page reloads to
 // the sign-in screen.
+
+/** The sign-in screen's backgrounds, by URL: every promo shot (Vite finds them when it builds). */
+const BACKGROUNDS = Object.values(import.meta.glob<string>("../assets/promo/*.jpg", { eager: true, query: "?url", import: "default" }));
 
 /** How often the cookies are renewed: well inside their hour. */
 const RENEW_MS = 20 * 60_000;
@@ -48,6 +52,8 @@ function showSignIn(): void {
   const then = location.pathname + location.search + location.hash;
   const screen = document.createElement("div");
   screen.id = "sign-in";
+  const background = BACKGROUNDS[Math.floor(Math.random() * BACKGROUNDS.length)];
+  if (background) screen.style.backgroundImage = `url(${background})`;
   const title = document.createElement("h1");
   title.textContent = "koldenworld";
   const button = document.createElement("a");

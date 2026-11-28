@@ -1,6 +1,6 @@
 {
-  // Browser code: DOM, no Node APIs.
+  // Browser code: DOM, no Node APIs; Vite's import.meta.glob.
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"] },
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"], "types": ["vite/client"] },
   "include": ["src"]
 }

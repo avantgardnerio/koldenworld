@@ -16,7 +16,7 @@
 // lighting and fog as the cars (car-layer's fragment shader). Holds GPU
 // handles only.
 
-import { ARM_X, ELBOW, HIP, KNEE, PART, PATROL, SHOULDER, type PersonMesh } from "@game/world";
+import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PORT, SHOULDER, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 
@@ -31,9 +31,13 @@ export const PERSON_STRIDE = 10;
  * aiming (the right arm straight out, `aim` radians up from level), carrying (a gun in the right hand: the arm
  * locked straight down, so it points at the ground, however they move), aiming a rifle (as aiming, the left arm up
  * along it to the handguard), patrol ready (both hands on a rifle held muzzle down in front of the chest: world's
- * PATROL). Aiming, carrying and patrol ready walk as upright.
+ * PATROL), port arms (a pistol up in front of the shoulder, leaning back against something: world's PORT), clinging
+ * (leaning on someone to the right, a hand on their chest: world's CLING). Aiming, carrying and patrol ready walk as
+ * upright; port arms and clinging stand.
  */
-export const POSE = { upright: 0, sit: 1, lie: 2, shout: 3, stagger: 4, aim: 5, carry: 6, aimRifle: 7, patrol: 8 } as const;
+export const POSE = {
+  upright: 0, sit: 1, lie: 2, shout: 3, stagger: 4, aim: 5, carry: 6, aimRifle: 7, patrol: 8, port: 9, cling: 10,
+} as const;
 /** A number for the shader's source. */
 const f = (v: number) => v.toFixed(4);
 /** Staggering: how far the body sways either side, radians. */
@@ -77,7 +81,8 @@ void main() {
   float ph = i_walk.x, gait = i_walk.y, pose = i_walk.z;
   bool sit = pose > 0.5 && pose < 1.5, lie = pose > 1.5 && pose < 2.5, shout = pose > 2.5 && pose < 3.5;
   bool stagger = pose > 3.5 && pose < 4.5, carry = pose > 5.5 && pose < 6.5, rifle = pose > 6.5 && pose < 7.5;
-  bool aim = (pose > 4.5 && pose < 5.5) || rifle, patrol = pose > 7.5;
+  bool aim = (pose > 4.5 && pose < 5.5) || rifle, patrol = pose > 7.5 && pose < 8.5;
+  bool port = pose > 8.5 && pose < 9.5, cling = pose > 9.5;
   float leg = ${LEG_SWING.toFixed(3)} * gait * sin(ph);  // the left thigh's angle; the right's is −leg
   // Each side's joints (x left, y right): thigh and upper arm swing, knee and elbow bend. A knee bends as its leg
   // swings forward; elbows bend a little walking and toward a right angle running.
@@ -91,6 +96,18 @@ void main() {
     arm = vec2(${f(PATROL.left[0])}, ${f(PATROL.right[0])});
     inward = vec2(${f(PATROL.left[1])}, ${f(PATROL.right[1])});
     elbow = vec2(${f(PATROL.left[2])}, ${f(PATROL.right[2])});
+  }
+  if (port) {
+    // Port arms: the right forearm up in front of the shoulder, the pistol along it at the sky (PORT's arm).
+    arm.y = ${f(PORT.right[0])};
+    inward.y = ${f(PORT.right[1])};
+    elbow.y = ${f(PORT.right[2])};
+  }
+  if (cling) {
+    // Clinging: the right hand on the chest of whoever she leans on (CLING's arm).
+    arm.y = ${f(CLING.right[0])};
+    inward.y = ${f(CLING.right[1])};
+    elbow.y = ${f(CLING.right[2])};
   }
   if (sit) {
     // Sitting: legs straight out ahead, hands on the knees.
@@ -152,6 +169,17 @@ void main() {
     float r = ${SWAY.toFixed(3)} * sin(i_walk.x), c = cos(r), s = sin(r);
     p = vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
     n = vec3(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
+  }
+  if (cling) {
+    // Leaning on someone to the right: the whole body tipped toward them about the feet.
+    float c = cos(${f(CLING.lean)}), s = sin(${f(CLING.lean)});
+    p = vec3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
+    n = vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
+  }
+  if (port || cling) {
+    // Leaning back against something: the whole body tipped back about the feet.
+    p = swing(p, ${f(-PORT.lean)}, 0.0);
+    n = turn(n, ${f(-PORT.lean)});
   }
   vec3 f = normalize(i_fwd);
   vec3 r = normalize(cross(f, vec3(0.0, 0.0, 1.0)));
