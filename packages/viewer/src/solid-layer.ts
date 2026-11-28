@@ -7,8 +7,19 @@
 // Positions and normals are in a cell's frame, placed by its model matrix
 // (rigid, so it rotates normals too). Holds GPU handles only.
 
-import type { BuildingMesh } from "@game/world";
+import type { BuildingMesh, Frame as CellFrame } from "@game/world";
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
+
+/** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
+export interface TerrainStyle {
+  colors: Float32Array;
+  bands: Float32Array;   // where forest, tundra, rock and snow begin, m above the ellipsoid
+  jitter: Float32Array;  // how far noise moves each edge, m
+}
+
+/** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
+const GRASS = 3, LOT = 5;
+const NATURAL = [GRASS, LOT, 10, 11, 12];
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
@@ -23,7 +34,14 @@ in float a_floor;     // floor height, dm (0: no windows), + 128 for a shop's gr
 in uint a_paint;      // index into u_paints; 0: the material's color
 uniform vec3 u_paints[${MAX_MATERIALS}];
 uniform vec4 u_windows[${MAX_MATERIALS}];  // per material: bay width, window width, sill, window height (m); 0: none
+uniform bool u_terrain;    // ground: natural kinds colored per pixel by height and slope
+uniform vec3 u_origin;     // the cell frame's origin, ECEF (m; a float's half metre is plenty for noise)
+uniform mat3 u_axes;       // its east, north, up
 out vec3 v_world;
+out float v_height;        // above the ellipsoid, m: the frame sits on it, and the Earth curves away below its plane
+out vec3 v_ecef;
+out vec3 v_cellNormal;     // in the cell's frame: its z is up
+flat out float v_natural;
 out vec4 v_facade;
 out float v_floor;
 out float v_shop;
@@ -42,6 +60,12 @@ void main() {
   v_shop = a_floor >= 128.0 ? 1.0 : 0.0;
   v_floor = mod(a_floor, 128.0) * 0.1;
   v_window = u_windows[a_mat];
+  v_height = a_pos.z + dot(a_pos.xy, a_pos.xy) / (2.0 * 6371000.0);
+  v_ecef = u_origin + u_axes * a_pos;
+  v_cellNormal = a_normal.xyz;
+  v_natural = u_terrain && (a_mat == ${NATURAL.join("u || a_mat == ")}u) ? 1.0 : 0.0;
+  // The land cover's guessed forest, rock and snow start as open ground; the bands below decide (grass keeps its own).
+  if (v_natural > 0.5 && a_mat != ${GRASS}u) v_color = u_colors[${LOT}] * (0.9 + 0.2 * a_shade);
 }`;
 
 const FRAGMENT = `#version 300 es
@@ -50,7 +74,14 @@ uniform vec3 u_eye;
 uniform vec3 u_sky;
 uniform vec2 u_fog;
 uniform vec3 u_sun;   // unit vector toward the sun
+uniform vec3 u_cover[4];  // natural ground above the plains: forest, tundra, rock, snow
+uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above the ellipsoid
+uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 in vec3 v_world;
+in float v_height;
+in vec3 v_ecef;
+in vec3 v_cellNormal;
+flat in float v_natural;
 in vec3 v_normal;
 in vec3 v_color;
 in float v_occluded;
@@ -60,10 +91,39 @@ in float v_shop;
 in vec4 v_window;
 out vec4 color;
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
+float hash(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+// Smooth value noise, 0..1, a feature per unit.
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
+// their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
+// noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
+// height; snow doesn't hold on the steepest.
+vec3 natural(vec3 plains, float up) {
+  float wobble = 0.65 * noise(v_ecef / 2500.0) + 0.35 * noise(v_ecef / 700.0);
+  vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
+  vec3 c = plains;
+  float wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
+  c = mix(c, u_cover[0], wild);
+  c = mix(c, u_cover[1], smoothstep(edge.y - 60.0, edge.y + 60.0, v_height));
+  float rock = max(smoothstep(edge.z - 80.0, edge.z + 80.0, v_height), 1.0 - smoothstep(0.70, 0.82, up));
+  c = mix(c, u_cover[2], rock);
+  c = mix(c, u_cover[3], smoothstep(edge.w - 60.0, edge.w + 60.0, v_height) * smoothstep(0.55, 0.7, up));
+  // A little mottling in the mountains, so they aren't one flat color up close; the plains keep their exact colors.
+  return c * (1.0 + max(wild, rock) * 0.12 * (noise(v_ecef / 90.0) - 0.5));
+}
 void main() {
   vec3 n = normalize(v_normal);
   float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
-  vec3 surface = v_color;
+  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z) : v_color;
   vec2 fw = max(fwidth(v_facade.xy), vec2(1e-4));  // m per pixel along and up the wall (outside the branch)
   float fh = v_floor, bay = v_window.x;
   if (fh > 0.0 && bay > 0.0) {
@@ -125,6 +185,7 @@ export function createSolidLayer(
   colors: Float32Array,
   windows?: Float32Array,  // vec4 per material (window style), for buildings
   paints?: Float32Array,   // vec3 per paint index, for buildings
+  terrain?: { frame: CellFrame; style: TerrainStyle },  // ground: the cell's frame, and how natural ground is colored
 ): SolidLayer {
   if (colors.length > 3 * MAX_MATERIALS) throw new Error("too many materials");
   const p = program(gl);
@@ -132,6 +193,9 @@ export function createSolidLayer(
   const uWindows = u("u_windows"), noWindows = new Float32Array(4 * MAX_MATERIALS);
   const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_MATERIALS);
   const uView = u("u_view"), uModel = u("u_model"), uColors = u("u_colors"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog"), uSun = u("u_sun");
+  const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes");
+  const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
+  const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
 
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -181,6 +245,15 @@ export function createSolidLayer(
       gl.uniform3fv(uSky, f.sky);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
+      gl.uniform1i(uTerrain, terrain ? 1 : 0);
+      if (terrain) {
+        const { frame, style } = terrain;
+        gl.uniform3f(uOrigin, frame.origin[0], frame.origin[1], frame.origin[2]);
+        gl.uniformMatrix3fv(uAxes, false, axes!);
+        gl.uniform3fv(uCover, style.colors);
+        gl.uniform4fv(uBands, style.bands);
+        gl.uniform4fv(uJitter, style.jitter);
+      }
       gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.CULL_FACE);
       gl.bindVertexArray(vao);

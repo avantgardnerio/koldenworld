@@ -1,6 +1,7 @@
 // Colors and atmosphere are a view concern: they live here, not in the map data.
 
 import { BUILDING_GROUPS, ROAD_CLASSES, WINDOW_STYLES, type BuildingGroup, type RoadClass } from "@game/world";
+import type { TerrainStyle } from "./solid-layer.ts";
 
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 const palette = (hexes: string[]) => new Float32Array(hexes.flatMap(rgb));
@@ -14,6 +15,27 @@ export const GROUND = palette([
   "#48484c", "#e8be28", "#f0f0ec", "#68964a", "#c4c2ba", "#7eaa5c", "#4078be", "#a4a6aa", "#7d8086", "#8f9196",
   "#3e623a", "#867c6e", "#eef0f4",
 ]);
+
+/**
+ * Natural ground above the plains at a latitude (solid-layer.ts), until real land cover (ESA WorldCover) says what's
+ * forest: montane forest, alpine tundra past the treeline, rock, snow. The treeline falls with latitude (TREELINE,
+ * through Colorado's 3,450 m at 40°), and the other bands keep Colorado's spacing around it (decision 26: forest from
+ * 2,300 m, rock from 3,700 m, snow from 3,950 m). Heights above the ellipsoid.
+ */
+export function terrainStyle(lat: number): TerrainStyle {
+  const a = Math.abs(lat);
+  let i = 1;
+  while (i < TREELINE.length - 1 && TREELINE[i]![0] < a) i++;
+  const [[a0, h0], [a1, h1]] = [TREELINE[i - 1]!, TREELINE[i]!];
+  const tree = h0 + (h1 - h0) * Math.min(1, Math.max(0, (a - a0) / (a1 - a0)));
+  return {
+    colors: palette(["#3d5a2c", "#7d7b56", "#8a857e", "#eef1f5"]),
+    bands: new Float32Array([tree - 1150, tree, tree + 250, tree + 500]),
+    jitter: new Float32Array([200, 120, 150, 150]),
+  };
+}
+/** The treeline, m, by latitude (degrees either side of the equator): rough, from the tropics to the Arctic. */
+const TREELINE: [number, number][] = [[0, 3800], [28, 3800], [40, 3450], [46, 2200], [60, 1000], [70, 300], [90, 0]];
 
 /** vec3 per massing material from the Rust cell generator (a coarse tile's buildings): wall, roof. */
 export const MASSING = palette(["#d2c6b2", "#8e7e6e"]);

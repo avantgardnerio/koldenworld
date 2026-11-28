@@ -60,6 +60,7 @@ import { CAR_HALF, emptyInstances, TrafficView, type TrafficCell } from "./traff
 import { signedIn } from "./sign-in.ts";
 import {
   BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SKY, SUN, UNIT_COLOR,
+  terrainStyle,
 } from "./style.ts";
 
 export interface ViewerStatus {
@@ -284,6 +285,7 @@ async function start(): Promise<void> {
         return groundFromArrow(v, t);
       });
     const frame = cellFrame(cell);
+    const natural = { frame, style: terrainStyle(Math.asin(frame.up[2]) * 180 / Math.PI) };  // the ground's open land, per pixel
     const zero = { nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0 };
     if (cellLevel(cell) !== CELL_LEVEL) {
       // Coarse tiles have massing; far tiles are ground only.
@@ -296,7 +298,7 @@ async function start(): Promise<void> {
       const sphere = bounds(mesh.positions, reach(mesh.positions, 3), massing?.positions);
       return {
         frame, coarse: true, far: !coarseTile, missing: false, model: new Float32Array(16), terrain: flatTerrain(),
-        ground: createSolidLayer(gl!, mesh, GROUND), ...sphere,
+        ground: createSolidLayer(gl!, mesh, GROUND, undefined, undefined, natural), ...sphere,
         massing: massing && createSolidLayer(gl!, massing, MASSING),
         groundRanges: mesh.ranges, massingRanges: massing?.ranges,
         runs: new Uint32Array(2 * Math.max(mesh.ranges.length, massing?.ranges.length ?? 0)),
@@ -311,7 +313,7 @@ async function start(): Promise<void> {
     if (c && c.cell !== cell) throw new Error(`/cells/${token} holds cell ${cellToken(c.cell)}`);
     const terrain = c?.terrain ?? flatTerrain();
     const mesh = await ground;
-    const layer = createSolidLayer(gl!, mesh, GROUND);
+    const layer = createSolidLayer(gl!, mesh, GROUND, undefined, undefined, natural);
     const model = new Float32Array(16);
     // Vertical extent: the ground and building tops.
     let z0 = Infinity, z1 = -Infinity;
