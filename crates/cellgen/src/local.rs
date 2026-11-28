@@ -11,14 +11,20 @@
 //! the box touches, each way once; what each kind keeps of them (boxes.rs) is up to its loader. load loads a download
 //! area as an Overpass download of it would: every way with a node in the area's padded box, whole (all its nodes,
 //! inside the box or not), and the tagged nodes in the box. Way nodes get their tags from nodes.parquet when they have
-//! any (traffic signals, crossings), from the row groups covering the loaded ways. Relations aren't in the files yet,
-//! so multipolygons are missing.
+//! any (traffic signals, crossings), from the row groups covering the loaded ways.
+//!
+//! Multipolygon relations come assembled, from areas.parquet (where the pipeline writes them): each relation as one or
+//! more pieces (a big one cut along a lon/lat grid), each piece its rings. A piece overlapping the box becomes a
+//! multipolygon relation here, its rings closed member ways (outer or inner) of nodes, so extract.rs takes it as it
+//! would any relation; those ways and nodes have ids of their own, negative (OSM's are positive), made up for the
+//! load. Pieces of a relation share its id and tags, and meet exactly along the cuts: unioned (water, airports), they
+//! make the whole again. Cell files without areas.parquet just have no multipolygons.
 
 use crate::cell::Cell;
-use crate::osm::{Osm, Tags};
+use crate::osm::{Osm, Tags, WAY};
 use crate::{fetch, s2, s3};
 use arrow_array::cast::AsArray;
-use arrow_array::types::{Float64Type, Int64Type};
+use arrow_array::types::{Float64Type, Int64Type, UInt32Type};
 use arrow_array::{RecordBatch, StructArray};
 use bytes::{Buf, Bytes};
 use parquet::arrow::arrow_reader::{
@@ -175,6 +181,14 @@ fn read_folders(folders: &[String], bbox: [f64; 4], keep: Keep) -> Result<Option
     }
     if !any {
         return Ok(None);
+    }
+    let mut pieces = Pieces::default();
+    for folder in folders {
+        if let Some(batches) = read_pruned(&format!("{folder}/areas.parquet"), ways_overlap)? {
+            for batch in batches {
+                add_areas(&batch, bbox, &mut pieces, &mut osm, &mut nodes)?;
+            }
+        }
     }
     // Tagged nodes in the box, and the loaded ways' nodes wherever they are: inside the ways' reach.
     let nodes_overlap = |rg: &RowGroupMetaData| {
@@ -450,6 +464,86 @@ fn add_ways(
         }
     }
     reach
+}
+
+/// Area pieces loaded so far, and the made-up ids their rings take: ways and nodes counting down from -1.
+#[derive(Default)]
+struct Pieces {
+    seen: HashSet<(i64, u32)>,
+    last_way: i64,
+    last_node: i64,
+}
+
+/// Area pieces whose bounds overlap the box, not yet loaded: each a multipolygon relation (its relation's id and
+/// tags) of closed member ways, one per ring, into `osm`, their points into `nodes`.
+fn add_areas(
+    batch: &RecordBatch,
+    bbox: [f64; 4],
+    pieces: &mut Pieces,
+    osm: &mut Osm,
+    nodes: &mut HashMap<i64, ([f64; 2], Option<String>)>,
+) -> Result<(), Error> {
+    let [west, south, east, north] = bbox;
+    let column = |name: &str| batch.column_by_name(name).unwrap();
+    let ids = column("id").as_primitive::<Int64Type>();
+    let piece = column("piece").as_primitive::<UInt32Type>();
+    let bounds = column("bbox").as_struct();
+    let bound = |name: &str| field(bounds, name);
+    let (xmin, ymin, xmax, ymax) = (bound("xmin"), bound("ymin"), bound("xmax"), bound("ymax"));
+    let tags = column("tags").as_string::<i32>();
+    let ring_ends = column("ring_ends").as_list::<i32>();
+    let outer = column("outer").as_list::<i32>();
+    let lons = column("lons").as_list::<i32>();
+    let lats = column("lats").as_list::<i32>();
+    let roles = [osm.strings.intern("inner"), osm.strings.intern("outer")];
+    for row in 0..batch.num_rows() {
+        if xmax[row] < west || xmin[row] > east || ymax[row] < south || ymin[row] > north {
+            continue;
+        }
+        if !pieces.seen.insert((ids.value(row), piece.value(row))) {
+            continue;
+        }
+        let (ends, outer, lons, lats) = (
+            ring_ends.value(row),
+            outer.value(row),
+            lons.value(row),
+            lats.value(row),
+        );
+        let ends = ends.as_primitive::<UInt32Type>().values();
+        let outer = outer.as_boolean();
+        let (lons, lats) = (
+            lons.as_primitive::<Float64Type>().values(),
+            lats.as_primitive::<Float64Type>().values(),
+        );
+        osm.relation_id.push(ids.value(row));
+        push_tags(
+            &mut osm.relation_tags,
+            &mut osm.strings,
+            Some(tags.value(row)),
+        )?;
+        let mut start = 0;
+        for (ring, &end) in ends.iter().enumerate() {
+            let end = end as usize;
+            // A ring's last point is its first again: the way ends on its first node.
+            pieces.last_way -= 1;
+            let first = pieces.last_node - 1;
+            for k in start..end - 1 {
+                pieces.last_node -= 1;
+                nodes.insert(pieces.last_node, ([lons[k], lats[k]], None));
+                osm.way_nodes.push(pieces.last_node);
+            }
+            osm.way_nodes.push(first);
+            osm.way_id.push(pieces.last_way);
+            osm.way_node_start.push(osm.way_nodes.len() as u32);
+            osm.way_tags.start.push(osm.way_tags.pairs.len() as u32);
+            osm.member_type.push(WAY);
+            osm.member_ref.push(pieces.last_way);
+            osm.member_role.push(roles[usize::from(outer.value(ring))]);
+            start = end;
+        }
+        osm.member_start.push(osm.member_ref.len() as u32);
+    }
+    Ok(())
 }
 
 /// Tagged nodes: those in the box, and those of the loaded ways wherever they are.
