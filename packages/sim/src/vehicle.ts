@@ -37,6 +37,7 @@ export interface Vehicle {
   stopped: number;    // s it has been stopped with the brake held (reverse after REVERSE_DELAY)
   vz: number;         // m/s, up positive
   air: number;        // s in the air (0: on the ground)
+  spec: CarSpec;      // what kind of car
 }
 
 export interface DriveInput {
@@ -52,13 +53,32 @@ export interface VehicleWorld {
   walls(x0: number, y0: number, x1: number, y1: number, visit: (ax: number, ay: number, bx: number, by: number, top?: number) => void): void;
 }
 
+/**
+ * A kind of car: its size (m; the axles centered, the wheels at the corners of wheelbase × track) and how it drives.
+ * Its body is drawn from the same numbers (world's carMesh).
+ */
+export interface CarSpec {
+  length: number; width: number; height: number;
+  wheelbase: number; track: number; wheelRadius: number; wheelWidth: number;
+  accel: number; brake: number; reverseMax: number; maxSpeed: number;  // m/s², m/s
+  drag: number; engineBrake: number; coastDrag: number;  // 1/m (air, ∝ v²); m/s² off the throttle: from 10 m/s up, and on top
+  reverseDelay: number;                                  // s stopped, brake held, before backing up
+  maxSteer: number; steerRate: number; steerFalloff: number;  // rad, rad/s, m/s: steering halves at this speed
+  grip: number; slideGrip: number;                       // 1/s: how fast sideways speed dies
+}
+
+/** A mid-size sedan. */
+export const SEDAN: CarSpec = {
+  length: 4.8, width: 1.83, height: 1.45, wheelbase: 2.8, track: 1.58, wheelRadius: 0.33, wheelWidth: 0.22,
+  accel: 5, brake: 12, reverseMax: 7, maxSpeed: 50,
+  drag: 0.0012, engineBrake: 1.8, coastDrag: 0.3,
+  reverseDelay: 0.3,
+  maxSteer: 0.55, steerRate: 2.2, steerFalloff: 18,
+  grip: 9, slideGrip: 1.2,
+};
+
+/** What's the same for every car. */
 export const VEHICLE = {
-  halfLength: 2.3, halfWidth: 0.95, wheelbase: 2.7, track: 1.6,
-  accel: 5, brake: 12, reverseMax: 7, maxSpeed: 50,   // m/s², m/s
-  drag: 0.0012, engineBrake: 1.8, coastDrag: 0.3,      // 1/m (air, ∝ v²); m/s² off the throttle: from 10 m/s up, and on top
-  reverseDelay: 0.3,                                   // s stopped, brake held, before backing up
-  maxSteer: 0.55, steerRate: 2.2, steerFalloff: 18,    // rad, rad/s, m/s: steering halves at this speed
-  grip: 9, slideGrip: 1.2,                             // 1/s: how fast sideways speed dies
   bounce: 0.15, scrub: 0.25,                           // hitting a wall: velocity into it kept, reversed; along it lost
   gravity: 9.81,
   lift: 2.5,                                           // m/s: by this much the car's vertical speed must beat the ground's to leave it
@@ -66,9 +86,9 @@ export const VEHICLE = {
 };
 const MAX_STEP = 1 / 120;
 
-/** A car at rest at a point, facing `heading`. */
-export function placeVehicle(x: number, y: number, heading: number, world: VehicleWorld): Vehicle {
-  const v: Vehicle = { x, y, z: 0, heading, vx: 0, vy: 0, steer: 0, pitch: 0, roll: 0, stopped: 0, vz: 0, air: 0 };
+/** A car (a sedan, unless said) at rest at a point, facing `heading`. */
+export function placeVehicle(x: number, y: number, heading: number, world: VehicleWorld, spec = SEDAN): Vehicle {
+  const v: Vehicle = { x, y, z: 0, heading, vx: 0, vy: 0, steer: 0, pitch: 0, roll: 0, stopped: 0, vz: 0, air: 0, spec };
   const g = ground(v, world);
   [v.z, v.pitch, v.roll] = [g.z, g.pitch, g.roll];
   return v;
@@ -84,7 +104,7 @@ export function stepVehicle(v: Vehicle, input: DriveInput, dt: number, world: Ve
 export const forwardSpeed = (v: Vehicle) => v.vx * Math.cos(v.heading) + v.vy * Math.sin(v.heading);
 
 function substep(v: Vehicle, input: DriveInput, dt: number, world: VehicleWorld): void {
-  const C = VEHICLE;
+  const C = v.spec;
   const [fx, fy] = [Math.cos(v.heading), Math.sin(v.heading)];
   let forward = v.vx * fx + v.vy * fy;
   let side = -v.vx * fy + v.vy * fx;
@@ -106,7 +126,7 @@ function substep(v: Vehicle, input: DriveInput, dt: number, world: VehicleWorld)
 
 /** The ground's forces on the forward and sideways speeds, and the heading's turn; the new speeds. */
 function onTheGround(v: Vehicle, input: DriveInput, forward: number, side: number, dt: number): [number, number] {
-  const C = VEHICLE;
+  const C = v.spec;
   // Forward: throttle, or brake (down to a stop, then reverse once stopped a moment); drag, engine braking, the slope.
   const t = Math.max(-1, Math.min(1, input.throttle));
   const toward = (target: number, rate: number) => {
@@ -128,7 +148,7 @@ function onTheGround(v: Vehicle, input: DriveInput, forward: number, side: numbe
   forward -= C.drag * forward * Math.abs(forward) * dt;
   // Off the throttle: engine braking fades toward walking pace, so a car still rolls down a hill.
   if (t === 0) toward(0, C.coastDrag + C.engineBrake * Math.min(1, Math.abs(forward) / 10));
-  forward -= C.gravity * Math.sin(v.pitch) * dt;
+  forward -= VEHICLE.gravity * Math.sin(v.pitch) * dt;
   forward = Math.max(-C.reverseMax, Math.min(C.maxSpeed, forward));
   if (input.handbrake) forward -= Math.sign(forward) * Math.min(Math.abs(forward), C.brake * 0.5 * dt);
 
@@ -143,7 +163,7 @@ function onTheGround(v: Vehicle, input: DriveInput, forward: number, side: numbe
 
 /** The front wheels toward the input: less at speed, at a limited rate. */
 function steerWheels(v: Vehicle, input: DriveInput, forward: number, dt: number): void {
-  const C = VEHICLE;
+  const C = v.spec;
   const target = -Math.max(-1, Math.min(1, input.steer)) * C.maxSteer / (1 + Math.abs(forward) / C.steerFalloff);
   const ds = target - v.steer;
   v.steer += Math.sign(ds) * Math.min(Math.abs(ds), C.steerRate * dt);
@@ -183,24 +203,24 @@ function rise(v: Vehicle, world: VehicleWorld, dt: number): void {
 /** The ground under the car's four wheels: their mean height, and the pitch and roll they give. */
 function ground(v: Vehicle, world: VehicleWorld): { z: number; pitch: number; roll: number } {
   const [fx, fy] = [Math.cos(v.heading), Math.sin(v.heading)];
-  const [hl, ht] = [VEHICLE.wheelbase / 2, VEHICLE.track / 2];
+  const { wheelbase, track } = v.spec, [hl, ht] = [wheelbase / 2, track / 2];
   const front = world.height(v.x + fx * hl, v.y + fy * hl), back = world.height(v.x - fx * hl, v.y - fy * hl);
   const left = world.height(v.x - fy * ht, v.y + fx * ht), right = world.height(v.x + fy * ht, v.y - fx * ht);
   return {
     z: (front + back + left + right) / 4,
-    pitch: Math.atan2(front - back, VEHICLE.wheelbase),
-    roll: Math.atan2(left - right, VEHICLE.track),
+    pitch: Math.atan2(front - back, wheelbase),
+    roll: Math.atan2(left - right, track),
   };
 }
 
 /** Pushes the car out of every wall it overlaps (a few passes), bouncing and scrubbing its velocity. */
 function collide(v: Vehicle, world: VehicleWorld): void {
-  const C = VEHICLE;
-  const reach = C.halfLength + 0.5;
+  const C = VEHICLE, [hl, hw] = [v.spec.length / 2, v.spec.width / 2];
+  const reach = hl + 0.5;
   for (let pass = 0; pass < 3; pass++) {
     let hit = false;
     world.walls(v.x - reach, v.y - reach, v.x + reach, v.y + reach, (ax, ay, bx, by) => {
-      const mtv = rectangleSegment(v.x, v.y, v.heading, C.halfLength, C.halfWidth, ax, ay, bx, by);
+      const mtv = rectangleSegment(v.x, v.y, v.heading, hl, hw, ax, ay, bx, by);
       if (!mtv) return;
       hit = true;
       const [nx, ny, depth] = mtv;

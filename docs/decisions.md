@@ -179,7 +179,7 @@ A running log. Newest last. Each entry: what we chose, what we didn't, and why.
 - **Why land cover next:** elevation can't tell a wheat field from prairie, or forest from shrub at the same height. ESA WorldCover (10 m, global) or NLCD (30 m, US, with crops, pasture and forest types) will decide below treeline, and the same classes will drive tree placement.
 - **Limits:** the thresholds are tuned for Colorado (treeline falls with latitude and varies by climate); snow is a fixed line, not seasonal.
 
-## 27. Vehicles: Kenney Car Kit models (CC0), standing in their lanes, instanced
+## 27. Vehicles: Kenney Car Kit models (CC0), standing in their lanes, instanced (models superseded by 43)
 
 - **Chosen:** 10 everyday models from the Kenney Car Kit 3.1 (sedan, sports sedan, hatchback, SUV, luxury SUV, van, pickup, delivery truck, taxi, police; CC0, ~2,100 triangles each, one shared 512² palette texture), committed in `packages/viewer/assets/vehicles/` with the kit's license file. Credit to Kenney is voluntary; we give it here and in the license file.
 - **Loading:** our own minimal GLB reader (`readGlb` in `@game/world`, pure and tested): every mesh node merged into one indexed mesh with node transforms applied, converted from glTF's Y-up, facing +Z to our Z-up, facing +Y, and scaled 1.85× (the kit is toy-sized; a sedan becomes ~4.7 m). No 3D engine or loader library.
@@ -291,3 +291,8 @@ A running log. Newest last. Each entry: what we chose, what we didn't, and why.
 - **Rejected for now:** a physics engine (Rapier): realistic crashes and suspension aren't the goal yet, and 2.5D needs no new world data.
 - **Not yet:** right of way and signals at junctions, lane changes, pushing cars, damage, walking, the coffee stop (pull up at a café, get a prompt).
 
+## 43. Cars generated from their spec: one sedan, the Kenney models deleted (supersedes 27's models)
+
+- **Chosen:** a car is a spec (`CarSpec` in `sim/vehicle.ts`: size, wheels, acceleration, braking, top speed, steering, grip); `SEDAN` is the first. The sim drives each `Vehicle` by its own spec (`VEHICLE` keeps what every car shares: gravity, wall bounce, take-off, landing), and traffic's length, the viewer's obstacle rectangles and heights come from it. Its model is generated from the same numbers (`world/cars.ts`): the body lofted through stations along its length (an eight-point ring at each bend of the sill, rising in an arch over each wheel; the beltline; the greenhouse, up the windshield, along the roof, down the rear window), the windshield, side windows and rear window their own faces in a glass swatch (to break later), round 14-sided wheels, lights, a grille, mirrors; 666 triangles against the Kenney sedan's 2,032. One model per paint (eight, weighted by how common they are), one 16-swatch palette.
+- **Why:** our own geometry can break (windows first), every car type shares one generator, and the numbers that drive a car are the ones that draw it.
+- **Next:** wheels that spin and steer, brake lights; parked cars; breaking in; pickups, police with lights and sirens.

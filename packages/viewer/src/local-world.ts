@@ -12,12 +12,12 @@ import {
   CELL_LEVEL, cellFrame, cellFromLatLon, ecefToGeodetic, ecefToLocal, enuFrame, frameToFrame, geodeticToEcef, localToEcef,
   queryWalls, transformPoint, type CellId, type Frame, type Vec3, type WallGrid,
 } from "@game/world";
-import type { VehicleWorld } from "@game/sim";
+import { SEDAN, type VehicleWorld } from "@game/sim";
 
 /** Re-anchor once what moves is this far out, m. */
 export const REANCHOR = 2000;
 /** An obstacle car reaches this high above where it stands, m. */
-export const CAR_TOP = 1.6;
+export const CAR_TOP = SEDAN.height;
 /** raycast: how far it looks in one step, m. */
 const RAY_STEP = 0.5;
 

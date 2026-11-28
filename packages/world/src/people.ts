@@ -14,7 +14,7 @@
 // Colors are swatches in PEOPLE_PALETTE, a 16 × 1 texture the uvs point at.
 
 import { Builder } from "./aircraft.ts";
-import type { ModelMesh } from "./glb.ts";
+import type { ModelMesh } from "./model-mesh.ts";
 import type { Buildings } from "./buildings.ts";
 import { buildingBounds, inBuilding, type Pois } from "./pois.ts";
 import { ROAD_CLASSES, type RoadClass, type RoadGraph } from "./road-graph.ts";

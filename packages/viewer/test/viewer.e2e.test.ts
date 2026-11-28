@@ -180,7 +180,7 @@ describe("viewer", () => {
 
   it("loads the vehicle models (hidden here: cars=0 keeps the road pixels exact)", async () => {
     await viewer.page.waitForFunction(() => window.viewer.carModels > 0, null, { timeout: 30_000 });
-    expect((await viewer.status()).carModels).toBe(10);
+    expect((await viewer.status()).carModels).toBe(8);  // the sedan in each paint
   });
 
   it("draws ground in a neighboring cell that has no cell files", async () => {

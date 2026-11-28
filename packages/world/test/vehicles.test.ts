@@ -1,37 +1,43 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, laneGeometry, lanePoint, placeVehicles, readGlb, VEHICLE_MODELS,
-  VEHICLE_SCALE,
+  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, carMeshes, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
   type RoadWayInput,
 } from "../src/index.ts";
 
-const asset = (name: string) => new Uint8Array(readFileSync(new URL(`../../viewer/assets/vehicles/${name}`, import.meta.url)));
+const SHAPE = { length: 4.8, width: 1.83, height: 1.45, wheelbase: 2.8, track: 1.58, wheelRadius: 0.33, wheelWidth: 0.22 };
 
-describe("readGlb", () => {
-  it("reads every vehicle into one mesh, facing +y, wheels on z = 0, real size", () => {
-    for (const name of VEHICLE_MODELS) {
-      const m = readGlb(asset(`${name}.glb`), VEHICLE_SCALE);
-      expect(m.indices.length % 3, name).toBe(0);
-      expect(m.image).toBe("Textures/colormap.png");
-      const xs = [], ys = [], zs = [];
-      for (let i = 0; i < m.positions.length; i += 3) { xs.push(m.positions[i]!); ys.push(m.positions[i + 1]!); zs.push(m.positions[i + 2]!); }
-      const len = Math.max(...ys) - Math.min(...ys), width = Math.max(...xs) - Math.min(...xs);
-      expect(len, name).toBeGreaterThan(width);         // long along y
-      expect(Math.min(...zs), name).toBeCloseTo(0, 1);  // tires on the ground
-      expect(len, name).toBeGreaterThan(3.5);
-      expect(len, name).toBeLessThan(8);
+describe("sedanMesh", () => {
+  const meshes = carMeshes(SHAPE);
+  const bounds = (m: { positions: Float32Array }) => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < m.positions.length; i++) {
+      lo[i % 3] = Math.min(lo[i % 3]!, m.positions[i]!);
+      hi[i % 3] = Math.max(hi[i % 3]!, m.positions[i]!);
+    }
+    return { lo, hi };
+  };
+
+  it("makes one per model, each its shape's size, facing +y, tires on z = 0", () => {
+    expect(meshes).toHaveLength(VEHICLE_MODELS.length);
+    for (const m of meshes) {
+      const { lo, hi } = bounds(m);
+      expect(hi[1]! - lo[1]!).toBeCloseTo(SHAPE.length, 1);  // lights stand 5 mm proud
+      expect(hi[0]! - lo[0]!).toBeLessThan(SHAPE.width + 0.35);  // mirrors stick out
+      expect(hi[0]! - lo[0]!).toBeGreaterThan(SHAPE.width - 0.01);
+      expect(lo[2]!).toBeCloseTo(0, 3);
+      expect(hi[2]!).toBeCloseTo(SHAPE.height, 3);
     }
   });
 
-  it("keeps the right front wheel on the right (+x) and in front (+y)", () => {
-    // The sedan's wheel-front-right node sits at glTF (-0.3, 0.3, 0.66).
-    const m = readGlb(asset("sedan.glb"));
-    let found = false;
-    for (let i = 0; i < m.positions.length; i += 3) {
-      if (Math.abs(m.positions[i]! - 0.3) < 0.06 && Math.abs(m.positions[i + 1]! - 0.66) < 0.06) found = true;
-    }
-    expect(found).toBe(true);
+  it("stays under the old Kenney sedan's 2,032 triangles", () => {
+    expect(meshes[0]!.indices.length / 3).toBeLessThan(2032);
+  });
+
+  it("differs only in paint, and has glass", () => {
+    const uv = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => m.uvs[2 * i]!));
+    expect(meshes[1]!.positions).toEqual(meshes[0]!.positions);
+    expect(uv(meshes[0]!)).not.toEqual(uv(meshes[1]!));
+    expect(uv(meshes[0]!).has((8 + 0.5) / 16)).toBe(true);  // the glass swatch
   });
 });
 

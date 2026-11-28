@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forwardSpeed, placeVehicle, rectangleSegment, stepVehicle, VEHICLE, type VehicleWorld } from "../src/index.ts";
+import { forwardSpeed, placeVehicle, rectangleSegment, SEDAN, stepVehicle, type VehicleWorld } from "../src/index.ts";
 
 const flat: VehicleWorld = { height: () => 1600, walls: () => {} };
 const go = { throttle: 1, steer: 0, handbrake: false };
@@ -15,7 +15,7 @@ describe("vehicle", () => {
     expect(Math.abs(v.y)).toBeLessThan(1e-9);  // straight ahead (east)
     run(4, () => stepVehicle(v, { ...go, throttle: -1 }, 1 / 60, flat));
     expect(forwardSpeed(v)).toBeLessThan(0);   // stopped, then backing up
-    expect(forwardSpeed(v)).toBeGreaterThanOrEqual(-VEHICLE.reverseMax);
+    expect(forwardSpeed(v)).toBeGreaterThanOrEqual(-SEDAN.reverseMax);
   });
 
   it("jumps off a ramp, can't steer in the air, and lands", () => {
@@ -102,7 +102,7 @@ describe("vehicle", () => {
     const wall: VehicleWorld = { height: () => 0, walls: (_x0, _y0, _x1, _y1, visit) => visit(20, -10, 20, 10) };
     const v = placeVehicle(0, 0, 0, wall);
     run(6, () => stepVehicle(v, go, 1 / 60, wall));
-    expect(v.x + VEHICLE.halfLength).toBeLessThanOrEqual(20 + 1e-6);
+    expect(v.x + SEDAN.length / 2).toBeLessThanOrEqual(20 + 1e-6);
     expect(Math.abs(forwardSpeed(v))).toBeLessThan(2);  // pinned against it, not bouncing off fast
   });
 

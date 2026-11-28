@@ -16,5 +16,5 @@ export {
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {
-  forwardSpeed, placeVehicle, rectangleSegment, stepVehicle, VEHICLE, type DriveInput, type Vehicle, type VehicleWorld,
+  forwardSpeed, placeVehicle, rectangleSegment, SEDAN, stepVehicle, VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
 } from "./vehicle.ts";

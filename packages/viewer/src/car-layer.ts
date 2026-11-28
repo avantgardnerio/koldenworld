@@ -1,8 +1,7 @@
 // Vehicles (decisions 27, 28): one instanced draw per model. Each model's mesh
 // is uploaded once; every frame the cars' poses (position and forward vector,
 // already in the view frame) are written into one instance buffer per model.
-// Colors come from the kit's shared palette texture. Models are double-sided (as the kit marks
-// them), nudged toward the camera like the roads they stand on. Past a renderer's LOD distance a
+// Colors come from a shared palette texture (world's CAR_PALETTE). Models are double-sided, nudged toward the camera like the roads they stand on. Past a renderer's LOD distance a
 // model is drawn as its stand-in instead: a body and a cabin, two boxes from its bounding box (24
 // triangles, not ~1,400), in the swatch its largest triangles use.
 // Holds GPU handles only.

@@ -41,7 +41,8 @@ export {
   type WaterAreaInput, type WaterwayInput,
 } from "./water.ts";
 export { ACTIONS, SIGN_SETBACK, signText, streetSigns, type StreetSigns } from "./signs.ts";
-export { readGlb, type ModelMesh } from "./glb.ts";
+export { CAR_PAINTS, CAR_PALETTE, carMeshes, PAINT_WEIGHTS, sedanMesh, type CarShape } from "./cars.ts";
+export type { ModelMesh } from "./model-mesh.ts";
 export {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftKind, aircraftMesh, aircraftMeshes, parseAircraft, tailColor, TAIL_COLORS,
   type AircraftKind, type AircraftReport,
@@ -52,7 +53,7 @@ export {
   type PeoplePlacements, type PersonMesh, type VagrantPlacements,
 } from "./people.ts";
 export {
-  edgeArcLengths, edgeLanes, junctionReach, laneGeometry, laneOffset, lanePoint, offsetPoint, placeVehicles, turnPoint, VEHICLE_MODELS, VEHICLE_SCALE,
+  edgeArcLengths, edgeLanes, junctionReach, laneGeometry, laneOffset, lanePoint, offsetPoint, placeVehicles, turnPoint, VEHICLE_MODELS,
   type LaneGeometry, type VehicleModel, type VehiclePlacements,
 } from "./vehicles.ts";
 export { groundFromArrow, type CellGround } from "./ground-arrow.ts";

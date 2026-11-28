@@ -20,7 +20,7 @@
 //   slows to stop short of it, and the cars near it are handed back as
 //   rectangles for its collisions.
 
-import { BRAKING, createCars, NONE, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet } from "@game/sim";
+import { BRAKING, CAR_LENGTH, createCars, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet } from "@game/sim";
 import {
   edgeLanes, junctionReach, laneGeometry, lanePoint, turnPoint, VEHICLE_MODELS,
   type LaneGeometry, type RoadGraph, type VehiclePlacements,
@@ -35,9 +35,8 @@ const HALF_WHEELBASE = 1.35;  // m
  * looking this far either side of its own line (m, about a lane), at cars this near (m) and in cells this near (m).
  */
 export const YIELD = { gap: 4, half: 2.2, near: 80, cells: 1500 };
-const CAR_LENGTH = 4.7;
 /** A traffic car's rectangle for collisions: half length, half width (m). */
-export const CAR_HALF = [2.35, 1.0] as const;
+export const CAR_HALF = [SEDAN.length / 2, SEDAN.width / 2] as const;
 
 export interface TrafficCell {
   slot: number;

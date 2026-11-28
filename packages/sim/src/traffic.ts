@@ -27,12 +27,13 @@
 
 import type { Rng } from "./rng.ts";
 import { Table } from "./table.ts";
+import { SEDAN } from "./vehicle.ts";
 
 export const MPH = 0.44704;               // m/s
 export const LANE_BONUS = 10 * MPH;       // per lane left of the rightmost
 export const ACCELERATION = 2.5;          // m/s²
 export const BRAKING = 4;                 // m/s²
-export const CAR_LENGTH = 4.7;            // m, bumper to bumper
+export const CAR_LENGTH = SEDAN.length;  // m, bumper to bumper
 export const GAP = 2;                     // m, kept behind the car ahead when stopped
 
 /** In pcell / ncell: no road before (a car that started here) or after (it leaves at the end). */

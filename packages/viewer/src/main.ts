@@ -31,7 +31,7 @@
 
 import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, readGlb, VEHICLE_MODELS, VEHICLE_SCALE, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, type CellFiles, type CellId, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
@@ -44,8 +44,8 @@ import { createContrailLayer } from "./contrail-layer.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
-import { createCarModels, createCarRenderer, type CarInstances, type CarModels, type CarRenderer } from "./car-layer.ts";
-import { BODY, createInventory, give, heldGun, ITEMS } from "@game/sim";
+import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
+import { BODY, createInventory, give, heldGun, ITEMS, SEDAN } from "@game/sim";
 import { gunshot } from "./audio.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -123,7 +123,7 @@ const ROAD_BIAS = 0.3;
 /** Coarse tiles' massing is drawn only within this distance (m): past it a 15 m building is about a pixel tall. */
 const MASSING_DISTANCE = 12_000;
 /** The car the player drives (V): a sedan, as the traffic draws one. */
-const PLAYER_MODEL = VEHICLE_MODELS.indexOf("sedan");
+const PLAYER_MODEL = VEHICLE_MODELS.indexOf("sedan-red");
 /** Driving with the mouse: the wheel's full lock is this many px of movement away (1/px), the pedal's full travel this many. */
 const MOUSE_WHEEL = 1 / 400, MOUSE_PEDAL = 1 / 300;
 /** Cars farther than this (m) from the camera are drawn as simple stand-ins (~20 px long there). */
@@ -259,15 +259,6 @@ interface CellGpu {
   counts: { nodes: number; edges: number; surfaceTriangles: number; buildings: number; buildingTriangles: number };
 }
 
-/** The vehicle models and their shared palette texture, from the viewer's assets (Kenney Car Kit, CC0). */
-async function loadCarModels(gl: WebGL2RenderingContext): Promise<CarModels> {
-  const glb = (name: string) => fetch(new URL(`../assets/vehicles/${name}.glb`, import.meta.url)).then((r) => r.arrayBuffer());
-  const [meshes, image] = await Promise.all([
-    Promise.all(VEHICLE_MODELS.map(async (name) => readGlb(new Uint8Array(await glb(name)), VEHICLE_SCALE))),
-    fetch(new URL("../assets/vehicles/colormap.png", import.meta.url)).then((r) => r.blob()).then((b) => createImageBitmap(b)),
-  ]);
-  return createCarModels(gl, meshes, image);
-}
 
 async function start(): Promise<void> {
   const canvas = document.querySelector("canvas")!;
@@ -535,14 +526,10 @@ async function start(): Promise<void> {
     if (status.state === "loading" && streamer.settled) status.state = "ready";
   };
 
-  // Vehicle models load alongside the first cells; traffic starts once they're in.
-  let carRenderer: CarRenderer | undefined;
-  loadCarModels(gl).then((m: CarModels) => {
-    carRenderer = createCarRenderer(gl, m, CAR_LOD_DISTANCE);
-    status.carModels = VEHICLE_MODELS.length;
-    if (moving) wake();
-    else if (!running) render();
-  }, (err: unknown) => console.error("vehicle models failed to load:", err));
+  // Vehicle models: generated, a sedan (sim's SEDAN) in each paint.
+  const carRenderer: CarRenderer = createCarRenderer(gl,
+    createCarModels(gl, carMeshes(SEDAN), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 16, 1)), CAR_LOD_DISTANCE);
+  status.carModels = VEHICLE_MODELS.length;
 
   const visible: CellGpu[] = [];  // reused every frame
   /** Renders a frame; dt (s) advances the traffic. */
@@ -857,6 +844,7 @@ async function start(): Promise<void> {
     requestAnimationFrame(frame);
   };
   const keys = attachInput(canvas, wake);
+  if (moving) wake();  // the traffic drives off from the start
   // The sun moves: an idle view is redrawn every so often (about each quarter degree of sun, at most every 10 s).
   if (!fixedSun) setInterval(() => { if (!running) render(); }, Math.max(100, Math.min(10_000, 60_000 / timescale)));
 

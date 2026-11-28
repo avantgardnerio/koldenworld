@@ -5,7 +5,7 @@
 
 import { Builder } from "./aircraft.ts";
 import { DOOR } from "./doors.ts";
-import type { ModelMesh } from "./glb.ts";
+import type { ModelMesh } from "./model-mesh.ts";
 
 const SWATCH = {
   frame: 0, panel: 1, handle: 2, wood: 3, top: 4, metal: 5, glass: 6, red: 7, yellow: 8, blue: 9, green: 10, cream: 11,

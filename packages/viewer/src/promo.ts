@@ -10,6 +10,10 @@ import { fromYawPitch } from "./camera.ts";
 import { LocalWorld, type LoadedWorld } from "./local-world.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { Frame, Vec3 } from "@game/world";
+import { SEDAN } from "@game/sim";
+
+/** Where someone leaning back against a car's side stands: this far out from its middle, m. */
+const OUT = SEDAN.width / 2 + 0.3;
 
 /**
  * A scene. Places are in the car's frame (m along its forward, m out from its middle to its right, m up); people
@@ -26,21 +30,21 @@ interface Scene {
 }
 
 export const SCENES: Record<string, Scene> = {
-  // The sports car sideways across East Colfax Avenue's eastbound lanes (between Downing and Ogden; the middle line
-  // here, the westbound one at 39.740062), a man leaning back against its side (half 1.2 m wide) with a pistol at
+  // The red sedan sideways across East Colfax Avenue's eastbound lanes (between Downing and Ogden; the middle line
+  // here, the westbound one at 39.740062), a man leaning back against its side (OUT from its middle) with a pistol at
   // port arms, a woman on his left leaning on him; looking west down Colfax at downtown from low down, on a summer
   // morning (the sun behind the camera).
   colfax: {
     time: "2026-08-15T08:15:00-06:00",
     at: { lat: 39.739974, lon: -104.9738 },
-    car: "sedan-sports",
+    car: "sedan-red",
     heading: Math.PI / 2 + 0.3,
     people: [
-      { body: "man", at: [-0.3, 1.5], pose: POSE.port, pistol: true },
-      { body: "woman", at: [-0.3 + CLING.gap, 1.5], pose: POSE.cling },
+      { body: "man", at: [-0.3, OUT], pose: POSE.port, pistol: true },
+      { body: "woman", at: [-0.3 + CLING.gap, OUT], pose: POSE.cling },
     ],
     eye: [-1.9, 5.6], eyeHeight: 0.9,
-    lookAt: [0.1, 1.5, 1.35],
+    lookAt: [0.1, OUT, 1.35],
   },
 };
 

@@ -8,18 +8,14 @@
 // traffic, lanes as in road-surface.ts: looking from → to, forward lanes lie
 // right of the boundary c = (back − fwd) · laneWidth / 2, backward lanes left.
 
+import { CAR_PAINTS, PAINT_WEIGHTS } from "./cars.ts";
 import { nodeRadii, ROAD_PROFILES } from "./road-surface.ts";
 import { ROAD_CLASSES, type RoadClass, type RoadGraph } from "./road-graph.ts";
 
-/** The models, in the order placements refer to them. */
-export const VEHICLE_MODELS = [
-  "sedan", "sedan-sports", "hatchback-sports", "suv", "suv-luxury", "van", "truck", "delivery", "taxi", "police",
-] as const;
+/** The models, in the order placements refer to them (and carMeshes makes them): a sedan in each paint. */
+export const VEHICLE_MODELS = CAR_PAINTS.map((p) => `sedan-${p}` as const);
 export type VehicleModel = (typeof VEHICLE_MODELS)[number];
-const WEIGHTS = [25, 8, 10, 20, 8, 8, 12, 4, 3, 2];
-
-/** Kenney's models are toy-sized (a sedan is 2.55 units long): this makes a sedan ~4.7 m. */
-export const VEHICLE_SCALE = 1.85;
+const WEIGHTS = PAINT_WEIGHTS;
 
 /** Average gap between cars in one lane, m, by class: busy roads are fuller. */
 const SPACING: Record<RoadClass, number> = {

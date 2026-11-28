@@ -9,7 +9,7 @@
 // Models face +y, with z up and the wheels (or skids) on z = 0, in meters.
 // Colors are swatches in AIRCRAFT_PALETTE, a 16 × 1 texture the uvs point at.
 
-import type { ModelMesh } from "./glb.ts";
+import type { ModelMesh } from "./model-mesh.ts";
 
 export const AIRCRAFT_KINDS = [
   "narrowbody", "widebody", "quad", "regional", "bizjet", "turboprop", "light", "helicopter",
