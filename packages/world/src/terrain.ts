@@ -24,8 +24,8 @@ import { ROAD_STRUCTURES, type RoadGraph } from "./road-graph.ts";
 import { cellFractions, cellFractionsFn, cellFromLatLon, cellLattice, type CellId } from "./s2.ts";
 import type { Buildings } from "./buildings.ts";
 
-/** Lattice subdivisions per cell edge: ~17 m spacing at level 13. */
-export const TERRAIN_N = 64;
+/** Lattice subdivisions per cell edge: ~34 m spacing at level 13, about FABDEM's 1″ (cellgen's TERRAIN_N). */
+export const TERRAIN_N = 32;
 
 /** Ground height in meters above the ellipsoid at a point. */
 export type HeightFn = (lat: number, lon: number) => number;

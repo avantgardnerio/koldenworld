@@ -51,11 +51,12 @@ const COLORS: [[u8; 3]; 13] = [
 ];
 /// How closely round water ends and bends follow their arcs, m, at full detail.
 const ARC_TOLERANCE: f64 = 0.05;
-/// Terrain lattice squares across a cell (TERRAIN_N in the TS).
-pub const TERRAIN_N: usize = 64;
+/// Terrain lattice squares across a cell (TERRAIN_N in the TS): ~34 m apart, about FABDEM's 1″ (~31 m north–south),
+/// so the lattice holds what the elevation has and no more.
+pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 1;
+pub const GROUND_VERSION: u32 = 2;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]

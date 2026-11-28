@@ -41,7 +41,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground.
-pub const ROAD_GRAPH_VERSION: u32 = 5;
+pub const ROAD_GRAPH_VERSION: u32 = 6;
 /// Edge structure, as the TS ROAD_STRUCTURES.
 const ROAD_STRUCTURES: [&str; 3] = ["ground", "bridge", "tunnel"];
 /// Lattice squares across a fine cell's ground (cell::TERRAIN_N): the grid the crossings are found on.

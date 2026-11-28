@@ -13,7 +13,7 @@ use clipper2_rust::{
 };
 use glam::DVec2;
 
-/// Clipper units per lattice spacing in grid coordinates (a spacing is about 17 m: a unit is 17 µm).
+/// Clipper units per lattice spacing in grid coordinates (a spacing is about 34 m: a unit is 34 µm).
 const G: f64 = 1_000_000.0;
 
 pub struct Terrain {
