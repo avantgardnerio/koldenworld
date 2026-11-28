@@ -83,6 +83,14 @@ impl Water {
     }
 
     /// No water at all.
+    /// Adds area rings (outer or not), each oriented as the rest: outer counterclockwise, holes clockwise.
+    pub fn add_rings(&mut self, rings: &crate::local::Rings) {
+        for (outer, ring) in rings {
+            boxes::push_ring(ring, *outer, &mut self.lonlat);
+            self.ring_start.push(self.lonlat.len() as u32);
+        }
+    }
+
     pub fn empty() -> Water {
         Water {
             line_start: vec![0],

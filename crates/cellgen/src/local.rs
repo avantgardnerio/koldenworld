@@ -43,6 +43,9 @@ const FILE_LEVEL: u32 = 6;
 /// The cell files, unless CELLGEN_OSM_S3 says otherwise: planet 261116 from the Batch job (deploy/osm-run.sh), with
 /// multipolygons (areas.parquet), the run the deployed game serves too.
 const SOURCE: &str = "s3://koldenworld-data-2/osm/planet-261116/runs/20261128T210637Z-game-5685c3cdf3d7-sedona-9fa009361528/raw";
+/// The sea, unless CELLGEN_SEA_S3 says otherwise: osmdata.openstreetmap.de's water polygons (the OSM coastline,
+/// assembled and repaired by osmcoastline) as one file in areas.parquet's layout, by deploy/sea-polygons.py.
+const SEA: &str = "s3://koldenworld-data-2/sea/20261127/sea.parquet";
 /// Footer bytes fetched first, hoping the whole footer is in them (the largest seen: ~1 MB, 727 row groups).
 const TAIL: u64 = 1 << 20;
 
@@ -85,6 +88,75 @@ pub fn source_name() -> String {
     let path = path.split_once('/').map_or(path, |(_, p)| p);
     let path = path.strip_prefix("osm/").unwrap_or(path);
     path.strip_suffix("/raw").unwrap_or(path).replace('/', "-")
+}
+
+/// Area rings: whether each is an outer ring, and its points (lon, lat), closed.
+pub type Rings = Vec<(bool, Vec<[f64; 2]>)>;
+
+/// Where the sea file is: CELLGEN_SEA_S3, or SEA.
+pub fn sea_source() -> String {
+    match std::env::var("CELLGEN_SEA_S3") {
+        Ok(url) if !url.is_empty() => url,
+        _ => SEA.into(),
+    }
+}
+
+/// The sea's rings (outer or not) overlapping a lon/lat box, each clipped to it: from the row groups the box's
+/// bounds overlap. The file's polygons overlap their neighbors a little; unioned (nonzero), that's harmless.
+pub fn load_sea(bbox: [f64; 4]) -> Result<Rings, Error> {
+    let [west, south, east, north] = bbox;
+    let overlap = |rg: &RowGroupMetaData| {
+        let lo = |c| stat(rg, c).map(|r| r.0);
+        let hi = |c| stat(rg, c).map(|r| r.1);
+        overlaps(
+            [
+                lo("bbox.xmin"),
+                lo("bbox.ymin"),
+                hi("bbox.xmax"),
+                hi("bbox.ymax"),
+            ],
+            bbox,
+        )
+    };
+    let mut rings = Vec::new();
+    for batch in read_pruned(&sea_source(), overlap)?.unwrap_or_default() {
+        let column = |name: &str| batch.column_by_name(name).unwrap();
+        let bounds = column("bbox").as_struct();
+        let bound = |name: &str| field(bounds, name);
+        let (xmin, ymin, xmax, ymax) = (bound("xmin"), bound("ymin"), bound("xmax"), bound("ymax"));
+        let (ring_ends, outer) = (
+            column("ring_ends").as_list::<i32>(),
+            column("outer").as_list::<i32>(),
+        );
+        let (lons, lats) = (
+            column("lons").as_list::<i32>(),
+            column("lats").as_list::<i32>(),
+        );
+        for row in 0..batch.num_rows() {
+            if xmax[row] < west || xmin[row] > east || ymax[row] < south || ymin[row] > north {
+                continue;
+            }
+            let (ends, outer) = (ring_ends.value(row), outer.value(row));
+            let (ends, outer) = (
+                ends.as_primitive::<UInt32Type>().values(),
+                outer.as_boolean(),
+            );
+            let (x, y) = (lons.value(row), lats.value(row));
+            let (x, y) = (
+                x.as_primitive::<Float64Type>().values(),
+                y.as_primitive::<Float64Type>().values(),
+            );
+            let mut start = 0;
+            for (ring, &end) in ends.iter().enumerate() {
+                let points: Vec<[f64; 2]> = (start..end as usize).map(|k| [x[k], y[k]]).collect();
+                if let Some(clipped) = crate::boxes::clip_ring(&points, bbox) {
+                    rings.push((outer.value(ring), clipped));
+                }
+                start = end as usize;
+            }
+        }
+    }
+    Ok(rings)
 }
 
 /// The area's OSM from its level-6 cell's files, or None if that cell has none.

@@ -47,6 +47,45 @@ pub fn push_ring(ring: &[[f64; 2]], counterclockwise: bool, out: &mut Vec<[f64; 
     }
 }
 
+/// A ring clipped to a box (Sutherland–Hodgman, a side at a time), closed; None if under three points are left. A
+/// ring wrapping a corner of the box keeps the box's edge as part of it, so its area inside the box is exact.
+pub fn clip_ring(ring: &[[f64; 2]], [west, south, east, north]: [f64; 4]) -> Option<Vec<[f64; 2]>> {
+    let mut points = ring.to_vec();
+    // Each side: which coordinate, the line, and whether inside is below it.
+    for (axis, at, below) in [
+        (0, west, false),
+        (0, east, true),
+        (1, south, false),
+        (1, north, true),
+    ] {
+        let inside = |p: &[f64; 2]| if below { p[axis] <= at } else { p[axis] >= at };
+        let mut out = Vec::with_capacity(points.len());
+        for k in 0..points.len() {
+            let (p, q) = (points[k], points[(k + 1) % points.len()]);
+            if inside(&p) {
+                out.push(p);
+            }
+            if inside(&p) != inside(&q) {
+                let t = (at - p[axis]) / (q[axis] - p[axis]);
+                let mut cross = [0.0; 2];
+                cross[axis] = at;
+                cross[1 - axis] = p[1 - axis] + t * (q[1 - axis] - p[1 - axis]);
+                out.push(cross);
+            }
+        }
+        out.dedup();
+        if out.len() > 1 && out.first() == out.last() {
+            out.pop();
+        }
+        if out.len() < 3 {
+            return None;
+        }
+        points = out;
+    }
+    points.push(points[0]);
+    Some(points)
+}
+
 /// Whether the segment a–b has a point in the box (Liang–Barsky: clip its parameter range by each side).
 pub fn segment_meets_box(a: [f64; 2], b: [f64; 2], [west, south, east, north]: [f64; 4]) -> bool {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);

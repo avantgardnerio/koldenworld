@@ -56,7 +56,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 2;
+pub const GROUND_VERSION: u32 = 3;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -252,7 +252,8 @@ impl Inputs {
     /// From the cell files (local::load_box, under local::cells_dir) and the elevation data under `data`: the box's
     /// OSM extracted once, each kind kept as its old Postgres query did (boxes.rs). A far tile has no OSM, terrain only: reading
     /// 70 km of cell files for a few wide rivers and lakes takes seconds (a water-only file per level-6 cell, from the
-    /// splitter, would bring them back cheaply). Blocking (reads files and decodes them).
+    /// splitter, would bring them back cheaply). Every tier gets the sea (local::load_sea), open sea included, where
+    /// there are no cell files at all. Blocking (reads files and decodes them).
     pub fn from_files(c: &Cell, options: &Options) -> Result<Inputs, LoadError> {
         let bbox = c.load_box();
         let osm = if c.level > FAR_LEVEL {
@@ -261,7 +262,7 @@ impl Inputs {
             None
         };
         let x = osm.as_ref().map(crate::extract::extract);
-        let (ways, water, aeroways, buildings) = match (&osm, &x) {
+        let (ways, mut water, aeroways, buildings) = match (&osm, &x) {
             (Some(osm), Some(x)) => (
                 if options.roads {
                     RoadWays::from_extracted(osm, x, bbox)
@@ -277,7 +278,7 @@ impl Inputs {
                 (c.level == COARSE_LEVEL)
                     .then(|| buildings::from_extracted(osm, x, bbox, |lon, lat| c.owns(lon, lat))),
             ),
-            // A far tile, or no files for the box (open sea): nothing on it.
+            // A far tile, or no files for the box (open sea): nothing on it but the sea.
             _ => (
                 RoadWays::empty(),
                 water::Water::empty(),
@@ -285,6 +286,7 @@ impl Inputs {
                 (c.level == COARSE_LEVEL).then(buildings::Buildings::default),
             ),
         };
+        water.add_rings(&crate::local::load_sea(bbox)?);
         // A fine cell's buildings, with the parts that replace outlines wherever they are (a load over the outlines'
         // reach), and the heights over every cell they reach into, whole: they're draped on those cells' lattices.
         //
