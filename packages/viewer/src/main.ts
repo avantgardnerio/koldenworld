@@ -33,12 +33,13 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, type CellFiles, type CellId, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { OnFoot } from "./on-foot.ts";
+import { HEARTS, Phone } from "./phone.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
 import { createSunLayer } from "./sun-layer.ts";
@@ -246,6 +247,8 @@ interface CellGpu {
   buildings?: SolidLayer;
   streetSigns?: StreetSigns;  // the street name signs, gone or not
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
+  roads?: RoadGraph;          // a fine cell's roads and building footprints, for the phone's map
+  footprints?: Buildings;
   signs?: SignLayer;          // drawn: those not gone, and the business signs
   doors?: Doors;        // a fine cell's businesses' doors, drawn as props in their doorways
   doorOpen?: Float32Array;  // per door: how far open, 0 (shut) .. 1 (slid aside into the wall)
@@ -361,7 +364,7 @@ async function start(): Promise<void> {
         : peopleView.add(traffic.add(c.graph, placeVehicles(c.graph, seed), model), seed ^ 0x9e3779b9),
       buildings: createSolidLayer(gl!, tris, BUILDING_COLORS_RGB, BUILDING_WINDOWS, PAINTS),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs),
+      streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
@@ -438,6 +441,12 @@ async function start(): Promise<void> {
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
   let within: { g: CellGpu; sign: number; action: string } | undefined;
+  // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle, till they find more.
+  const inventory = createInventory();
+  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, ITEMS[k].gun!.magazine);
+  // The phone (always), and the cells its map draws from (those ready, each frame).
+  const phone = new Phone(document.body);
+  const mapCells: CellGpu[] = [];
   let carriedSign: SignLayer | undefined;
   const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
   // People (P): rows of them walking the sidewalks.
@@ -574,8 +583,10 @@ async function start(): Promise<void> {
     const planes = frustumPlanes(f.view);
     refreshCells(planes, vf);
     visible.length = 0;
+    mapCells.length = 0;
     streamer.forEachReady((g) => {
       frameToFrame(g.frame, vf, g.model);
+      if (g.roads) mapCells.push(g);
       const m = g.model, cz = g.centerZ;
       const seen = sphereVisible(planes, m[12]! + m[8]! * cz, m[13]! + m[9]! * cz, m[14]! + m[10]! * cz, g.radius);
       if (seen) visible.push(g);
@@ -772,6 +783,9 @@ async function start(): Promise<void> {
       foot && (within ? `Click: ${within.action}` :foot.nearCar ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot),
     );
+    // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
+    const player = (drive ?? foot)?.pose(vf).pos ?? [0, 0];
+    phone.draw({ at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells });
     const m = (t: number) => (t / 1e6).toFixed(2);
     hud.textContent = `cells ${c.drawn} drawn / ${c.ready - c.missing - c.coarse} + ${c.coarse} coarse` +
       `${c.loading + c.queued ? ` +${c.loading + c.queued} loading` : ""}${c.failed ? `, ${c.failed} failed` : ""} ` +
@@ -852,9 +866,6 @@ async function start(): Promise<void> {
   // camera. F: out of the car, on foot beside it; back in, near it; flying, on foot on the ground under the camera.
   let drive: Drive | undefined;
   let foot: OnFoot | undefined;
-  // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle, till they find more.
-  const inventory = createInventory();
-  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, ITEMS[k].gun!.magazine);
   let wheel = 0, pedal = 0;  // the mouse's steering wheel and pedal, −1..1
   const loaded: LoadedWorld = { groundAt, walls: (cell) => streamer.get(cell)?.walls };
   addEventListener("keydown", (e) => {
@@ -892,6 +903,12 @@ async function start(): Promise<void> {
     };
     return o;
   };
+  // H: the controls, in full or not; `: the stats line.
+  addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    if (e.code === "KeyH") document.body.classList.toggle("help");
+    if (e.code === "Backquote") document.body.classList.toggle("stats");
+  });
   // On foot: 1–9 take an inventory slot in hand; R reloads.
   addEventListener("keydown", (e) => {
     if (!foot || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;

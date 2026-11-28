@@ -1,0 +1,127 @@
+// The phone, lower left, always (walking, driving, flying): a status bar with
+// the clock, a mini map of the streets and buildings around the player
+// (turning with the camera, so up is where they look; them an arrow, below
+// the middle so more of what's ahead shows), and, above their balance in their bank app (Vonmo), their health as their
+// Flipbit watch (paired over Bluetooth) reports it: hearts. A DOM element over the canvas; the map is a 2D canvas, redrawn
+// every frame from the loaded fine cells' road graphs and building footprints.
+
+import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
+
+/** The map: m from the arrow to the map's sides; its size (CSS px), and where the arrow is (of its height, from the top). */
+const RANGE = 160;
+const SIZE = { w: 168, h: 240 }, ARROW = 0.62;
+/** The map is redrawn when they've moved this far (m) or turned this much (radians), at most every MIN_REDRAW ms. */
+const REDRAW = { move: 0.5, turn: 0.01 }, MIN_REDRAW = 50;
+const COLORS = { ground: "#2f3a34", building: "#56605c", road: "#c9ced2", you: "#ff5a3c" };
+
+/** A fine cell for the map: its roads and buildings (in its frame) and its frame → the view frame. */
+export interface MapCell {
+  roads?: RoadGraph;
+  footprints?: Buildings;
+  model: Float32Array;
+}
+
+/** A full health's hearts. */
+export const HEARTS = 3;
+
+const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+
+export class Phone {
+  private el: HTMLElement;
+  private clock: HTMLElement;
+  private bank: HTMLElement;
+  private ctx: CanvasRenderingContext2D;
+  private canvas: HTMLCanvasElement;
+  private hearts: HTMLElement;
+  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "" };
+
+  constructor(parent: HTMLElement) {
+    this.el = document.createElement("div");
+    this.el.id = "phone";
+    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><canvas></canvas>` +
+      `<div class="watch"><span class="app"><span class="bt">ᛒ</span> flipbit</span><span class="hearts"></span></div>` +
+      `<div class="bank"><span class="app">vonmo</span><span class="balance"></span></div>`;
+    parent.append(this.el);
+    this.clock = this.el.querySelector(".clock")!;
+    this.bank = this.el.querySelector(".balance")!;
+    this.hearts = this.el.querySelector(".hearts")!;
+    this.canvas = this.el.querySelector("canvas")!;
+    this.canvas.style.width = `${SIZE.w}px`;
+    this.canvas.style.height = `${SIZE.h}px`;
+    this.ctx = this.canvas.getContext("2d")!;
+  }
+
+  /** The time, the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their money. */
+  draw(o: { at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell> }): void {
+    // The text only when it changes; the map only once they've moved or turned (and not too often).
+    const l = this.last, clock = CLOCK.format(o.time), bank = `$${o.money.toLocaleString()}`;
+    if (clock !== l.clock) this.clock.textContent = l.clock = clock;
+    if (bank !== l.bank) this.bank.textContent = l.bank = bank;
+    const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));
+    if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
+    // (Else once a second anyway, for cells coming in.)
+    const now = performance.now(), dh = o.heading - l.heading;
+    const turned = Math.abs(dh - 2 * Math.PI * Math.round(dh / (2 * Math.PI))), moved = Math.hypot(o.at[0] - l.x, o.at[1] - l.y);
+    if (now - l.ms < MIN_REDRAW || (!(moved > REDRAW.move) && !(turned > REDRAW.turn) && now - l.ms < 1000)) return;
+    [l.x, l.y, l.heading, l.ms] = [o.at[0], o.at[1], o.heading, now];
+    const ctx = this.ctx, [pw, ph] = [Math.round(SIZE.w * devicePixelRatio), Math.round(SIZE.h * devicePixelRatio)];
+    if (this.canvas.width !== pw || this.canvas.height !== ph) [this.canvas.width, this.canvas.height] = [pw, ph];
+    const k = pw / 2 / RANGE, [ax, ay] = [pw / 2, ph * ARROW];  // px per m; the arrow
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = COLORS.ground;
+    ctx.fillRect(0, 0, pw, ph);
+    // View frame (x east, y north) → the map: about them, turned so `heading` is up, y down.
+    const turn = Math.PI / 2 - o.heading, [c, s] = [Math.cos(turn), Math.sin(turn)];
+    ctx.setTransform(k * c, -k * s, -k * s, -k * c, ax - k * (c * o.at[0] - s * o.at[1]), ay + k * (s * o.at[0] + c * o.at[1]));
+    const near = (m: Float32Array, reach: number) => Math.hypot(m[12]! - o.at[0], m[13]! - o.at[1]) < reach;
+    for (const cell of o.cells) {
+      const m = cell.model, b = cell.footprints, g = cell.roads;
+      if (!b || !g || !near(m, RANGE * 1.5 + 1500)) continue;
+      const to = (x: number, y: number): [number, number] => [m[0]! * x + m[4]! * y + m[12]!, m[1]! * x + m[5]! * y + m[13]!];
+      // Buildings: each footprint's rings, filled (holes even–odd).
+      ctx.fillStyle = COLORS.building;
+      for (let i = 0; i < b.count; i++) {
+        if (b.isPart[i]) continue;
+        const p0 = b.pointStart[b.ringStart[i]!]!, [x0, y0] = to(b.points[2 * p0]!, b.points[2 * p0 + 1]!);
+        if (Math.abs(x0 - o.at[0]) > RANGE * 1.5 || Math.abs(y0 - o.at[1]) > RANGE * 1.5) continue;
+        ctx.beginPath();
+        for (let r = b.ringStart[i]!; r < b.ringStart[i + 1]!; r++) {
+          for (let p = b.pointStart[r]!; p < b.pointStart[r + 1]!; p++) {
+            const [x, y] = to(b.points[2 * p]!, b.points[2 * p + 1]!);
+            if (p === b.pointStart[r]) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+        }
+        ctx.fill("evenodd");
+      }
+      // Roads: each edge its own width.
+      ctx.strokeStyle = COLORS.road;
+      ctx.lineCap = ctx.lineJoin = "round";
+      for (let e = 0; e < g.edges.count; e++) {
+        const p0 = g.edges.pointStart[e]!, p1 = g.edges.pointStart[e + 1]!;
+        const [x0, y0] = to(g.points[2 * p0]!, g.points[2 * p0 + 1]!);
+        if (Math.abs(x0 - o.at[0]) > RANGE * 3 || Math.abs(y0 - o.at[1]) > RANGE * 3) continue;
+        ctx.lineWidth = Math.max(2 / k, 2 * edgeHalfWidth(g, e));
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        for (let p = p0 + 1; p < p1; p++) ctx.lineTo(...to(g.points[2 * p]!, g.points[2 * p + 1]!));
+        ctx.stroke();
+      }
+    }
+    // Them: the arrow, pointing up (where the camera looks).
+    ctx.setTransform(1, 0, 0, 1, ax, ay);
+    const a = 7 * devicePixelRatio;
+    ctx.fillStyle = COLORS.you;
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.5 * devicePixelRatio;
+    ctx.beginPath();
+    ctx.moveTo(0, -a);
+    ctx.lineTo(a * 0.7, a * 0.75);
+    ctx.lineTo(0, a * 0.35);
+    ctx.lineTo(-a * 0.7, a * 0.75);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
