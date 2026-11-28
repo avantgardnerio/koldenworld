@@ -156,9 +156,17 @@ const status: ViewerStatus = (window.viewer = {
 const loadRadius = (h: number) =>
   fixedRadius ?? Math.min(MAX_RADIUS, Math.ceil(horizonDistance(h, MOUNTAINS) / RADIUS_STEP) * RADIUS_STEP);
 
-/** Platform adapter (architecture.md): in the browser, blobs come over HTTP and the HTTP cache. null: no such file. */
+/**
+ * Platform adapter (architecture.md): in the browser, blobs come over HTTP and the HTTP cache. null: no such file.
+ * Too many requests (429: every instance of the server busy building) is asked again after a pause, a longer one
+ * each time, not failed.
+ */
 async function getBlob(path: string): Promise<Uint8Array | null> {
-  const res = await fetch(path);
+  let res = await fetch(path);
+  for (let pause = 500; res.status === 429 && pause <= 8000; pause *= 2) {
+    await new Promise((r) => setTimeout(r, pause * (0.5 + Math.random())));
+    res = await fetch(path);
+  }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${await res.text()}`);
   if (res.headers.get("content-type")?.startsWith("text/html")) return null;  // a dev server's index.html fallback
@@ -266,7 +274,11 @@ async function start(): Promise<void> {
     const token = cellToken(cell);
     // The ground comes made from the Rust generator (/ground → `cellgen serve`): every point of the cell one kind,
     // draped on the terrain, as GPU buffers. Nothing here builds ground; a cell without it fails.
-    const ground = Promise.all([getBlob(`/ground/${token}/ground.arrow`), getBlob(`/ground/${token}/ground_triangles.arrow`)])
+    // ground.arrow first, the rest once it's here: a cell not built yet is built (every table) by that one request,
+    // and the others then come straight from the bucket instead of each building it again.
+    const vertices = getBlob(`/ground/${token}/ground.arrow`);
+    const getTable = (name: string) => vertices.then(() => getBlob(`/ground/${token}/${name}.arrow`));
+    const ground = Promise.all([vertices, getTable("ground_triangles")])
       .then(([v, t]) => {
         if (!v || !t) throw new Error(`/ground/${token}: no ground`);
         return groundFromArrow(v, t);
@@ -277,7 +289,7 @@ async function start(): Promise<void> {
       // Coarse tiles have massing; far tiles are ground only.
       const coarseTile = cellLevel(cell) === COARSE_LEVEL;
       const [v, t] = coarseTile
-        ? await Promise.all([getBlob(`/ground/${token}/buildings.arrow`), getBlob(`/ground/${token}/buildings_triangles.arrow`)])
+        ? await Promise.all([getTable("buildings"), getTable("buildings_triangles")])
         : [null, null];
       const mesh = await ground, massing = v && t ? groundFromArrow(v, t) : undefined;
       // The ground's reach, up to the tallest roof.
@@ -293,7 +305,7 @@ async function start(): Promise<void> {
       };
     }
     // Every other table from the Rust generator too, a file per table.
-    const blobs = await Promise.all(CELL_TABLES.map((t) => getBlob(`/ground/${token}/${t}.arrow`)));
+    const blobs = await Promise.all(CELL_TABLES.map(getTable));
     const missing = blobs.some((b) => b === null);
     const c = missing ? null : cellFromArrow(Object.fromEntries(CELL_TABLES.map((t, i) => [t, blobs[i]!])) as unknown as CellFiles);
     if (c && c.cell !== cell) throw new Error(`/cells/${token} holds cell ${cellToken(c.cell)}`);
