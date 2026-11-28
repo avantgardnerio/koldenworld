@@ -9,6 +9,7 @@
 
 import type { BuildingMesh, Frame as CellFrame } from "@game/world";
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
+import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -77,6 +78,9 @@ uniform vec3 u_sun;   // unit vector toward the sun
 uniform vec3 u_cover[4];  // natural ground above the plains: forest, tundra, rock, snow
 uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above the ellipsoid
 uniform vec4 u_jitter;    // how far noise moves each band's edge, m
+uniform bool u_terrain;
+uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
+${CLOUD_GLSL}
 in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
@@ -91,24 +95,12 @@ in float v_shop;
 in vec4 v_window;
 out vec4 color;
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
-float hash(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
-// Smooth value noise, 0..1, a feature per unit.
-float noise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
-}
 // Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
 // their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
 // noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
 // height; snow doesn't hold on the steepest.
 vec3 natural(vec3 plains, float up) {
-  float wobble = 0.65 * noise(v_ecef / 2500.0) + 0.35 * noise(v_ecef / 700.0);
+  float wobble = noise(v_ecef / 2000.0);
   vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
   vec3 c = plains;
   float wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
@@ -124,6 +116,12 @@ void main() {
   vec3 n = normalize(v_normal);
   float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
   vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z) : v_color;
+  // Cloud shadows on the ground: the cloud layer where the ray toward the sun crosses it.
+  float sunUp = dot(u_sunEcef, u_axes[2]);
+  if (u_terrain && u_cloudCover > 0.0 && sunUp > 0.05 && v_height < u_cloudBase) {
+    float shadow = cloudDensity(v_ecef + u_sunEcef * ((u_cloudBase - v_height) / sunUp), 2);
+    light *= 1.0 - 0.3 * shadow * min(1.0, length(u_sunEcef));
+  }
   vec2 fw = max(fwidth(v_facade.xy), vec2(1e-4));  // m per pixel along and up the wall (outside the branch)
   float fh = v_floor, bay = v_window.x;
   if (fh > 0.0 && bay > 0.0) {
@@ -253,6 +251,7 @@ export function createSolidLayer(
         gl.uniform3fv(uCover, style.colors);
         gl.uniform4fv(uBands, style.bands);
         gl.uniform4fv(uJitter, style.jitter);
+        setCloudUniforms(gl, p, f.clouds ?? NO_CLOUDS);
       }
       gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.CULL_FACE);

@@ -40,6 +40,8 @@ import { OnFoot } from "./on-foot.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
 import { createSunLayer } from "./sun-layer.ts";
+import { createSkyLayer } from "./sky-layer.ts";
+import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarModels, type CarRenderer } from "./car-layer.ts";
 import { BODY, heldGun, ITEMS } from "@game/sim";
 import { gunshot } from "./audio.ts";
@@ -445,6 +447,9 @@ async function start(): Promise<void> {
   const contrails = emptyContrails();
   const contrailLayer = showPlanes ? createContrailLayer(gl) : undefined;
   const sunLayer = createSunLayer(gl);
+  const skyLayer = createSkyLayer(gl);
+  // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
+  const weather = fixedSun ? undefined : new Weather();
   air.onUpdate = () => wake();
 
   // --- which cells: every frame, from what's in view ---
@@ -541,6 +546,7 @@ async function start(): Promise<void> {
     gl.clearStencil(0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     const local = localCamera(camera);
+    const clouds = weather?.update(camera.lat, camera.lon, ground, viewFrame(camera), sun) ?? NO_CLOUDS;
     const f = {
       // The near plane moves out with height above the ground (0.5 m on the street, 15 m from 1.5 km up), so the depth
       // buffer still separates ridges 100 km away.
@@ -548,10 +554,12 @@ async function start(): Promise<void> {
       eye: local.pos,
       sky: SKY,
       fog: fogRange(status.radius),
+      clouds,
     };
     // Each cell's frame → the view frame, computed in f64, then cast (decision 20).
     // Frustum culling: a cell's frame origin lands at the model matrix's translation.
     const vf = viewFrame(camera);
+    skyLayer.drawSky(f, vf, sun, clouds);
     const planes = frustumPlanes(f.view);
     refreshCells(planes, vf);
     visible.length = 0;
@@ -675,6 +683,8 @@ async function start(): Promise<void> {
     Object.assign(status, { cars, carTriangles, simTime: traffic.simTime, aircraft: air.count, people });
     // The sun's disc, behind everything drawn (gone with its light at the horizon, where it wraps to sunrise).
     sunLayer.draw(f, sun, h);
+    // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.
+    if (clouds.cover > 0) skyLayer.drawClouds(f, vf, sun, clouds);
     if (contrailLayer) {
       // Last: blended over everything, without writing depth.
       air.contrails(vf, performance.now() / 1000, contrails);

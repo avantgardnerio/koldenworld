@@ -11,6 +11,8 @@
 // ALWAYS) while still writing depth, so that buildings drawn afterwards are
 // depth-tested against the ground and against each other. Fog blends toward the sky color by distance.
 
+import type { Clouds } from "./weather.ts";
+
 export const MAX_MATERIALS = 16;
 
 const VERTEX = `#version 300 es
@@ -60,6 +62,7 @@ export interface Frame {
   eye: readonly [number, number, number];
   sky: Float32Array;
   fog: readonly [number, number];
+  clouds?: Clouds;     // the cloud layer, for the ground's shadows (weather.ts)
 }
 
 export interface FlatLayer {
