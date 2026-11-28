@@ -8,31 +8,39 @@
 // and as soon as a tab that slept longer comes back. If renewal says 401 (signed out, or banned), the page reloads to
 // the sign-in screen.
 
-/** The sign-in screen's backgrounds, by URL: every promo shot (Vite finds them when it builds). */
+/** The sign-in screen's backgrounds (and the place picker's), by URL: every promo shot (Vite finds them when it builds). */
 const BACKGROUNDS = Object.values(import.meta.glob<string>("../assets/promo/*.jpg", { eager: true, query: "?url", import: "default" }));
 
 /** How often the cookies are renewed: well inside their hour. */
 const RENEW_MS = 20 * 60_000;
 
-/** Whether the game may start: false while the sign-in screen is up. */
-export async function signedIn(): Promise<boolean> {
+/**
+ * Who's playing: "out" while the sign-in screen is up (the game mustn't start), "in" for a signed-in player, "open"
+ * where there's no sign-in.
+ */
+export async function signedIn(): Promise<"out" | "in" | "open"> {
   let answer: Response;
   try {
     answer = await fetch("/auth/me", { credentials: "same-origin" });
   } catch {
-    return true;  // no server to ask: nothing to sign in to
+    return "open";  // no server to ask: nothing to sign in to
   }
   if (answer.status === 401) {
     showSignIn();
-    return false;
+    return "out";
   }
-  if (!answer.ok) return true;
+  if (!answer.ok) return "open";
   const player = (await answer.json().catch(() => null)) as { name?: string; email?: string } | null;
-  if (player) {
-    showPlayer(player.name ?? player.email ?? "signed in");
-    keepRenewing();
-  }
-  return true;
+  if (!player) return "open";
+  showPlayer(player.name ?? player.email ?? "signed in");
+  keepRenewing();
+  return "in";
+}
+
+/** Puts a promo shot, picked at random, behind a full-screen page. */
+export function promoBackground(screen: HTMLElement): void {
+  const background = BACKGROUNDS[Math.floor(Math.random() * BACKGROUNDS.length)];
+  if (background) screen.style.backgroundImage = `url(${background})`;
 }
 
 function keepRenewing(): void {
@@ -52,8 +60,7 @@ function showSignIn(): void {
   const then = location.pathname + location.search + location.hash;
   const screen = document.createElement("div");
   screen.id = "sign-in";
-  const background = BACKGROUNDS[Math.floor(Math.random() * BACKGROUNDS.length)];
-  if (background) screen.style.backgroundImage = `url(${background})`;
+  promoBackground(screen);
   const title = document.createElement("h1");
   title.textContent = "koldenworld";
   const button = document.createElement("a");

@@ -25,6 +25,19 @@
     #sign-in h1 { margin: 0; font-size: 56px; font-weight: 700; letter-spacing: 0.02em; text-shadow: 0 2px 12px rgb(0 0 0 / 0.55); }
     #sign-in a { color: #1d2a38; background: #fff; padding: 10px 18px; border-radius: 6px; text-decoration: none;
       box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+    #pick-place { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 10vh 16px 0;
+      gap: 18px; background: #a9c8e6 center / cover no-repeat; font: 16px system-ui, sans-serif; color: #fff; text-align: center; }
+    #pick-place h1 { margin: 0; font-size: 48px; font-weight: 700; text-shadow: 0 2px 12px rgb(0 0 0 / 0.55); }
+    #pick-place p { margin: 0; font-size: 18px; text-shadow: 0 1px 6px rgb(0 0 0 / 0.7); }
+    #pick-place form { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; align-items: center; }
+    #pick-place input { width: min(420px, 80vw); font: inherit; padding: 8px 10px; border: 0; border-radius: 6px;
+      box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+    #pick-place form span { flex-basis: 100%; font-size: 13px; text-shadow: 0 1px 4px rgb(0 0 0 / 0.8); }
+    #pick-place button { font: inherit; color: #1d2a38; background: #fff; padding: 8px 14px; border: 0; border-radius: 6px;
+      cursor: pointer; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+    #pick-place .cities { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 720px; }
+    #pick-place .cities button { background: rgb(255 255 255 / 0.85); }
+    #pick-place .cities button:hover, #pick-place button:hover { background: #fff; }
     #place-search span { max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
   </style>
 </head>

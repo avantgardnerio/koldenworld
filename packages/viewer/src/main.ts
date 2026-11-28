@@ -5,7 +5,8 @@
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
-//   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts).
+//   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
+//   (place-picker.ts), forgetting the remembered place.
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -55,6 +56,7 @@ import { Promo, SCENES } from "./promo.ts";
 import { createFlatLayer, type FlatLayer, type FlatMesh } from "./flat-layer.ts";
 import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, type GlobeCamera } from "./globe-camera.ts";
 import { attachInput, isIdle } from "./input.ts";
+import { forgetPlace, lastPlace, pickPlace, rememberPlace } from "./place-picker.ts";
 import { attachPlaceSearch } from "./place-search.ts";
 import { businessSignBoxes, createSignLayer, streetSignBoxes, type SignLayer } from "./sign-layer.ts";
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
@@ -545,6 +547,7 @@ async function start(): Promise<void> {
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
     if (promoCamera) camera = promo.cameraAt(ground);
+    else if (!promo) rememberPlace(() => formatGlobeHash(camera));
     if (camera.h < ground + MIN_ALTITUDE) camera = { ...camera, h: ground + MIN_ALTITUDE };
     const dpr = devicePixelRatio;
     const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
@@ -888,7 +891,24 @@ async function start(): Promise<void> {
   };
 }
 
-signedIn().then((ok) => (ok ? start() : undefined)).catch((err: unknown) => {
+// Where to start: the URL's camera, else where they last were, else (a signed-in player new to this browser) wherever
+// they pick (place-picker.ts). ?pick=1 forgets where they were and asks, camera or not (then leaves the URL, so a
+// reload stays put). A promo scene has its own camera.
+signedIn().then(async (who) => {
+  if (who === "out") return;
+  if (params.has("pick")) {
+    forgetPlace();
+    await pickPlace();
+    const url = new URL(location.href);
+    url.searchParams.delete("pick");
+    history.replaceState(null, "", url);
+  } else if (!promoScene && !parseGlobeHash(location.hash)) {
+    const last = lastPlace();
+    if (last && parseGlobeHash(last)) history.replaceState(null, "", last);
+    else if (who === "in") await pickPlace();
+  }
+  await start();
+}).catch((err: unknown) => {
   status.state = "error";
   status.error = err instanceof Error ? err.message : String(err);
   console.error(err);

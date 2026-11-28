@@ -5,7 +5,7 @@
 
 /** Height to arrive at, m above the ellipsoid: terrain is only known in Colorado so far (ground 0 elsewhere), so high
  * enough to be above Denver (~1,600 m) and still close enough to see a city at sea level. */
-const ARRIVAL_HEIGHT = 2500;
+export const ARRIVAL_HEIGHT = 2500;
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 
 /** Adds the search box. `heading` gives the camera's current yaw and pitch (degrees) to keep on arrival. */
@@ -51,22 +51,31 @@ export function attachPlaceSearch(canvas: HTMLCanvasElement, heading: () => [yaw
     if (!query) return;
     note.textContent = "searching…";
     try {
-      const url = `${NOMINATIM}?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`;
-      const response = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(`Nominatim answered ${response.status}`);
-      const places = (await response.json()) as { lat: string; lon: string; display_name: string }[];
-      const place = places[0];
+      const place = await geocode(query);
       if (!place) {
         note.textContent = "not found";
         return;
       }
-      const [yaw, pitch] = heading();
-      location.hash = `#${Number(place.lat).toFixed(7)},${Number(place.lon).toFixed(7)},${ARRIVAL_HEIGHT},` +
-        `${yaw.toFixed(1)},${pitch.toFixed(1)}`;
-      note.textContent = place.display_name;
+      location.hash = arrivalHash(place.lat, place.lon, ...heading());
+      note.textContent = place.name;
       setTimeout(close, 1500);
     } catch (err) {
       note.textContent = String(err);
     }
   });
+}
+
+/** The first place Nominatim finds for some text, or null. */
+export async function geocode(query: string): Promise<{ lat: number; lon: number; name: string } | null> {
+  const url = `${NOMINATIM}?format=jsonv2&limit=1&q=${encodeURIComponent(query)}`;
+  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(`Nominatim answered ${response.status}`);
+  const places = (await response.json()) as { lat: string; lon: string; display_name: string }[];
+  const place = places[0];
+  return place ? { lat: Number(place.lat), lon: Number(place.lon), name: place.display_name } : null;
+}
+
+/** The camera's URL hash for arriving over a place, looking `yaw` (from north) and `pitch` (degrees). */
+export function arrivalHash(lat: number, lon: number, yaw: number, pitch: number): string {
+  return `#${lat.toFixed(7)},${lon.toFixed(7)},${ARRIVAL_HEIGHT},${yaw.toFixed(1)},${pitch.toFixed(1)}`;
 }
