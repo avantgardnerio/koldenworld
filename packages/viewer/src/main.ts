@@ -45,6 +45,7 @@ import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
+import { tooWeak, tooWeakNote } from "./device-check.ts";
 import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
 import { Menu } from "./menu.ts";
@@ -2034,8 +2035,9 @@ async function start(): Promise<void> {
 
 // Where to start: the URL's camera, else where they last were, else (a signed-in player new to this browser) wherever
 // they pick (place-picker.ts). ?pick=1 forgets where they were and asks, camera or not (then leaves the URL, so a
-// reload stays put). A promo scene has its own camera.
-signedIn().then(async (who) => {
+// reload stays put). A promo scene has its own camera. First, a device that can't take it (a phone) gets a note.
+const weak = tooWeak();
+(weak ? tooWeakNote(weak) : Promise.resolve()).then(signedIn).then(async (who) => {
   if (who === "out") return;
   if (params.has("pick")) {
     forgetPlace();
