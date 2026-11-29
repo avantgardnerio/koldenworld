@@ -108,7 +108,7 @@ export class OnFoot {
     if (aiming) for (let k = 0; k < (input.fire ?? 0); k++) if (fire(this.inventory)) this.shoot();
     // Carrying a sign, a click swings it (once the last swing is over), toward where the camera looks.
     this.sinceSwing += dt;
-    if (this.carrying && input.fire && this.sinceSwing >= SWING.out + SWING.back) this.sinceSwing = 0;
+    if (this.carrying && input.fire && this.sinceSwing >= SWING.out + SWING.back) [this.sinceSwing, this.swingLanded] = [0, false];
     if (this.sinceSwing < SWING.out) this.walker.heading = this.yaw;
     if (aiming && this.sinceShot >= SHOT_HOLD) this.aimPitch = this.pitch;
     // Forward is where the camera looks, level; right is to its right.
@@ -157,6 +157,8 @@ export class OnFoot {
   /** A street sign they've yanked out and carry in both hands: its blades' texts. */
   carrying?: readonly [string, string];
   private sinceSwing = Infinity;  // s
+  /** This swing has hit something already (one thing a swing). */
+  swingLanded = false;
 
   /**
    * How far through a swing of the sign they are: 0 at rest, rising to 1 (swung through, to the left) in SWING.out s,
@@ -190,14 +192,8 @@ export class OnFoot {
    * hits or as far as the gun carries; from the muzzle, the arm pointed at where it stopped.
    */
   private shoot(): void {
-    const w = this.walker, gun = heldGun(this.inventory)!, cp = Math.cos(this.pitch);
-    // Along where the crosshair is now: the camera's line, swayed (right is a smaller yaw).
-    const [sx, sy] = this.sway, [yaw, pitch] = [this.yaw - sx, this.pitch + sy], cq = Math.cos(pitch);
-    const d: Vec3 = [Math.cos(yaw) * cq, Math.sin(yaw) * cq, Math.sin(pitch)];
-    // The camera, as camera() places it (without its ground clearance), and the ray from beside them.
-    const [cx, cy] = [Math.cos(this.yaw) * cp, Math.sin(this.yaw) * cp], back = this.cameraDistance();
-    const eye: Vec3 = [w.x - cx * back, w.y - cy * back, w.z + VIEW.eye - Math.sin(this.pitch) * back];
-    const from: Vec3 = [eye[0] + d[0] * back, eye[1] + d[1] * back, eye[2] + d[2] * back];
+    const w = this.walker, gun = heldGun(this.inventory)!;
+    const { from, d } = this.crosshairRay();
     const { t, hit } = this.local.raycast(from, d, gun.range);
     const end: Vec3 = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
     // Facing where the camera looks; the right shoulder, and the arm from it toward where the shot stopped.
@@ -210,6 +206,21 @@ export class OnFoot {
     this.sinceShot = 0;
     const ecef = (p: Vec3) => geodeticToEcef({ ...this.local.geodetic(p[0], p[1]), h: p[2] });
     this.onShot?.(ecef(muzzle), ecef(end), hit, this.holding);
+  }
+
+  /**
+   * The line through the crosshair, as a shot takes it (in this frame): from the camera along where it looks (swayed:
+   * where the crosshair is), starting beside them.
+   */
+  crosshairRay(): { from: Vec3; d: Vec3 } {
+    const w = this.walker, cp = Math.cos(this.pitch);
+    // Along where the crosshair is now: the camera's line, swayed (right is a smaller yaw).
+    const [sx, sy] = this.sway, [yaw, pitch] = [this.yaw - sx, this.pitch + sy], cq = Math.cos(pitch);
+    const d: Vec3 = [Math.cos(yaw) * cq, Math.sin(yaw) * cq, Math.sin(pitch)];
+    // The camera, as camera() places it (without its ground clearance), and the ray from beside them.
+    const [cx, cy] = [Math.cos(this.yaw) * cp, Math.sin(this.yaw) * cp], back = this.cameraDistance();
+    const eye: Vec3 = [w.x - cx * back, w.y - cy * back, w.z + VIEW.eye - Math.sin(this.pitch) * back];
+    return { from: [eye[0] + d[0] * back, eye[1] + d[1] * back, eye[2] + d[2] * back], d };
   }
 
   /** Where the crosshair is off the camera's line now, radians: right and up (trailing their steps' U). */

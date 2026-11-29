@@ -41,7 +41,7 @@ export {
   type WaterAreaInput, type WaterwayInput,
 } from "./water.ts";
 export { ACTIONS, SIGN_SETBACK, signText, streetSigns, type StreetSigns } from "./signs.ts";
-export { CAR_PAINTS, CAR_PALETTE, carMeshes, PAINT_WEIGHTS, sedanMesh, type CarShape } from "./cars.ts";
+export { BROKEN, brokenModel, CAR_MODEL_COUNT, CAR_PAINTS, CAR_PALETTE, carMeshes, PAINT_WEIGHTS, sedanMesh, type CarShape } from "./cars.ts";
 export type { ModelMesh } from "./model-mesh.ts";
 export {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftKind, aircraftMesh, aircraftMeshes, parseAircraft, tailColor, TAIL_COLORS,

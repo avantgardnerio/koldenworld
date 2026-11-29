@@ -2,7 +2,8 @@
 // the clock, a mini map of the streets and buildings around the player
 // (turning with the camera, so up is where they look; them an arrow, below
 // the middle so more of what's ahead shows), and, above their balance in their bank app (Vonmo), their health as their
-// Flipbit watch (paired over Bluetooth) reports it: hearts. A DOM element over the canvas; the map is a 2D canvas, redrawn
+// Flipbit watch (paired over Bluetooth) reports it: hearts. Notifications
+// (notify) drop over the top of the map for a few seconds. A DOM element over the canvas; the map is a 2D canvas, redrawn
 // every frame from the loaded fine cells' road graphs and building footprints.
 
 import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
@@ -24,6 +25,9 @@ export interface MapCell {
 /** A full health's hearts. */
 export const HEARTS = 3;
 
+/** s a notification shows. */
+const NOTICE = 4;
+
 const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
 
 export class Phone {
@@ -33,22 +37,34 @@ export class Phone {
   private ctx: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
   private hearts: HTMLElement;
+  private notice: HTMLElement;
+  private noticeUntil = 0;  // performance.now() ms
   private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "" };
 
   constructor(parent: HTMLElement) {
     this.el = document.createElement("div");
     this.el.id = "phone";
-    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><canvas></canvas>` +
+    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><div class="screen"><canvas></canvas><div class="notice" hidden></div></div>` +
       `<div class="watch"><span class="app"><span class="bt">ᛒ</span> flipbit</span><span class="hearts"></span></div>` +
       `<div class="bank"><span class="app">vonmo</span><span class="balance"></span></div>`;
     parent.append(this.el);
     this.clock = this.el.querySelector(".clock")!;
     this.bank = this.el.querySelector(".balance")!;
     this.hearts = this.el.querySelector(".hearts")!;
+    this.notice = this.el.querySelector(".notice")!;
     this.canvas = this.el.querySelector("canvas")!;
     this.canvas.style.width = `${SIZE.w}px`;
     this.canvas.style.height = `${SIZE.h}px`;
     this.ctx = this.canvas.getContext("2d")!;
+  }
+
+  /** Shows a notification (app: its name, as the rows show it) for NOTICE s. */
+  notify(app: string, text: string): void {
+    this.notice.innerHTML = `<b></b> `;
+    this.notice.firstElementChild!.textContent = app;
+    this.notice.append(text);
+    this.notice.hidden = false;
+    this.noticeUntil = performance.now() + NOTICE * 1000;
   }
 
   /** The time, the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their money. */
@@ -59,6 +75,7 @@ export class Phone {
     if (bank !== l.bank) this.bank.textContent = l.bank = bank;
     const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));
     if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
+    if (!this.notice.hidden && performance.now() > this.noticeUntil) this.notice.hidden = true;
     // (Else once a second anyway, for cells coming in.)
     const now = performance.now(), dh = o.heading - l.heading;
     const turned = Math.abs(dh - 2 * Math.PI * Math.round(dh / (2 * Math.PI))), moved = Math.hypot(o.at[0] - l.x, o.at[1] - l.y);

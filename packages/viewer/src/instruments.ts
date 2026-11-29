@@ -11,7 +11,9 @@
 // - Driving: a speedometer (km/h; R in reverse) with the heading above it,
 //   and the wheel (left–right) and pedal (throttle up, brake down) beside it.
 // - On foot: the inventory along the bottom (what's in hand outlined, a gun's
-//   rounds beside it; their money, if any, to its left), a red dot sight's reticle with a gun in hand (a dot in
+//   rounds beside it), each gun's magazine in the bottom right (its rounds
+//   drawn in it, stacked from the top as a double-stack magazine holds them;
+//   the count and the spares under it; the one in hand bright), a red dot sight's reticle with a gun in hand (a dot in
 //   a ring, bright aiming; swaying with their steps, where shots go), and a
 //   hint now and then (what F does).
 //
@@ -35,10 +37,20 @@ export interface HandData {
   slots: string[];    // the inventory's items, by name
   selected: number;   // the one in hand
   rounds?: string;    // a gun in hand: what's in it ("18/18", "reloading")
-  money: number;      // $
+  mags: Mag[];        // each gun they have, in inventory order
   crosshair: boolean; // a gun in hand
   aiming: boolean;
   sway: [number, number];  // the crosshair off the middle, radians right and up
+}
+
+/** A gun's magazine: what's in it, of how many; a rifle's (long and curved) or a pistol's; in hand; being reloaded. */
+export interface Mag {
+  rounds: number;
+  magazine: number;
+  spare: number;     // rounds besides, to reload with
+  rifle: boolean;
+  inHand: boolean;
+  reloading: boolean;
 }
 
 export interface DriveData {
@@ -96,7 +108,7 @@ export class Instruments {
       this.box(x, y, bw, bh, on ? ACCENT : "rgb(255 255 255 / 0.35)");
       this.text(`${i + 1}  ${name}${on && d.rounds ? `  ${d.rounds}` : ""}`, x, y + 5, 13, "center", on ? INK : "rgb(244 251 255 / 0.6)");
     });
-    if (d.money > 0) this.text(`$${d.money}`, x0 - bw / 2 - 14, y + 5, 15, "right");
+    this.mags(w, h, d.mags);
     if (!d.crosshair) return;
     // Off the middle by its sway, as the view projects it.
     const f = h / 2 / Math.tan(FOV_Y / 2);
@@ -260,6 +272,54 @@ export class Instruments {
     ctx.strokeText(s, x, y + dy);
     ctx.fillStyle = color;
     ctx.fillText(s, x, y + dy);
+  }
+
+  /**
+   * The magazines, right to left from the bottom right corner (above the credits): each an outline (a pistol's short
+   * and straight, a rifle's long and curved forward), its rounds in it (brass, tips forward: to the left), stacked
+   * zigzag from the top as the spring pushes them; under it how many, and the spares.
+   */
+  private mags(w: number, h: number, mags: Mag[]): void {
+    const ctx = this.ctx, step = 2;  // px down the magazine a round
+    let x = w - 30;
+    for (let i = mags.length - 1; i >= 0; i--) {
+      const m = mags[i]!, mw = m.rifle ? 16 : 13, mh = m.magazine * step + 8, bottom = h - 50, top = bottom - mh;
+      const color = m.inHand ? INK : "rgb(244 251 255 / 0.45)";
+      // Its shape: a rifle's leans forward (to the left, its gun facing that way) as it goes down.
+      const curve = m.rifle ? 10 : 2;
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(x - mw / 2, top);
+        ctx.lineTo(x + mw / 2, top);
+        ctx.quadraticCurveTo(x + mw / 2 - curve * 0.3, (top + bottom) / 2, x + mw / 2 - curve, bottom);
+        ctx.lineTo(x - mw / 2 - curve, bottom);
+        ctx.quadraticCurveTo(x - mw / 2 - curve * 0.3, (top + bottom) / 2, x - mw / 2, top);
+        ctx.closePath();
+      };
+      path();
+      ctx.fillStyle = "rgb(10 20 30 / 0.55)";
+      ctx.fill();
+      // The rounds, from the top: each a case and a tip, left and right of the middle in turn, following its curve.
+      ctx.globalAlpha = m.inHand ? 1 : 0.55;
+      for (let k = 0; k < (m.reloading ? 0 : m.rounds); k++) {
+        const y = top + 5 + k * step, t = (y - top) / mh, lean = -0.6 * curve * t * (1 - t) - curve * t * t;
+        const cx = x + lean + (k % 2 ? 1.6 : -1.6), len = mw - 6;
+        ctx.fillStyle = "#d8a23e";
+        ctx.fillRect(cx - len / 2 + 2, y - 1.3, len - 2, 2.6);
+        ctx.fillStyle = "#b8683a";
+        ctx.beginPath();
+        ctx.ellipse(cx - len / 2 + 2, y, 2.2, 1.3, 0, Math.PI / 2, (3 * Math.PI) / 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      path();
+      ctx.lineWidth = m.inHand ? 2 : 1.5;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      this.text(m.reloading ? "…" : `${m.rounds}`, x - curve / 2, bottom + 16, m.inHand ? 15 : 13, "center", color);
+      if (m.spare > 0) this.text(`+${m.spare}`, x - curve / 2, bottom + 31, 11, "center", "rgb(244 251 255 / 0.7)");
+      x -= mw + curve + 24;
+    }
   }
 
   /** A value's box, centered at (x, y). */

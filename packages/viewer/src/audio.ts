@@ -1,6 +1,7 @@
 // Sounds, made on the spot with Web Audio (no files): a gunshot is a burst of
 // noise, bright at first and darkening as it dies away, over a low thump; a
-// rifle's is sharper, louder and rings on longer. The audio context starts on
+// rifle's is sharper, louder and rings on longer. Glass breaking is a thud,
+// a bright crash of noise and a scatter of tinkles. The audio context starts on
 // the first sound (after a click, so the browser allows it).
 
 let ctx: AudioContext | undefined;
@@ -12,16 +13,21 @@ const SHOT = {
   rifle: { gain: 1.0, bright: 14000, ring: 0.7, thump: 110 },
 } as const;
 
-/** A shot from a gun, now. */
-export function gunshot(gun: "pistol" | "rifle" = "pistol"): void {
-  const s = SHOT[gun];
+/** The audio context, and the shared buffer of white noise. */
+function audio(): { c: AudioContext; noise: AudioBuffer } {
   ctx ??= new AudioContext();
-  const c = ctx, t = c.currentTime;
   if (!noise) {
-    noise = c.createBuffer(1, Math.round(c.sampleRate * 0.8), c.sampleRate);
+    noise = ctx.createBuffer(1, Math.round(ctx.sampleRate * 0.8), ctx.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
+  return { c: ctx, noise };
+}
+
+/** A shot from a gun, now. */
+export function gunshot(gun: "pistol" | "rifle" = "pistol"): void {
+  const s = SHOT[gun];
+  const { c, noise } = audio(), t = c.currentTime;
   // The crack: noise through a low-pass that closes, fading fast.
   const crack = c.createBufferSource(), filter = c.createBiquadFilter(), gain = c.createGain();
   crack.buffer = noise;
@@ -42,4 +48,35 @@ export function gunshot(gun: "pistol" | "rifle" = "pistol"): void {
   thump.connect(tg).connect(c.destination);
   thump.start(t);
   thump.stop(t + 0.2);
+}
+
+/** A car window smashed, now: the blow's thud, the glass's crash (high noise, fading), then bits of it tinkling down. */
+export function glassBreak(): void {
+  const { c, noise } = audio(), t = c.currentTime;
+  const thud = c.createOscillator(), tg = c.createGain();
+  thud.frequency.setValueAtTime(180, t);
+  thud.frequency.exponentialRampToValueAtTime(60, t + 0.1);
+  tg.gain.setValueAtTime(0.6, t);
+  tg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+  thud.connect(tg).connect(c.destination);
+  thud.start(t);
+  thud.stop(t + 0.16);
+  const crash = c.createBufferSource(), hp = c.createBiquadFilter(), cg = c.createGain();
+  crash.buffer = noise;
+  hp.type = "highpass";
+  hp.frequency.value = 2500;
+  cg.gain.setValueAtTime(0.8, t);
+  cg.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+  crash.connect(hp).connect(cg).connect(c.destination);
+  crash.start(t);
+  crash.stop(t + 0.45);
+  for (let k = 0; k < 7; k++) {
+    const at = t + 0.05 + Math.random() * 0.5, tink = c.createOscillator(), g = c.createGain();
+    tink.frequency.value = 3000 + Math.random() * 4000;
+    g.gain.setValueAtTime(0.12, at);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.06);
+    tink.connect(g).connect(c.destination);
+    tink.start(at);
+    tink.stop(at + 0.07);
+  }
 }

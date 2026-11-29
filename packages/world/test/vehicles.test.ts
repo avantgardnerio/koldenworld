@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, carMeshes, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
+  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carMeshes, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
   type RoadWayInput,
 } from "../src/index.ts";
 
@@ -17,8 +17,9 @@ describe("sedanMesh", () => {
     return { lo, hi };
   };
 
-  it("makes one per model, each its shape's size, facing +y, tires on z = 0", () => {
-    expect(meshes).toHaveLength(VEHICLE_MODELS.length);
+  it("makes one per model (each paint, intact and with either front window broken), its shape's size, tires on z = 0", () => {
+    expect(meshes).toHaveLength(CAR_MODEL_COUNT);
+    expect(CAR_MODEL_COUNT).toBe(3 * VEHICLE_MODELS.length);
     for (const m of meshes) {
       const { lo, hi } = bounds(m);
       expect(hi[1]! - lo[1]!).toBeCloseTo(SHAPE.length, 1);  // lights stand 5 mm proud
@@ -31,6 +32,20 @@ describe("sedanMesh", () => {
 
   it("stays under the old Kenney sedan's 2,032 triangles", () => {
     expect(meshes[0]!.indices.length / 3).toBeLessThan(2032);
+  });
+
+  it("breaks a front window to the inside's dark, on the side asked, the rest of the glass intact", () => {
+    const swatches = (m: { uvs: Float32Array }) => Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 16 - 0.5));
+    const count = (m: { uvs: Float32Array }, sw: number) => swatches(m).filter((s) => s === sw).length;
+    const [intact, left, right] = [meshes[0]!, meshes[brokenModel(0, BROKEN.left)]!, meshes[brokenModel(0, BROKEN.right)]!];
+    expect(count(intact, 14)).toBe(0);
+    expect(count(left, 14)).toBeGreaterThan(0);
+    expect(count(left, 14)).toBe(count(right, 14));
+    expect(count(left, 8) + count(left, 14)).toBe(count(intact, 8));
+    // Left: the broken faces are on the left (x < 0).
+    const xs = (m: { positions: Float32Array }, sw: number) => swatches(m).flatMap((s, i) => (s === sw ? [m.positions[3 * i]!] : []));
+    expect(Math.max(...xs(left, 14))).toBeLessThan(0);
+    expect(Math.min(...xs(right, 14))).toBeGreaterThan(0);
   });
 
   it("differs only in paint, and has glass", () => {

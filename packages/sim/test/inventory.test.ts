@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { createInventory, drop, fire, give, held, ITEMS, reload, select, stepInventory } from "../src/index.ts";
+import { createInventory, drop, fire, give, held, ITEMS, LOOT, lootCar, reload, select, stepInventory } from "../src/index.ts";
 
 const pistol = ITEMS.pistol.gun!, rifle = ITEMS.rifle.gun!;
 
-/** Empty hands, then a loaded pistol and a loaded rifle. */
+/** Empty hands, then a loaded pistol and a loaded rifle, each with a spare magazine's worth. */
 function armed() {
   const inv = createInventory();
-  give(inv, "pistol", pistol.magazine);
-  give(inv, "rifle", rifle.magazine);
+  give(inv, "pistol", 2 * pistol.magazine);
+  give(inv, "rifle", 2 * rifle.magazine);
   return inv;
 }
 
@@ -20,16 +20,18 @@ describe("inventory", () => {
     expect(fire(inv)).toBe(false);
   });
 
-  it("takes what it's given into new slots, a gun it has already into that one's rounds, up to full", () => {
+  it("takes what it's given into new slots, a gun it has already into that one's rounds: the magazine, then spares", () => {
     const inv = createInventory();
     expect(give(inv, "pistol", 5)).toBe(1);
     expect(give(inv, "rifle", 99)).toBe(2);
     expect(inv.rounds).toEqual([0, 5, rifle.magazine]);
+    expect(inv.spare).toEqual([0, 0, 99 - rifle.magazine]);
     expect(give(inv, "pistol", 4)).toBe(1);
     expect(inv.items).toEqual(["hands", "pistol", "rifle"]);
     expect(inv.rounds[1]).toBe(9);
-    give(inv, "pistol", 99);
+    give(inv, "pistol", 20);
     expect(inv.rounds[1]).toBe(pistol.magazine);
+    expect(inv.spare[1]).toBe(29 - pistol.magazine);
   });
 
   it("drops a slot (never empty hands), leaving them empty-handed if it was in hand", () => {
@@ -88,6 +90,25 @@ describe("inventory", () => {
     expect(fire(inv)).toBe(false);
     stepInventory(inv, pistol.reload / 2);
     expect(inv.rounds[1]).toBe(pistol.magazine);
+    expect(inv.spare[1]).toBe(0);
+    expect(fire(inv)).toBe(true);
+  });
+
+  it("out of spares, an empty gun stays empty: no reload, no shot", () => {
+    const inv = createInventory();
+    give(inv, "pistol", 2);
+    select(inv, 1);
+    expect(fire(inv)).toBe(true);
+    stepInventory(inv, pistol.interval);
+    expect(fire(inv)).toBe(true);
+    stepInventory(inv, pistol.interval);
+    expect(fire(inv)).toBe(false);
+    expect(inv.reloading).toBe(0);
+    reload(inv);
+    expect(inv.reloading).toBe(0);
+    stepInventory(inv, 10);
+    expect(fire(inv)).toBe(false);
+    give(inv, "pistol", 3);  // found some
     expect(fire(inv)).toBe(true);
   });
 
@@ -103,5 +124,18 @@ describe("inventory", () => {
     expect(inv.reloading).toBe(0);
     select(inv, 1);
     expect(inv.rounds[1]).toBe(pistol.magazine - 1);
+  });
+
+  it("loots a car: cash in range into the money, sometimes a pistol with some rounds", () => {
+    const inv = createInventory();
+    const seq = (...v: number[]) => () => v.shift()!;
+    expect(lootCar(inv, seq(0, 0.9))).toEqual({ money: LOOT.money[0], pistol: 0 });
+    expect(inv.items).toEqual(["hands"]);
+    const big = lootCar(inv, seq(1, 0.1, 0.5));
+    expect(big.money).toBe(LOOT.money[1]);
+    expect(inv.money).toBe(LOOT.money[0] + LOOT.money[1]);
+    expect(big.pistol).toBeGreaterThan(0);
+    expect(inv.items).toEqual(["hands", "pistol"]);
+    expect(inv.rounds[1]).toBe(big.pistol);
   });
 });

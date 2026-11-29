@@ -129,6 +129,42 @@ export function carriedSignBoxes(texts: readonly [string, string]): TextBox[] {
 }
 
 /**
+ * A dropped street sign as boxes, lying where it fell (its frame: x east, y north, z up, from the ground at the
+ * dropper's feet): its pole along `heading` (radians counterclockwise from east) on the ground, from a little behind
+ * them out ahead; at its top end the first blade (texts[0]) flat on the ground, the second standing up off it.
+ */
+export function droppedSignBoxes(texts: readonly [string, string], heading: number): TextBox[] {
+  const along = [Math.cos(heading), Math.sin(heading), 0], side = [-Math.sin(heading), Math.cos(heading), 0], up = [0, 0, 1];
+  const at = (t: number, lift: number) => [along[0]! * (t - 0.5), along[1]! * (t - 0.5), lift];
+  const blade = { color: GREEN, textColor: "#ffffff", border: "#ffffff", faces: "both" as const };
+  return [
+    { center: at(POLE.height / 2, POLE.half), axes: [side, up, along], half: [POLE.half, POLE.half, POLE.height / 2], color: "#8d9096" },
+    {
+      ...blade, text: texts[0], center: at(BLADE.at[0]!, BLADE.half).map((v, k) => v + side[k]! * BLADE.length / 2),
+      axes: [side, up, along], half: [BLADE.length / 2, BLADE.half, BLADE.height / 2],
+    },
+    {
+      ...blade, text: texts[1], center: at(BLADE.at[1]!, BLADE.length / 2 + POLE.half), axes: [up, side, along],
+      half: [BLADE.length / 2, BLADE.half, BLADE.height / 2],
+    },
+  ];
+}
+
+/**
+ * Where a carried sign can hit something, in its carrier's frame (as carriedSignBoxes, before any swing): points up
+ * its pole from the hands to the top, and its blades' far ends; x, y, z interleaved.
+ */
+export function carriedSignPoints(): Float32Array {
+  const n = Math.hypot(...CARRY.dir), d = CARRY.dir.map((v) => v / n);
+  const a0 = [0, d[2]!, -d[1]!], an = Math.hypot(...a0), a = a0.map((v) => v / an);
+  const b = [d[1]! * a[2]! - d[2]! * a[1]!, d[2]! * a[0]! - d[0]! * a[2]!, d[0]! * a[1]! - d[1]! * a[0]!];
+  const at = (t: number) => CARRY.hands.map((v, i) => v + d[i]! * (t - CARRY.grip));
+  const pts = [1.4, 2.0, 2.6, POLE.height].map(at);
+  [a, b].forEach((along, i) => pts.push(at(BLADE.at[i]!).map((v, k) => v + along[k]! * BLADE.length)));
+  return Float32Array.from(pts.flat());
+}
+
+/**
  * A carried sign, `p` of the way through a swing (0 at rest, 1 swung through): turned about the hands, its pole first
  * lowered toward level (all the way halfway), and swept around from over the right shoulder, across the front, to the
  * left. In the carrier's frame: the turn (3×3, column-major) into `rot`, and the shift after it (so the hands stay put)

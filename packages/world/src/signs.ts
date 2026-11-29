@@ -31,7 +31,7 @@ export interface StreetSigns {
 }
 
 /** What can be done to each kind of thing, in order: a click does the first. */
-export const ACTIONS = { streetSign: ["yank"] } as const;
+export const ACTIONS = { streetSign: ["yank"], droppedSign: ["pick up"] } as const;
 
 const WORDS: Record<string, string> = {
   North: "N", South: "S", East: "E", West: "W", Northeast: "NE", Northwest: "NW", Southeast: "SE", Southwest: "SW",

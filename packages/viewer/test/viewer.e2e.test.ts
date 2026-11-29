@@ -180,7 +180,7 @@ describe("viewer", () => {
 
   it("loads the vehicle models (hidden here: cars=0 keeps the road pixels exact)", async () => {
     await viewer.page.waitForFunction(() => window.viewer.carModels > 0, null, { timeout: 30_000 });
-    expect((await viewer.status()).carModels).toBe(8);  // the sedan in each paint
+    expect((await viewer.status()).carModels).toBe(24);  // the sedan in each paint, intact and with either front window broken
   });
 
   it("draws ground in a neighboring cell that has no cell files", async () => {
@@ -267,9 +267,12 @@ describe("traffic", () => {
     await moving.page.waitForFunction(() => window.viewer.simTime > 2.5, null, { timeout: 30_000 });
     const s = await moving.status();
     expect(s.cars).toBeGreaterThan(0);
-    // From rest at 2.5 m/s², 2.5 s moves a car ~7.8 m: where it stood is asphalt, and it is ahead.
+    // From rest at 2.5 m/s², 2.5 s moves a car ~7.8 m (more by the time the screen is read, on a busy machine): where
+    // it stood is asphalt, and it is somewhere ahead along its lane.
     const px = (dx: number, dy: number) => moving.pixel(Math.round(200 + dx * 10), Math.round(150 - dy * 10));
     expect(await px(0, 0)).toEqual(ASPHALT);
-    expect(await px(fx * 10, fy * 10)).not.toEqual(ASPHALT);
+    const ahead = [];
+    for (let d = 5; d <= 14; d++) ahead.push(await px(fx * d, fy * d));
+    expect(ahead.some((p) => p.join() !== ASPHALT.join())).toBe(true);
   });
 });

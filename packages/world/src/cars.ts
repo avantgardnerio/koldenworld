@@ -12,7 +12,9 @@
 // trunk, the beltline itself; between, up the windshield, along the roof,
 // down the rear window). The glass is the faces of the greenhouse that aren't
 // pillars: the windshield, the side windows either side of the B pillar, the
-// rear window; each its own faces, in its own swatch, to break one day.
+// rear window; each its own faces, in its own swatch. A broken model has a
+// front side window smashed (left or right): crazed white, as tempered glass
+// goes.
 //
 // Round wheels in the arches, lights and a grille front and back, mirrors.
 
@@ -30,8 +32,8 @@ export const CAR_PAINTS = ["white", "black", "gray", "silver", "blue", "red", "b
 export const PAINT_WEIGHTS = [24, 20, 17, 14, 10, 9, 3, 3];
 const PAINT_COLORS = ["#e9eaec", "#1c1e22", "#6b7077", "#b4b8bd", "#2c4f86", "#a5262a", "#c9b994", "#2f5a43"];
 
-const SWATCH = { glass: 8, tire: 9, rim: 10, dark: 11, headlight: 12, taillight: 13 } as const;
-const PALETTE = [...PAINT_COLORS, "#283542", "#1a1a1a", "#a9adb2", "#2a2c2f", "#f4f1e0", "#c0221e"];
+const SWATCH = { glass: 8, tire: 9, rim: 10, dark: 11, headlight: 12, taillight: 13, broken: 14 } as const;
+const PALETTE = [...PAINT_COLORS, "#283542", "#1a1a1a", "#a9adb2", "#2a2c2f", "#f4f1e0", "#c0221e", "#d3d9de"];
 const PALETTE_SIZE = 16;
 
 /** RGBA, 16 × 1: the texture cars' uvs point at. */
@@ -44,25 +46,36 @@ export const CAR_PALETTE: Uint8Array = (() => {
   return out;
 })();
 
+/** Which front side window is broken: none, the left's (the driver's), the right's. */
+export const BROKEN = { none: 0, left: 1, right: 2 } as const;
+
+/**
+ * Every car model, by index: the sedan in each paint (VEHICLE_MODELS' order: what traffic is placed as), then each with
+ * its left front window broken, then its right.
+ */
+export const CAR_MODEL_COUNT = CAR_PAINTS.length * 3;
+/** A model with a front side window broken (BROKEN.left or right), from its intact one. */
+export const brokenModel = (model: number, side: number) => (model % CAR_PAINTS.length) + CAR_PAINTS.length * side;
+
 /**
  * The sedan's lines, m: its sill; the arches' clearance over the tire; where the hood meets the windshield (the cowl,
  * behind the front axle), the roof's front and back ends and the deck (the rear window's foot, ahead of the trunk's
- * end), from the middle; the pillars' widths; the beltline's height at the nose, the cowl, the deck and the tail;
+ * end), from the middle; the pillars: how far behind the cowl the side glass starts, the B pillar, the C pillar's width; the beltline's height at the nose, the cowl, the deck and the tail;
  * the greenhouse's tumblehome (the roof's width, of the body's).
  */
 const SEDAN_LINES = {
   sill: 0.24, archClear: 0.07, cowl: 0.95, roofFront: -0.05, roofBack: -0.95, deck: -1.65,
-  aPillar: 0.1, bPillar: [-0.45, -0.55], cPillar: 0.12,
+  aPillar: 0.25, bPillar: [-0.45, -0.55], cPillar: 0.12,
   belt: { nose: 0.64, hood: 0.8, cowl: 0.9, deck: 0.98, tail: 0.8 }, roofWidth: 0.72,
 };
 
-/** One sedan model per paint, in CAR_PAINTS' order. */
+/** Every car model (CAR_MODEL_COUNT of them, in their order). */
 export function carMeshes(shape: CarShape): ModelMesh[] {
-  return CAR_PAINTS.map((_, paint) => sedanMesh(shape, paint));
+  return [BROKEN.none, BROKEN.left, BROKEN.right].flatMap((broken) => CAR_PAINTS.map((_, paint) => sedanMesh(shape, paint, broken)));
 }
 
-/** A sedan of a given shape, in paint `paint` (its swatch). */
-export function sedanMesh(s: CarShape, paint: number): ModelMesh {
+/** A sedan of a given shape, in paint `paint` (its swatch), a front side window broken or not (BROKEN). */
+export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.none): ModelMesh {
   const b = new Builder(), S = SEDAN_LINES, W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
   const [axleF, axleR, r] = [s.wheelbase / 2, -s.wheelbase / 2, s.wheelRadius];
 
@@ -90,7 +103,7 @@ export function sedanMesh(s: CarShape, paint: number): ModelMesh {
   const topWidth = (y: number) => (inCabin(y) ? at(roofWidth, y) : 0.95 * W);
 
   // The stations: every bend of every profile, and the pillars' edges.
-  const pillars = [S.roofFront - S.aPillar, ...S.bPillar, S.roofBack + S.cPillar];
+  const pillars = [S.cowl - S.aPillar, ...S.bPillar, S.roofBack + S.cPillar];
   const ys = [...new Set([...sill, ...belt, ...cabin].map(([y]) => y).concat(pillars))]
     .filter((y) => y <= yF && y >= yR).sort((a, b) => b - a);
   type V3 = [number, number, number];
@@ -102,8 +115,12 @@ export function sedanMesh(s: CarShape, paint: number): ModelMesh {
   // A band's faces: e is the edge from ring point e to e + 1 (7: the bottom, from the left sill to the right).
   const glassSide = (y: number) => y < pillars[0]! && y > pillars[3]! && !(y < S.bPillar[0]! && y > S.bPillar[1]!);
   const glassTop = (y: number) => (y < S.cowl && y > S.roofFront) || (y < S.roofBack && y > S.deck);
+  // The broken window: the front one's side faces (edge 2 is the right side's greenhouse, 4 the left's).
+  const shattered = (e: number, y: number) =>
+    y > S.bPillar[0]! && ((broken === BROKEN.right && e === 2) || (broken === BROKEN.left && e === 4));
   const swatch = (e: number, y: number) =>
-    e === 7 ? SWATCH.dark : (e === 2 || e === 4) && glassSide(y) ? SWATCH.glass : e === 3 && glassTop(y) ? SWATCH.glass : paint;
+    e === 7 ? SWATCH.dark : (e === 2 || e === 4) && glassSide(y) ? (shattered(e, y) ? SWATCH.broken : SWATCH.glass)
+      : e === 3 && glassTop(y) ? SWATCH.glass : paint;
   for (let i = 0; i + 1 < ys.length; i++) {
     const [a, c] = [ring(ys[i]!), ring(ys[i + 1]!)], ym = (ys[i]! + ys[i + 1]!) / 2;
     for (let e = 0; e < 8; e++) b.quad(a[e]!, a[(e + 1) % 8]!, c[(e + 1) % 8]!, c[e]!, swatch(e, ym));

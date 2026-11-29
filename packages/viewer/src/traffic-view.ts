@@ -22,7 +22,7 @@
 
 import { BRAKING, CAR_LENGTH, createCars, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet } from "@game/sim";
 import {
-  edgeLanes, junctionReach, laneGeometry, lanePoint, turnPoint, VEHICLE_MODELS,
+  BROKEN, brokenModel, CAR_MODEL_COUNT, edgeLanes, junctionReach, laneGeometry, lanePoint, turnPoint,
   type LaneGeometry, type RoadGraph, type VehiclePlacements,
 } from "@game/world";
 import type { CarInstances } from "./car-layer.ts";
@@ -35,6 +35,8 @@ const HALF_WHEELBASE = 1.35;  // m
  * looking this far either side of its own line (m, about a lane), at cars this near (m) and in cells this near (m).
  */
 export const YIELD = { gap: 4, half: 2.2, near: 80, cells: 1500 };
+/** s a car must be kept at gunpoint for its driver to bail. */
+const GUNPOINT = 0.8;
 /** A traffic car's rectangle for collisions: half length, half width (m). */
 export const CAR_HALF = [SEDAN.length / 2, SEDAN.width / 2] as const;
 
@@ -174,8 +176,9 @@ export class TrafficView implements RoadNet {
    * view frame; as many as fit); returns how many.
    */
   yieldTo(me: readonly number[] | undefined, near: Float64Array): number {
-    const { cap, cell } = this.cars.c;
+    const { cap, cell, held } = this.cars.c;
     cap.fill(Infinity, 0, this.cars.count);
+    for (let i = 0; i < this.cars.count; i++) if (held[i]) cap[i] = 0;
     if (!me) return 0;
     const { rear, mid, front } = this;
     let n = 0;
@@ -190,10 +193,119 @@ export class TrafficView implements RoadNet {
       const fl = Math.hypot(front[0]! - rear[0]!, front[1]! - rear[1]!) || 1;
       const fx = (front[0]! - rear[0]!) / fl, fy = (front[1]! - rear[1]!) / fl;
       const ahead = dx * fx + dy * fy, aside = Math.abs(dx * fy - dy * fx);
-      if (ahead > 0 && aside < YIELD.half) cap[i] = Math.sqrt(2 * BRAKING * Math.max(0, ahead - CAR_LENGTH - YIELD.gap));
+      if (ahead > 0 && aside < YIELD.half && !held[i]) cap[i] = Math.sqrt(2 * BRAKING * Math.max(0, ahead - CAR_LENGTH - YIELD.gap));
       if (5 * n + 5 <= near.length) near.set([mid[0]!, mid[1]!, mid[2]!, fx, fy], 5 * n++);
     }
     return n;
+  }
+
+  /**
+   * A blow at points in the view frame (x, y, z interleaved): the first car (not already stopped for good) one of them
+   * is in (its rectangle, grown by `reach` m, up to its roof) has the front window on that side broken and stops for good.
+   * Its pose goes into `out` (middle x, y, z; forward x, y; the side hit, BROKEN.left or right); false if none was hit.
+   */
+  smash(points: ArrayLike<number>, reach: number, out: Float64Array): boolean {
+    const { held, model, cell } = this.cars.c;
+    for (let i = 0; i < this.cars.count; i++) {
+      if (held[i] || !this.slots[cell[i]!]) continue;
+      const pose = this.pose(i);
+      if (!pose) continue;
+      const [x, y, z, fx, fy] = pose;
+      for (let p = 0; p < points.length; p += 3) {
+        const dx = points[p]! - x, dy = points[p + 1]! - y, dz = points[p + 2]! - z;
+        const along = dx * fx + dy * fy, left = -dx * fy + dy * fx;
+        if (Math.abs(along) > CAR_HALF[0] + reach || Math.abs(left) > CAR_HALF[1] + reach || dz < 0 || dz > SEDAN.height + reach) continue;
+        const side = left > 0 ? BROKEN.left : BROKEN.right;
+        held[i] = 1;
+        model[i] = brokenModel(model[i]!, side);
+        out.set([x, y, z, fx, fy, side]);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The car stopped for good within `within` m of `me` (view frame), taken out of the traffic: its pose into `out`
+   * (middle x, y, z; forward x, y; its model); false if there's none.
+   */
+  take(me: readonly number[], within: number, out: Float64Array): boolean {
+    const { held, model } = this.cars.c;
+    for (let i = 0; i < this.cars.count; i++) {
+      const pose = held[i] ? this.pose(i) : undefined;
+      if (!pose || Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) > within) continue;
+      out.set([...pose, model[i]!]);
+      this.cars.remove(i);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Held at gunpoint: a ray (from, d: view frame; as far as `range` m) on the first car it meets, for `dt` s more.
+   * Kept on the same car for GUNPOINT s, that car stops for good (its driver bailing out): its pose into `out`, as
+   * smash writes it (the side: BROKEN.none), and true. `gunpoint` is how far along that is, 0..1.
+   */
+  aim(from: readonly number[], d: readonly number[], range: number, dt: number, out: Float64Array): boolean {
+    const { held } = this.cars.c, [hl, hw] = CAR_HALF;
+    let best = -1, bestT = range;
+    for (let i = 0; i < this.cars.count; i++) {
+      const pose = held[i] ? undefined : this.pose(i);
+      if (!pose || Math.hypot(pose[0] - from[0]!, pose[1] - from[1]!) > range + hl) continue;
+      // The ray in the car's frame (along, left, up), against its box: the slabs' overlap.
+      const [x, y, z, fx, fy] = pose, [ox, oy, oz] = [from[0]! - x, from[1]! - y, from[2]! - z];
+      const o = [ox * fx + oy * fy, -ox * fy + oy * fx, oz], v = [d[0]! * fx + d[1]! * fy, -d[0]! * fy + d[1]! * fx, d[2]!];
+      const lo = [-hl, -hw, 0], hi = [hl, hw, SEDAN.height];
+      let t0 = 0, t1 = bestT;
+      for (let k = 0; k < 3 && t0 <= t1; k++) {
+        if (Math.abs(v[k]!) < 1e-9) {
+          if (o[k]! < lo[k]! || o[k]! > hi[k]!) t0 = Infinity;
+          continue;
+        }
+        const [a, b] = [(lo[k]! - o[k]!) / v[k]!, (hi[k]! - o[k]!) / v[k]!];
+        t0 = Math.max(t0, Math.min(a, b));
+        t1 = Math.min(t1, Math.max(a, b));
+      }
+      if (t0 <= t1) [best, bestT] = [i, t0];
+    }
+    if (best < 0) {
+      this.gunpoint = 0;
+      return false;
+    }
+    // The same car as last time: about where it was then (rows move when cars are removed).
+    const pose = this.pose(best)!;
+    if (Math.hypot(pose[0] - this.aimedAt[0]!, pose[1] - this.aimedAt[1]!) > 3) this.gunpoint = 0;
+    this.aimedAt.set([pose[0], pose[1]]);
+    this.gunpoint += dt / GUNPOINT;
+    if (this.gunpoint < 1) return false;
+    this.gunpoint = 0;
+    held[best] = 1;
+    out.set([...pose, BROKEN.none]);
+    return true;
+  }
+  /** How far along holding a car at gunpoint is, 0..1 (0: no car aimed at). */
+  gunpoint = 0;
+  private aimedAt = new Float64Array(2);
+
+  /** Whether a car stopped for good is within `within` m of `me` (view frame). */
+  held(me: readonly number[], within: number): boolean {
+    const { held } = this.cars.c;
+    for (let i = 0; i < this.cars.count; i++) {
+      const pose = held[i] ? this.pose(i) : undefined;
+      if (pose && Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) <= within) return true;
+    }
+    return false;
+  }
+
+  /** Car i's middle (x, y, z) and level forward (x, y), in the view frame; undefined if its cell isn't placed. */
+  private pose(i: number): [number, number, number, number, number] | undefined {
+    if (!this.slots[this.cars.c.cell[i]!]?.model) return undefined;
+    const { rear, mid, front } = this;
+    this.pathPoint(i, -HALF_WHEELBASE, rear);
+    this.pathPoint(i, 0, mid);
+    this.pathPoint(i, HALF_WHEELBASE, front);
+    const fx = front[0]! - rear[0]!, fy = front[1]! - rear[1]!, fl = Math.hypot(fx, fy) || 1;
+    return [mid[0]!, mid[1]!, mid[2]!, fx / fl, fy / fl];
   }
 
   /** Writes the poses of cars in visible cells into per-model instance arrays, in the view frame. */
@@ -282,6 +394,6 @@ export class TrafficView implements RoadNet {
 }
 
 export const emptyInstances = (): CarInstances => ({
-  data: VEHICLE_MODELS.map(() => new Float32Array(6 * 256)),
-  count: VEHICLE_MODELS.map(() => 0),
+  data: Array.from({ length: CAR_MODEL_COUNT }, () => new Float32Array(6 * 256)),
+  count: Array.from({ length: CAR_MODEL_COUNT }, () => 0),
 });

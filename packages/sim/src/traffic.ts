@@ -50,6 +50,7 @@ export const CAR = {
   length: Float32Array, // m, the current edge's (copied on entry, so the batch pass needs no lookups)
   target: Float32Array, // m/s, the current lane's
   cap: Float32Array,    // m/s, what's ahead allows (Infinity: nothing); set from outside
+  held: Uint8Array,     // 1: stopped for good (its driver gone); set from outside
   pcell: Uint16Array,   // the road it came from (NONE: none)
   pedge: Uint32Array,
   pdir: Int8Array,

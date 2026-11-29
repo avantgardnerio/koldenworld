@@ -6,7 +6,7 @@
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
-//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded pistol and rifle from the start.
+//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded pistol and rifle (and two spare magazines each) from the start.
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -33,12 +33,13 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
-import { OnFoot } from "./on-foot.ts";
+import { ENTER, OnFoot } from "./on-foot.ts";
+import { Runners } from "./runners.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
@@ -46,8 +47,8 @@ import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
-import { BODY, createInventory, give, heldGun, ITEMS, SEDAN } from "@game/sim";
-import { gunshot } from "./audio.ts";
+import { BODY, createInventory, give, heldGun, ITEMS, lootCar, SEDAN } from "@game/sim";
+import { glassBreak, gunshot } from "./audio.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
@@ -59,7 +60,7 @@ import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, typ
 import { attachInput, isIdle } from "./input.ts";
 import { forgetPlace, lastPlace, pickPlace, rememberPlace } from "./place-picker.ts";
 import { attachPlaceSearch } from "./place-search.ts";
-import { businessSignBoxes, carriedSignBoxes, createSignLayer, streetSignBoxes, swingCarried, type SignLayer, type TextBox } from "./sign-layer.ts";
+import { businessSignBoxes, carriedSignBoxes, carriedSignPoints, createSignLayer, droppedSignBoxes, streetSignBoxes, swingCarried, type SignLayer, type TextBox } from "./sign-layer.ts";
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
@@ -124,6 +125,7 @@ const ROAD_BIAS = 0.3;
 /** Coarse tiles' massing is drawn only within this distance (m): past it a 15 m building is about a pixel tall. */
 const MASSING_DISTANCE = 12_000;
 /** The car the player drives (V): a sedan, as the traffic draws one. */
+/** The player's car to start with; a carjacked one becomes theirs. */
 const PLAYER_MODEL = VEHICLE_MODELS.indexOf("sedan-red");
 /** Driving with the mouse: the wheel's full lock is this many px of movement away (1/px), the pedal's full travel this many. */
 const MOUSE_WHEEL = 1 / 400, MOUSE_PEDAL = 1 / 300;
@@ -135,6 +137,10 @@ const CAR_DISTANCE = 1500;
 const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
 const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
+/** How many dropped signs lie about at most (the oldest goes). */
+const MAX_DROPPED = 8;
+/** m: how far a car can be held at gunpoint. */
+const GUNPOINT_RANGE = 25;
 /** m from their feet to a thing's foot within which they can do something to it (a click). */
 const REACH = 1.5;
 /** Cells within this distance (m) get people on their sidewalks; beyond 1.3× it they lose them. */
@@ -266,6 +272,7 @@ interface CellGpu {
 async function start(): Promise<void> {
   const canvas = document.querySelector("canvas")!;
   const hud = document.querySelector<HTMLElement>("#hud")!;
+  const fpsLabel = document.querySelector<HTMLElement>("#fps")!;
   const instruments = new Instruments(document.querySelector<HTMLCanvasElement>("#instruments")!);
   // The camera's motion, for the instruments: where it was last frame (ECEF), and its smoothed speed and climb.
   let lastEcef: Vec3 | undefined, lastH = 0, groundSpeed = 0, climb = 0;
@@ -440,15 +447,43 @@ async function start(): Promise<void> {
   const propInstances: CarInstances = { data: PROPS.map(() => new Float32Array(6 * 256)), count: PROPS.map(() => 0) };
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
-  let within: { g: CellGpu; sign: number; action: string } | undefined;
-  // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle, till they find more.
+  let within: { g?: CellGpu; sign: number; action: string } | undefined;  // g: a cell's street sign; else a dropped one
+  // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
+  const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
+  /** Puts down the sign they carry, at their feet, lying the way they face. */
+  const dropSign = (foot: OnFoot) => {
+    const w = foot.walker, texts = foot.carrying;
+    if (!texts) return;
+    const { lat, lon } = foot.local.geodetic(w.x, w.y), heading = w.heading;  // the local frame is ENU, its anchor near
+    const layer = createSignLayer(gl, droppedSignBoxes(texts, heading))!;
+    dropped.push({ frame: enuFrame({ lat, lon, h: w.z }), model: new Float32Array(16), heading, texts, layer });
+    if (dropped.length > MAX_DROPPED) dropped.shift()!.layer.dispose();
+    foot.carrying = undefined;
+  };
+  // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle with two spare magazines'
+  // worth each, till they find more.
   const inventory = createInventory();
-  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, ITEMS[k].gun!.magazine);
+  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, 3 * ITEMS[k].gun!.magazine);
   // The phone (always), and the cells its map draws from (those ready, each frame).
   const phone = new Phone(document.body);
   const mapCells: CellGpu[] = [];
   let carriedSign: SignLayer | undefined;
   const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
+  // Swinging it: where it can hit (in their frame, and in the view frame), what it hit (traffic's smash) and the
+  // view → their frame transform; those who run from it; the car they drive (a model).
+  const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(6);
+  const smashFrame = new Float64Array(16);
+  const runners = new Runners(), runnerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 16), count: 0 };
+  let playerModel = PLAYER_MODEL;
+  /** A stopped car's driver (its pose in the view frame, as traffic writes it) out the door (the left), running from them. */
+  const bail = (foot: OnFoot, vf: CellFrame, car: Float64Array) => {
+    const [x, y, z, fx, fy] = car, out = CAR_HALF[1] + 0.6, door = [x! - fy! * out, y! + fx! * out, z!];
+    const me = foot.pose(vf).pos, toLocal = frameToFrame(vf, foot.local.anchorFrame, smashFrame);
+    const lx = toLocal[0]! * door[0]! + toLocal[4]! * door[1]! + toLocal[8]! * door[2]! + toLocal[12]!;
+    const ly = toLocal[1]! * door[0]! + toLocal[5]! * door[1]! + toLocal[9]! * door[2]! + toLocal[13]!;
+    const [ax, ay] = [door[0]! - me[0], door[1]! - me[1]];
+    runners.add(foot.local, lx, ly, Math.atan2(toLocal[1]! * ax + toLocal[5]! * ay, toLocal[0]! * ax + toLocal[4]! * ay));
+  };
   // People (P): rows of them walking the sidewalks.
   const personRenderer = createPersonRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const personInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
@@ -538,7 +573,7 @@ async function start(): Promise<void> {
   // Vehicle models: generated, a sedan (sim's SEDAN) in each paint.
   const carRenderer: CarRenderer = createCarRenderer(gl,
     createCarModels(gl, carMeshes(SEDAN), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 16, 1)), CAR_LOD_DISTANCE);
-  status.carModels = VEHICLE_MODELS.length;
+  status.carModels = CAR_MODEL_COUNT;
 
   const visible: CellGpu[] = [];  // reused every frame
   /** Renders a frame; dt (s) advances the traffic. */
@@ -629,6 +664,10 @@ async function start(): Promise<void> {
       drawn.massing += massing.draw(f, g.model, sun, runs, n);
     }
     for (const g of visible) g.signs?.draw(f, g.model, sun);
+    for (const d of dropped) {
+      frameToFrame(d.frame, vf, d.model);
+      d.layer.draw(f, d.model, sun);
+    }
     // Shops: their doors (sliding open for someone on foot close by), and the insides of those near the camera.
     propInstances.count.fill(0);
     const walker = foot?.pose(vf).pos;
@@ -644,6 +683,12 @@ async function start(): Promise<void> {
           if (d < reachable) [reachable, within] = [d, { g, sign: k, action: ACTIONS.streetSign[0] }];
         }
       }
+      // Dropped signs, from about their middle (they lie from their feet out ahead).
+      dropped.forEach((s, k) => {
+        const m = s.model, at = toView(m, Math.cos(s.heading), Math.sin(s.heading), 0);
+        const d = Math.hypot(at[0] - walker[0], at[1] - walker[1], at[2] - walker[2]);
+        if (d < reachable + 0.5) [reachable, within] = [d, { sign: k, action: ACTIONS.droppedSign[0] }];
+      });
     }
     for (const g of visible) {
       if (!g.doors || !g.doorOpen || !g.shopUnits || !g.interiors) continue;
@@ -677,9 +722,9 @@ async function start(): Promise<void> {
       } else {
         carInstances.count.fill(0);
       }
-      if (drive) addCar(carInstances, PLAYER_MODEL, drive.pose(vf));
+      if (drive) addCar(carInstances, playerModel, drive.pose(vf));
       const parked = foot?.carPose(vf);
-      if (parked) addCar(carInstances, PLAYER_MODEL, parked);
+      if (parked) addCar(carInstances, playerModel, parked);
       if (promo) {
         const car = promo.car(vf);
         addCar(carInstances, car.model, car);
@@ -703,6 +748,27 @@ async function start(): Promise<void> {
         const [c0, c1, c2, t] = [onto(carriedTurn, 0), onto(carriedTurn, 3), onto(carriedTurn, 6), onto(carriedShift, 0)];
         carriedModel.set([...c0, 0, ...c1, 0, ...c2, 0, pos[0] + t[0], pos[1] + t[1], pos[2] + t[2], 1]);
         carriedSign?.draw(f, carriedModel, sun);
+        // Swinging: the first traffic car the sign comes into has its window smashed and stops; its driver bolts.
+        if (foot.swing > 0.3 && !foot.swingLanded) {
+          for (let p = 0; p < SIGN_POINTS.length; p += 3) {
+            const [x, y, z] = [SIGN_POINTS[p]!, SIGN_POINTS[p + 1]!, SIGN_POINTS[p + 2]!], m = carriedModel;
+            for (let k = 0; k < 3; k++) signPoints[p + k] = m[k]! * x + m[4 + k]! * y + m[8 + k]! * z + m[12 + k]!;
+          }
+          if (traffic.smash(signPoints, 0.1, smashed)) {
+            foot.swingLanded = true;
+            glassBreak();
+            bail(foot, vf, smashed);
+          }
+        }
+      }
+      // Aiming at a car: kept on it a moment, it stops and its driver bails.
+      if (foot.aiming) {
+        const { from, d } = foot.crosshairRay(), m = frameToFrame(foot.local.anchorFrame, vf, smashFrame);
+        const range = foot.local.raycast(from, d, GUNPOINT_RANGE).t;
+        const at = (p: number[], w: number) => [0, 1, 2].map((k) => m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + w * m[12 + k]!);
+        if (traffic.aim(at(from, 1), at(d, 0), range, dt, smashed)) bail(foot, vf, smashed);
+      } else {
+        traffic.gunpoint = 0;
       }
       if (foot.holding === "pistol") pistolRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.holding === "rifle") {
@@ -726,6 +792,10 @@ async function start(): Promise<void> {
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
+      // Carjacked drivers, running off.
+      runners.step(dt);
+      runners.instances(vf, runnerInstances);
+      personTriangles += personRenderer.draw(f, sun, ROAD_BIAS, runnerInstances);
       personTriangles += womanRenderer.draw(f, sun, ROAD_BIAS, womanInstances);
       vagrantView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
       vagrantView.instances(vagrantInstances);
@@ -780,12 +850,14 @@ async function start(): Promise<void> {
       foot ? undefined
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
       drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
-      foot && (within ? `Click: ${within.action}` :foot.nearCar ? "F: get in" : foot.car ? undefined : "V: fly"),
+      foot && (within ? `Click: ${within.action}` : traffic.gunpoint > 0 ? "Holding them…" : foot.nearCar || traffic.held(foot.pose(vf).pos, ENTER) ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot),
     );
     // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
     const player = (drive ?? foot)?.pose(vf).pos ?? [0, 0];
     phone.draw({ at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells });
+    const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
+    if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
     hud.textContent = `cells ${c.drawn} drawn / ${c.ready - c.missing - c.coarse} + ${c.coarse} coarse` +
       `${c.loading + c.queued ? ` +${c.loading + c.queued} loading` : ""}${c.failed ? `, ${c.failed} failed` : ""} ` +
@@ -821,11 +893,19 @@ async function start(): Promise<void> {
       // On foot: WASD relative to the camera, Shift to run, Space to jump; the mouse turns the camera behind them. A
       // click with empty hands does what's in reach: yanks a street sign out, into their arms.
       if (input.fire && within && foot.holding === "hands" && !foot.carrying) {
-        const { g, sign } = within, s = g.streetSigns!;
-        s.gone[sign] = 1;
-        g.signs?.dispose();
-        g.signs = createSignLayer(gl, [...streetSignBoxes(s), ...(g.shopSigns ?? [])]);
-        foot.carrying = [s.texts[s.text[2 * sign]!]!, s.texts[s.text[2 * sign + 1]!]!];
+        const { g, sign } = within;
+        if (g) {
+          const s = g.streetSigns!;
+          s.gone[sign] = 1;
+          g.signs?.dispose();
+          g.signs = createSignLayer(gl, [...streetSignBoxes(s), ...(g.shopSigns ?? [])]);
+          foot.carrying = [s.texts[s.text[2 * sign]!]!, s.texts[s.text[2 * sign + 1]!]!];
+        } else {
+          // Picked up again.
+          const [d] = dropped.splice(sign, 1);
+          d!.layer.dispose();
+          foot.carrying = d!.texts;
+        }
         carriedSign?.dispose();
         carriedSign = within = undefined;
         input.fire = 0;  // the click that yanked it doesn't swing it too
@@ -887,8 +967,20 @@ async function start(): Promise<void> {
       foot = onFoot(new OnFoot(car.lat, car.lon, car.heading, loaded, car, CAR_HALF));
       drive = undefined;
     } else if (foot?.car && foot.nearCar) {
+      dropSign(foot);
       drive = Drive.from(foot.car, loaded);
       foot = undefined;
+    } else if (foot && traffic.take(foot.pose(viewFrame(camera)).pos, ENTER, smashed)) {
+      // A carjacked car: out of the traffic, theirs to drive, as it is (its broken window too).
+      dropSign(foot);
+      const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
+      drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded);
+      playerModel = model!;
+      foot = undefined;
+      // What the driver left behind.
+      const found = lootCar(inventory);
+      phone.notify("vonmo", `+$${found.money} found in the car`);
+      if (found.pistol) setTimeout(() => phone.notify("found", `a pistol, ${found.pistol} rounds in it`), 4200);
     } else if (!foot) {
       foot = onFoot(new OnFoot(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded));
     }
@@ -909,10 +1001,13 @@ async function start(): Promise<void> {
     if (e.code === "KeyH") document.body.classList.toggle("help");
     if (e.code === "Backquote") document.body.classList.toggle("stats");
   });
-  // On foot: 1–9 take an inventory slot in hand; R reloads.
+  // On foot: 1–9 take an inventory slot in hand (putting down a sign they carry); R reloads.
   addEventListener("keydown", (e) => {
     if (!foot || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (/^Digit[1-9]$/.test(e.code)) foot.select(Number(e.code.slice(5)) - 1);
+    if (/^Digit[1-9]$/.test(e.code)) {
+      dropSign(foot);  // their hands full with a sign: down it goes first
+      foot.select(Number(e.code.slice(5)) - 1);
+    }
     if (e.code === "KeyR") foot.reload();
   });
 
@@ -975,7 +1070,11 @@ signedIn().then(async (who) => {
 function handData(foot: OnFoot): HandData {
   const inv = foot.inventory, gun = heldGun(inv);
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
-  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, money: inv.money, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
+  const mags = inv.items.flatMap((k, i) => {
+    const g = ITEMS[k].gun;
+    return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.spare[i]!, rifle: k === "rifle", inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
+  });
+  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, mags, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
 }
 
 /** Adds one car (position and forward direction, in the view frame) to a model's instances. */

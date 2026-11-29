@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
+import { BROKEN, brokenModel, buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
 import { emptyInstances, TrafficView } from "../src/traffic-view.ts";
 
 // A small network: a two-way road east with a 45° bend at a junction (two lanes each way, then
@@ -52,5 +52,68 @@ describe("traffic view", () => {
         }
       }
     }
+  });
+
+  it("a smashed car breaks its window on the side hit, stops for good, and can be taken out of the traffic", () => {
+    const t = new TrafficView(1);
+    const tc = t.add(g, {
+      count: 1, model: Uint8Array.of(3), edge: Uint32Array.of(0), dir: Int8Array.of(1), lane: Uint8Array.of(1), s: Float32Array.of(20),
+    }, identity);
+    tc.visible = true;
+    const out = emptyInstances(), hit = new Float64Array(6), near = new Float64Array(50);
+    for (let k = 0; k < 90; k++) {
+      t.yieldTo(undefined, near);
+      t.update(1 / 30, () => 0, 1, 2, true);
+    }
+    t.instances(out);
+    const [x, y, z] = out.data[3]!;
+    expect(t.smash([x! + 50, y!, z! + 1], 0.1, hit)).toBe(false);  // nothing there
+    // Heading east: its left is north (+y).
+    expect(t.smash([x!, y! + 1, z! + 1], 0.1, hit)).toBe(true);
+    expect(hit[5]).toBe(BROKEN.left);
+    expect(t.smash([x!, y! + 1, z! + 1], 0.1, hit)).toBe(false);  // once
+    for (let k = 0; k < 150; k++) {
+      t.yieldTo(undefined, near);
+      t.update(1 / 30, () => 0, 1, 2, true);
+    }
+    t.instances(out);
+    expect(out.count[3]).toBe(0);
+    expect(out.count[brokenModel(3, BROKEN.left)]).toBe(1);
+    const stopped = [...out.data[brokenModel(3, BROKEN.left)]!.subarray(0, 3)];
+    t.yieldTo(undefined, near);
+    t.update(1, () => 0, 1, 2, true);
+    t.instances(out);
+    expect([...out.data[brokenModel(3, BROKEN.left)]!.subarray(0, 3)]).toEqual(stopped);
+    expect(t.held([stopped[0]! + 20, stopped[1]!], 3.5)).toBe(false);
+    expect(t.held([stopped[0]!, stopped[1]! + 2], 3.5)).toBe(true);
+    expect(t.take([stopped[0]!, stopped[1]! + 2], 3.5, hit)).toBe(true);
+    expect(hit[5]).toBe(brokenModel(3, BROKEN.left));
+    expect(t.cars.count).toBe(0);
+  });
+
+  it("held at gunpoint long enough, a car stops for good, its window intact; looking away starts over", () => {
+    const t = new TrafficView(1);
+    const tc = t.add(g, {
+      count: 1, model: Uint8Array.of(2), edge: Uint32Array.of(0), dir: Int8Array.of(1), lane: Uint8Array.of(1), s: Float32Array.of(20),
+    }, identity);
+    tc.visible = true;
+    const out = emptyInstances(), hit = new Float64Array(6), near = new Float64Array(50);
+    t.yieldTo(undefined, near);
+    t.update(1 / 30, () => 0, 1, 2, true);
+    t.instances(out);
+    const [x, y, z] = out.data[2]!;
+    // From 10 m north, level with its doors, looking south at it.
+    const from = [x!, y! + 10, z! + 1], down = [0, -1, 0], away = [0, 1, 0];
+    expect(t.aim(from, down, 25, 0.5, hit)).toBe(false);
+    expect(t.gunpoint).toBeGreaterThan(0);
+    expect(t.aim(from, away, 25, 0.1, hit)).toBe(false);  // looked away
+    expect(t.gunpoint).toBe(0);
+    expect(t.aim(from, down, 5, 1, hit)).toBe(false);  // too far
+    expect(t.aim(from, down, 25, 0.5, hit)).toBe(false);
+    expect(t.aim(from, down, 25, 0.5, hit)).toBe(true);
+    expect(hit[5]).toBe(BROKEN.none);
+    expect(t.cars.c.held[0]).toBe(1);
+    expect(t.cars.c.model[0]).toBe(2);
+    expect(t.aim(from, down, 25, 1, hit)).toBe(false);  // it's stopped already
   });
 });
