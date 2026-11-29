@@ -1,16 +1,20 @@
 // What the player carries, and the one thing in their hand. Pure.
 //
-// The inventory is slots, each an item (ITEMS): empty hands first (always
-// there), then whatever they've found, in the order they found it; and money,
-// a count. One slot is selected: in their hand. A gun has a magazine and
-// spare rounds: each shot uses a round from the magazine, at most one every
-// `interval` s; reloading takes `reload` s and fills the magazine from the
-// spares, and an empty gun starts reloading itself on the next pull of the
-// trigger. Out of spares, an empty gun stays empty: rounds are only found.
+// The inventory is what's in their backpack: slots, each an item (ITEMS):
+// empty hands first (always there), then whatever they've found or bought, in
+// the order they got it; spare rounds by caliber; suppressors (one a
+// caliber: on that gun, quieter shots); and money, a count. One
+// slot is selected: in their hand. A gun has a magazine: each shot uses a
+// round from it, at most one every `interval` s; reloading takes `reload` s
+// and fills the magazine from the spare rounds of its caliber, and an empty
+// gun starts reloading itself on the next pull of the trigger. Out of spares,
+// an empty gun stays empty: rounds are found, or bought (GUN_GOODS, buy).
 
 export type ItemKind = "hands" | "pistol" | "rifle";
+export type Caliber = "9mm" | "300blk";
 
 export interface Gun {
+  caliber: Caliber;
   magazine: number;  // rounds
   interval: number;  // s between shots, at the fastest
   reload: number;    // s
@@ -20,16 +24,18 @@ export interface Gun {
 
 export const ITEMS: Record<ItemKind, { name: string; gun?: Gun }> = {
   hands: { name: "Hands" },
-  // A 9 mm pistol; an AR-15-style rifle (5.56 mm), semi-automatic: one shot a pull.
-  pistol: { name: "Pistol", gun: { magazine: 18, interval: 0.15, reload: 1.2, range: 200, energy: 500 } },
-  rifle: { name: "Rifle", gun: { magazine: 30, interval: 0.1, reload: 2.2, range: 400, energy: 1700 } },
+  // A 9 mm pistol; an AR-style rifle in .300 Blackout with a folding stock (it fits in the bag), semi-automatic: one
+  // shot a pull (a 125 gr bullet at about 2,200 ft/s).
+  pistol: { name: "9mm pistol", gun: { caliber: "9mm", magazine: 18, interval: 0.15, reload: 1.2, range: 200, energy: 500 } },
+  rifle: { name: "300blk folder", gun: { caliber: "300blk", magazine: 30, interval: 0.1, reload: 2.2, range: 400, energy: 1800 } },
 };
 
 export interface Inventory {
   items: ItemKind[];
   selected: number;   // index into items: what's in their hand
   rounds: number[];   // per slot, in its magazine (0 for what isn't a gun)
-  spare: number[];    // per slot, rounds for it besides
+  ammo: Record<Caliber, number>;  // spare rounds, by caliber
+  suppressors: Record<Caliber, boolean>;  // a suppressor for the gun of that caliber
   cooldown: number;   // s before the next shot can go
   reloading: number;  // s left reloading (0: not)
   money: number;      // $
@@ -37,24 +43,24 @@ export interface Inventory {
 
 /** Nothing but empty hands (selected), and no money. */
 export function createInventory(): Inventory {
-  return { items: ["hands"], selected: 0, rounds: [0], spare: [0], cooldown: 0, reloading: 0, money: 0 };
+  return { items: ["hands"], selected: 0, rounds: [0], ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false }, cooldown: 0, reloading: 0, money: 0 };
 }
 
 /**
  * Adds what they've found: a gun with `rounds` for it, in a slot of its own after the others; for one they've already
- * got, more rounds. The rounds go into its magazine (up to full), the rest are spares. Returns its slot.
+ * got, more rounds. The rounds go into its magazine (up to full), the rest are spares of its caliber. Returns its slot.
  */
 export function give(inv: Inventory, kind: ItemKind, rounds = 0): number {
-  const full = ITEMS[kind].gun?.magazine ?? 0;
+  const gun = ITEMS[kind].gun;
   let i = inv.items.indexOf(kind);
   if (i < 0) {
     i = inv.items.push(kind) - 1;
     inv.rounds.push(0);
-    inv.spare.push(0);
   }
-  const loaded = Math.min(full - inv.rounds[i]!, rounds);
+  if (!gun) return i;
+  const loaded = Math.min(gun.magazine - inv.rounds[i]!, rounds);
   inv.rounds[i]! += loaded;
-  inv.spare[i]! += rounds - loaded;
+  inv.ammo[gun.caliber] += rounds - loaded;
   return i;
 }
 
@@ -63,7 +69,6 @@ export function drop(inv: Inventory, i: number): void {
   if (i <= 0 || i >= inv.items.length) return;
   inv.items.splice(i, 1);
   inv.rounds.splice(i, 1);
-  inv.spare.splice(i, 1);
   if (inv.selected === i) {
     inv.selected = 0;
     inv.reloading = 0;
@@ -89,9 +94,9 @@ export function stepInventory(inv: Inventory, dt: number): void {
     inv.reloading -= dt;
     if (inv.reloading <= 0) {
       inv.reloading = 0;
-      const i = inv.selected, take = Math.min(heldGun(inv)!.magazine - inv.rounds[i]!, inv.spare[i]!);
+      const i = inv.selected, gun = heldGun(inv)!, take = Math.min(gun.magazine - inv.rounds[i]!, inv.ammo[gun.caliber]);
       inv.rounds[i]! += take;
-      inv.spare[i]! -= take;
+      inv.ammo[gun.caliber] -= take;
     }
   }
 }
@@ -99,7 +104,7 @@ export function stepInventory(inv: Inventory, dt: number): void {
 /** Starts reloading the gun in hand, unless it's full, has no spares, or is already reloading. */
 export function reload(inv: Inventory): void {
   const gun = heldGun(inv);
-  if (!gun || inv.reloading > 0 || inv.rounds[inv.selected] === gun.magazine || inv.spare[inv.selected] === 0) return;
+  if (!gun || inv.reloading > 0 || inv.rounds[inv.selected] === gun.magazine || inv.ammo[gun.caliber] === 0) return;
   inv.reloading = gun.reload;
 }
 
@@ -134,3 +139,42 @@ export function lootCar(inv: Inventory, rand: () => number = Math.random): { mon
 
 /** A car's loot: cash, $ (cubed toward the low end), and the chance of a pistol. */
 export const LOOT = { money: [2, 400] as const, pistol: 0.25 };
+
+/** Something a store sells: a gun (empty), a box of rounds or a suppressor, at a price ($). */
+export interface Good {
+  name: string;
+  price: number;
+  item?: ItemKind;
+  ammo?: { caliber: Caliber; rounds: number };
+  suppressor?: Caliber;
+}
+
+/** What every store selling guns sells (the game's: every sporting goods store, and the gun shops). */
+export const GUN_GOODS: Good[] = [
+  { name: ITEMS.pistol.name, price: 549, item: "pistol" },
+  { name: ITEMS.rifle.name, price: 999, item: "rifle" },
+  { name: "9mm, box of 50", price: 22, ammo: { caliber: "9mm", rounds: 50 } },
+  { name: "300blk, box of 20", price: 20, ammo: { caliber: "300blk", rounds: 20 } },
+  { name: "9mm suppressor", price: 649, suppressor: "9mm" },
+  { name: "300blk suppressor", price: 899, suppressor: "300blk" },
+];
+
+/** Whether it's a good they've one of already, and won't want another (a gun, a suppressor; rounds, they always can). */
+export const owned = (inv: Inventory, good: Good): boolean =>
+  (!!good.item && inv.items.includes(good.item)) || (!!good.suppressor && inv.suppressors[good.suppressor]);
+
+/** Buys a good, if they've the money and haven't one already: paid for, into the backpack. Whether they could. */
+export function buy(inv: Inventory, good: Good): boolean {
+  if (inv.money < good.price || owned(inv, good)) return false;
+  inv.money -= good.price;
+  if (good.item) give(inv, good.item, 0);
+  if (good.ammo) inv.ammo[good.ammo.caliber] += good.ammo.rounds;
+  if (good.suppressor) inv.suppressors[good.suppressor] = true;
+  return true;
+}
+
+/** Whether the gun in hand has a suppressor on. */
+export const suppressed = (inv: Inventory): boolean => {
+  const gun = heldGun(inv);
+  return !!gun && inv.suppressors[gun.caliber];
+};

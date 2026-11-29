@@ -102,7 +102,7 @@ export class Instruments {
 
   /** The inventory along the bottom (the slot in hand outlined, with its rounds); a crosshair with a gun in hand. */
   private hand(w: number, h: number, d: HandData): void {
-    const bw = 104, bh = 26, y = h - 26, x0 = w / 2 - (d.slots.length * (bw + 6)) / 2 + bw / 2;
+    const bw = 150, bh = 26, y = h - 26, x0 = w / 2 - (d.slots.length * (bw + 6)) / 2 + bw / 2;
     d.slots.forEach((name, i) => {
       const x = x0 + i * (bw + 6), on = i === d.selected;
       this.box(x, y, bw, bh, on ? ACCENT : "rgb(255 255 255 / 0.35)");

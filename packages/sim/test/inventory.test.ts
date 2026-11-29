@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createInventory, drop, fire, give, held, ITEMS, LOOT, lootCar, reload, select, stepInventory } from "../src/index.ts";
+import { buy, createInventory, drop, fire, give, GUN_GOODS, held, ITEMS, LOOT, lootCar, owned, reload, select, stepInventory, suppressed } from "../src/index.ts";
 
 const pistol = ITEMS.pistol.gun!, rifle = ITEMS.rifle.gun!;
 
@@ -25,13 +25,13 @@ describe("inventory", () => {
     expect(give(inv, "pistol", 5)).toBe(1);
     expect(give(inv, "rifle", 99)).toBe(2);
     expect(inv.rounds).toEqual([0, 5, rifle.magazine]);
-    expect(inv.spare).toEqual([0, 0, 99 - rifle.magazine]);
+    expect(inv.ammo).toEqual({ "9mm": 0, "300blk": 99 - rifle.magazine });
     expect(give(inv, "pistol", 4)).toBe(1);
     expect(inv.items).toEqual(["hands", "pistol", "rifle"]);
     expect(inv.rounds[1]).toBe(9);
     give(inv, "pistol", 20);
     expect(inv.rounds[1]).toBe(pistol.magazine);
-    expect(inv.spare[1]).toBe(29 - pistol.magazine);
+    expect(inv.ammo["9mm"]).toBe(29 - pistol.magazine);
   });
 
   it("drops a slot (never empty hands), leaving them empty-handed if it was in hand", () => {
@@ -90,7 +90,7 @@ describe("inventory", () => {
     expect(fire(inv)).toBe(false);
     stepInventory(inv, pistol.reload / 2);
     expect(inv.rounds[1]).toBe(pistol.magazine);
-    expect(inv.spare[1]).toBe(0);
+    expect(inv.ammo["9mm"]).toBe(0);
     expect(fire(inv)).toBe(true);
   });
 
@@ -137,5 +137,39 @@ describe("inventory", () => {
     expect(big.pistol).toBeGreaterThan(0);
     expect(inv.items).toEqual(["hands", "pistol"]);
     expect(inv.rounds[1]).toBe(big.pistol);
+  });
+
+  it("buys what they can afford: a gun empty, a box of rounds into its caliber's spares, loaded on a reload", () => {
+    const inv = createInventory(), [pistolGood, , box9] = GUN_GOODS;
+    inv.money = 560;
+    expect(buy(inv, GUN_GOODS[1]!)).toBe(false);  // $999: not enough
+    expect(inv.money).toBe(560);
+    expect(buy(inv, pistolGood!)).toBe(true);
+    expect(inv.items).toEqual(["hands", "pistol"]);
+    expect(inv.rounds[1]).toBe(0);
+    expect(inv.money).toBe(11);
+    expect(buy(inv, box9!)).toBe(false);  // $22
+    inv.money += 100;
+    expect(buy(inv, box9!)).toBe(true);
+    expect(inv.ammo["9mm"]).toBe(50);
+    select(inv, 1);
+    expect(fire(inv)).toBe(false);  // empty: reloads from the box
+    stepInventory(inv, pistol.reload);
+    expect(inv.rounds[1]).toBe(pistol.magazine);
+    expect(inv.ammo["9mm"]).toBe(50 - pistol.magazine);
+  });
+
+  it("buys a suppressor once, for its caliber's gun; and never a second gun of a kind", () => {
+    const inv = createInventory(), can = GUN_GOODS.find((g) => g.suppressor === "9mm")!, pistolGood = GUN_GOODS[0]!;
+    inv.money = 5000;
+    expect(buy(inv, pistolGood)).toBe(true);
+    expect(owned(inv, pistolGood)).toBe(true);
+    expect(buy(inv, pistolGood)).toBe(false);
+    select(inv, 1);
+    expect(suppressed(inv)).toBe(false);
+    expect(buy(inv, can)).toBe(true);
+    expect(suppressed(inv)).toBe(true);
+    expect(buy(inv, can)).toBe(false);
+    expect(inv.money).toBe(5000 - pistolGood.price - can.price);
   });
 });

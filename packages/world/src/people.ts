@@ -37,22 +37,23 @@ export const PART = {
 
 const SWATCH = {
   skin: 0, shirt: 1, pants: 2, shoes: 3, hair: 4, coat: 5, worn: 6, beanie: 7, bundle: 8, jacket: 9, blouse: 10, skirt: 11,
+  pack: 12, strap: 13,
 } as const;
 const PALETTE = [
   "#e8b98f", "#2f6fd6", "#3a3f4a", "#26282c", "#5a3a22", "#5b5a3c", "#4a4038", "#33343a", "#7a6a4f", "#d2402f",
-  "#c2557f", "#2c3447",
+  "#c2557f", "#2c3447", "#4a5a3c", "#23282c",
 ];
 const PALETTE_SIZE = 16;
 
 /**
- * What a figure wears: swatches for its top, legs and head, whether it carries a bundle on its back, and whether it's
- * a woman's (a skirt over bare legs, long hair, a bust, a narrower waist and shoulders).
+ * What a figure wears: swatches for its top, legs and head, whether it carries a bundle or a backpack on its back,
+ * and whether it's a woman's (a skirt over bare legs, long hair, a bust, a narrower waist and shoulders).
  */
-interface Outfit { top: number; legs: number; head: number; bundle: boolean; woman?: boolean }
+interface Outfit { top: number; legs: number; head: number; bundle: boolean; woman?: boolean; backpack?: boolean }
 const PEDESTRIAN: Outfit = { top: SWATCH.shirt, legs: SWATCH.pants, head: SWATCH.hair, bundle: false };
 const WOMAN: Outfit = { top: SWATCH.blouse, legs: SWATCH.skirt, head: SWATCH.hair, bundle: false, woman: true };
 const VAGRANT: Outfit = { top: SWATCH.coat, legs: SWATCH.worn, head: SWATCH.beanie, bundle: true };
-const PLAYER: Outfit = { top: SWATCH.jacket, legs: SWATCH.pants, head: SWATCH.hair, bundle: false };
+const PLAYER: Outfit = { top: SWATCH.jacket, legs: SWATCH.pants, head: SWATCH.hair, bundle: false, backpack: true };
 
 /** RGBA, 16 × 1: the texture the figure's uvs point at. */
 export const PEOPLE_PALETTE: Uint8Array = (() => {
@@ -157,7 +158,7 @@ export const womanMesh = (): PersonMesh => figure(WOMAN);
 /** A vagrant, standing: a drab coat and trousers, a beanie, a bundle on the back. */
 export const vagrantMesh = (): PersonMesh => figure(VAGRANT);
 
-/** The player on foot: a pedestrian in a red jacket, to stand out. */
+/** The player on foot: a pedestrian in a red jacket, to stand out, a backpack on (what they carry is in it). */
 export const playerMesh = (): PersonMesh => figure(PLAYER);
 
 /**
@@ -166,13 +167,18 @@ export const playerMesh = (): PersonMesh => figure(PLAYER);
  */
 export const MUZZLE = { x: ARM_X, z: HAND - 0.23, rifleZ: HAND - 0.55 } as const;
 
+/** A suppressor on a muzzle: its length and width, m (a pistol's, a rifle's). */
+export const SUPPRESSOR = { pistol: [0.17, 0.036], rifle: [0.18, 0.042] } as const;
+
 /**
  * A pistol in the right hand, as a part of the right forearm (so it moves with it): its barrel pointing down the
- * hanging arm, to MUZZLE (forward, with the arm raised to aim), its grip in the hand, pointing back.
+ * hanging arm, to MUZZLE (forward, with the arm raised to aim), its grip in the hand, pointing back; a suppressor on
+ * past the muzzle, if `suppressed`.
  */
-export function pistolMesh(): PersonMesh {
+export function pistolMesh(suppressed = false): PersonMesh {
   const b = new Builder(), [x0, x1] = [MUZZLE.x - 0.018, MUZZLE.x + 0.018];
   b.box(x0, x1, -0.005, 0.035, MUZZLE.z, HAND - 0.01, SWATCH.shoes);                     // slide and barrel
+  if (suppressed) can(b, MUZZLE.x, 0.015, MUZZLE.z, ...SUPPRESSOR.pistol);
   b.box(x0 + 0.003, x1 - 0.003, -0.11, -0.005, HAND - 0.06, HAND - 0.02, SWATCH.shoes);  // grip
   b.box(x0 + 0.008, x1 - 0.008, -0.04, -0.005, HAND - 0.08, HAND - 0.06, SWATCH.shoes);  // trigger guard
   return held(b, PART.rightForearm);
@@ -183,9 +189,9 @@ export function pistolMesh(): PersonMesh {
  * pistol grip, its barrel down the hanging arm to MUZZLE.rifleZ (forward, the arm raised) and its stock up behind the
  * hand (against the shoulder, the arm raised); the magazine and grip toward the back, the sight toward the front.
  */
-export function rifleMesh(): PersonMesh {
+export function rifleMesh(suppressed = false): PersonMesh {
   const b = new Builder();
-  rifle(b);
+  rifle(b, suppressed);
   return held(b, PART.rightForearm);
 }
 
@@ -193,9 +199,9 @@ export function rifleMesh(): PersonMesh {
  * A rifle in patrol ready (PATROL): muzzle down at the ground a foot in front of the left foot, held in front of the
  * chest by both hands (the right on the grip, the left at the front of the receiver), as part of the body.
  */
-export function rifleCarryMesh(): PersonMesh {
+export function rifleCarryMesh(suppressed = false): PersonMesh {
   const b = new Builder();
-  rifle(b);
+  rifle(b, suppressed);
   const m = b.mesh(), { grip, dir } = PATROL;
   // Its frame, hanging in the hand (x across, y its top, z back up the barrel), onto the patrol line: the barrel along
   // `dir`, its top as near up as it gets, across it what's left; the hand's middle onto the grip.
@@ -269,7 +275,7 @@ function reachArm(x: number, t: Vec3): [number, number, number] {
 }
 
 /** An AR-15-style rifle, hanging in the right hand (as rifleMesh describes it). */
-function rifle(b: Builder): void {
+function rifle(b: Builder, suppressed: boolean): void {
   const x = MUZZLE.x, h = HAND - 0.91;  // modeled for a hand at 0.91 m
   const at = (hw: number, y0: number, y1: number, z0: number, z1: number, swatch: number) => b.box(x - hw, x + hw, y0, y1, z0 + h, z1 + h, swatch);
   at(0.025, -0.02, 0.05, 0.72, 1.02, SWATCH.shoes);            // receiver
@@ -279,6 +285,13 @@ function rifle(b: Builder): void {
   at(0.012, -0.15, -0.02, 0.78, 0.86, SWATCH.shoes);           // magazine
   at(0.012, -0.1, -0.02, 0.92, 0.96, SWATCH.shoes);            // pistol grip
   at(0.01, 0.05, 0.08, 0.82, 0.98, SWATCH.shoes);              // sight rail
+  if (suppressed) can(b, x, 0.02, MUZZLE.rifleZ, ...SUPPRESSOR.rifle);
+}
+
+/** A suppressor: a can `length` long and `width` across, on from a muzzle at (x, y, z), down past it (the barrel's way). */
+function can(b: Builder, x: number, y: number, z: number, length: number, width: number): void {
+  const w = width / 2;
+  b.box(x - w, x + w, y - w, y + w, z - length, z + 0.01, SWATCH.shoes);
 }
 
 /** A strap from a to b, `w` wide, flat against the body (thin front to back). */
@@ -352,6 +365,13 @@ function figure(o: Outfit): PersonMesh {
     b.hexa(fullest, top, o.top);
   }
   if (o.bundle) b.box(-0.14, 0.14, -0.27, -0.1, 1.0, 1.4, SWATCH.bundle);
+  // A backpack: its body on the back, a lid on top, a pocket on it; the straps over the shoulders.
+  if (o.backpack) {
+    b.box(-0.16, 0.16, -0.3, -0.09, 0.98, 1.42, SWATCH.pack);
+    b.box(-0.155, 0.155, -0.31, -0.09, 1.42, 1.47, SWATCH.strap);
+    b.box(-0.11, 0.11, -0.34, -0.3, 1.02, 1.22, SWATCH.pack);
+    for (const x of [-0.1, 0.1]) b.box(x - 0.025, x + 0.025, -0.09, 0.1, 1.44, 1.47, SWATCH.strap);
+  }
   // Long hair, down the back of the head to the shoulders.
   if (o.woman) b.box(-0.12, 0.12, -0.15, -0.05, 1.36, 1.78, o.head);
   column(b, 0.06, 1.46, 1.51, SWATCH.skin);

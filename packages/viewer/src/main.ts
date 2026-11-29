@@ -6,7 +6,7 @@
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
-//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded pistol and rifle (and two spare magazines each) from the start.
+//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo.
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -33,20 +33,24 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, CAR_MODEL_COUNT, enuFrame, SCATTER, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, SCATTER, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { HEARTS, Phone } from "./phone.ts";
+import { Menu } from "./menu.ts";
+import { GUN_KINDS, searchBusinesses } from "./business-search.ts";
+import { Shop } from "./shop.ts";
+import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
-import { BODY, createInventory, give, heldGun, ITEMS, lootCar, SEDAN } from "@game/sim";
+import { BODY, buy, createInventory, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, SEDAN, suppressed, type Good } from "@game/sim";
 import { glassBreak, gunshot, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
@@ -138,10 +142,10 @@ const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
 const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
 /**
- * Scaring people: a carjacked driver runs `bolt` s; those within `near` m of a car held up (or `shot` m of a gunshot)
- * run about `seconds` s.
+ * Scaring people: a carjacked driver runs `bolt` s; those within `near` m of a car held up (or `shot` m of a gunshot,
+ * `suppressed` m of a suppressed one) run about `seconds` s.
  */
-const SCARED = { bolt: 25, near: 25, shot: 40, seconds: 12 };
+const SCARED = { bolt: 25, near: 25, shot: 40, suppressed: 15, seconds: 12 };
 /**
  * Running someone over: not under `slowest` m/s; they're thrown at `thrown` times the car's speed, so the blow is
  * ½ · their mass · (thrown · speed)² (most of the car's own energy stays with it, driving on).
@@ -151,6 +155,12 @@ const RUN_OVER = { slowest: 1.5, thrown: 1.2 };
 const SIGN_BLOW = { energy: 0.5 * 10 * 15 ** 2, reach: 0.35 };
 /** How many dropped signs lie about at most (the oldest goes). */
 const MAX_DROPPED = 8;
+/** Finding the way again: once they're `off` m from it, at most every `every` ms. */
+const REROUTE = { off: 40, every: 2000 };
+/** m: how near someone behind a counter they can talk to them (across it). */
+const CLERK_REACH = 2.4;
+/** m from a destination they've arrived. */
+const ARRIVED = 25;
 /** m: how far a car can be held at gunpoint. */
 const GUNPOINT_RANGE = 25;
 /** m from their feet to a thing's foot within which they can do something to it (a click). */
@@ -176,6 +186,8 @@ const gameTime = () => new Date(clockStart + (performance.now() - clockOrigin) *
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
 const showPeople = params.get("people") !== "0";
 const armed = params.get("armed") === "1";
+/** cash=<n>: they start with $n on Vonmo (testing what stores sell). */
+const cash = Math.max(0, Math.round(Number(params.get("cash") ?? 0)) || 0);
 const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
@@ -267,11 +279,12 @@ interface CellGpu {
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
   roads?: RoadGraph;          // a fine cell's roads and building footprints, for the phone's map
   footprints?: Buildings;
+  pois?: Pois;                // its businesses, for the menu's search
   signs?: SignLayer;          // drawn: those not gone, and the business signs
   doors?: Doors;        // a fine cell's businesses' doors, drawn as props in their doorways
   doorOpen?: Float32Array;  // per door: how far open, 0 (shut) .. 1 (slid aside into the wall)
   shopUnits?: Units;        // each door's share of its building, inside
-  unitLayouts?: { layout: Layout; kind: string }[];  // per unit: how it's furnished, by its business's kind
+  unitLayouts?: { layout: Layout; kind: string; name: string }[];  // per unit: how it's furnished (by its business's kind), its name
   interiors?: Map<number, Interior>;  // by unit: its shell, furniture and staff, built once the camera comes near its door
   unitOutlines?: FlatMesh;  // the graph overlay's shop units (each door's share of its building), uploaded on first use
   units?: FlatLayer;
@@ -383,13 +396,13 @@ async function start(): Promise<void> {
         : peopleView.add(traffic.add(c.graph, placeVehicles(c.graph, seed), model), seed ^ 0x9e3779b9),
       buildings: createSolidLayer(gl!, tris, BUILDING_COLORS_RGB, BUILDING_WINDOWS, PAINTS),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings,
+      streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
       unitLayouts: Array.from(units.door, (d) => {
         const poi = shops.doors.poi[d]!, kind = c.pois.kinds[c.pois.kind[poi]!]!;
-        return { layout: layoutFor(POI_CATEGORIES[c.pois.category[poi]!]!, kind), kind };
+        return { layout: layoutFor(POI_CATEGORIES[c.pois.category[poi]!]!, kind), kind, name: c.pois.names[c.pois.name[poi]!] ?? "" };
       }),
       unitOutlines: unitOutlines(units),
       walls,
@@ -459,7 +472,8 @@ async function start(): Promise<void> {
   const propInstances: CarInstances = { data: PROPS.map(() => new Float32Array(6 * 256)), count: PROPS.map(() => 0) };
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
-  let within: { g?: CellGpu; sign: number; action: string } | undefined;  // g: a cell's street sign; else a dropped one
+  // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
+  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] } } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
   /** Puts down the sign they carry, at their feet, lying the way they face. */
@@ -476,6 +490,37 @@ async function start(): Promise<void> {
   // worth each, till they find more.
   const inventory = createInventory();
   if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, 3 * ITEMS[k].gun!.magazine);
+  inventory.money = cash;
+  // The menu (Esc; M at its search): it finds businesses near them, in the loaded cells; one picked, the phone takes
+  // them there.
+  let destination: { name: string; lat: number; lon: number } | undefined;
+  /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
+  let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
+  const menu = new Menu(canvas, {
+    search: (q) => {
+      const me = (drive ?? foot)?.pose(viewFrame(camera)).pos ?? [0, 0];
+      return searchBusinesses(mapCells, [me[0], me[1]], q);
+    },
+    go: (b) => {
+      const [lon, lat] = enuUnprojection(viewFrame(camera))(b.x, b.y);
+      destination = { name: b.name, lat, lon };
+      route = undefined;
+      phone.notify("flooble maps", `directions to ${b.name}`);
+    },
+    address: () => openAddress(),
+    stats: (on) => document.body.classList.toggle("stats", on),
+  });
+  // A store's counter: buying, from their Vonmo balance, into their backpack.
+  const shop = new Shop({
+    money: () => inventory.money,
+    owned: (good) => owned(inventory, good),
+    buy: (good) => {
+      if (!buy(inventory, good)) return false;
+      phone.notify("vonmo", `−$${good.price.toLocaleString()} · ${good.name}`);
+      return true;
+    },
+    done: () => canvas.requestPointerLock?.()?.catch?.(() => {}),
+  });
   // The phone (always), and the cells its map draws from (those ready, each frame).
   const phone = new Phone(document.body);
   const mapCells: CellGpu[] = [];
@@ -512,8 +557,11 @@ async function start(): Promise<void> {
   const playerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE), count: 0 };
   // What's in their hand (drawn with them), and what shots leave behind.
   const pistolRenderer = createPersonRenderer(gl, pistolMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
-  const rifleRenderer = createPersonRenderer(gl, rifleMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
-  const rifleCarryRenderer = createPersonRenderer(gl, rifleCarryMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  // The player's guns, without a suppressor and with one.
+  const palette = () => new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1);
+  const pistolRenderers = [false, true].map((s) => createPersonRenderer(gl, pistolMesh(s), palette()));
+  const rifleRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleMesh(s), palette()));
+  const rifleCarryRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleCarryMesh(s), palette()));
   const slingRenderer = createPersonRenderer(gl, slingMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const effects = new Effects(), effectsLayer = createEffectsLayer(gl);
   const contrails = emptyContrails();
@@ -686,10 +734,24 @@ async function start(): Promise<void> {
     // Shops: their doors (sliding open for someone on foot close by), and the insides of those near the camera.
     propInstances.count.fill(0);
     const walker = foot?.pose(vf).pos;
-    // The street sign within their reach (on foot, hands empty), if any: what a click would do to it.
+    // The street sign within their reach (on foot, hands empty), if any: what a click would do to it; or someone behind
+    // a counter selling something.
     let reachable = REACH;
     within = undefined;
-    if (walker && foot?.holding === "hands" && !foot.carrying) {
+    if (walker && foot && !foot.aiming) {
+      let near = CLERK_REACH;
+      for (const g of visible) {
+        for (const [unit, inside] of g.interiors ?? []) {
+          const { kind, name } = g.unitLayouts![unit]!, goods = goodsFor(kind);
+          for (let k = 0; goods && k < inside.staff.count; k++) {
+            const s = inside.staff, at = toView(g.model, s.x[k]!, s.y[k]!, s.z[k]!);
+            const d = Math.hypot(at[0] - walker[0], at[1] - walker[1], at[2] - walker[2]);
+            if (d < near) [near, within] = [d, { sign: -1, action: ACTIONS.clerk[0], store: { name: name || "The store", goods } }];
+          }
+        }
+      }
+    }
+    if (walker && foot?.holding === "hands" && !foot.carrying && !within) {
       for (const g of visible) {
         const s = g.streetSigns;
         for (let k = 0; s && k < s.count; k++) {
@@ -802,11 +864,13 @@ async function start(): Promise<void> {
       } else {
         traffic.gunpoint = 0;
       }
-      if (foot.holding === "pistol") pistolRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
+      // The gun in hand, its suppressor on if they've one for it.
+      const can = suppressed(inventory) ? 1 : 0;
+      if (foot.holding === "pistol") pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.holding === "rifle") {
         // Slung; shouldered aiming, patrol ready otherwise.
         slingRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
-        (foot.aiming ? rifleRenderer : rifleCarryRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
+        (foot.aiming ? rifleRenderers : rifleCarryRenderers)[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
       }
     }
     if (promo) {
@@ -886,7 +950,29 @@ async function start(): Promise<void> {
     );
     // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
     const player = (drive ?? foot)?.pose(vf).pos ?? [0, 0];
-    phone.draw({ at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells });
+    // Where they're going: on the map, the way there along the streets (found again if they stray from it, or swap
+    // car and feet), till they're there.
+    let dest: { at: [number, number]; name: string; left: number } | undefined, line: Float64Array | undefined;
+    if (destination) {
+      const [x, y] = ecefToLocal(vf, geodeticToEcef({ lat: destination.lat, lon: destination.lon, h: 0 }));
+      const now = performance.now(), driving = !!drive;
+      if (route?.driving !== driving || (route.off > REROUTE.off && now - route.at > REROUTE.every)) {
+        const found = findRoute(mapCells, [player[0], player[1]], [x, y], driving);
+        route = { way: found, driving, at: now, off: 0 };
+      }
+      line = route.way && routeLine(route.way);
+      const along = line && alongLine(line, player[0], player[1]);
+      route.off = along?.off ?? 0;
+      line = along?.ahead;  // only what's still ahead
+      dest = { at: [x, y], name: destination.name, left: along ? along.off + along.left : Math.hypot(x - player[0], y - player[1]) };
+      if (Math.hypot(x - player[0], y - player[1]) < ARRIVED) {
+        phone.notify("flooble maps", `you've arrived at ${destination.name}`);
+        destination = dest = line = route = undefined;
+      }
+    }
+    phone.draw({
+      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells, dest, route: line,
+    });
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
@@ -908,6 +994,11 @@ async function start(): Promise<void> {
     last = now;
     if (raw > 0) fps = fps === 0 ? 1 / raw : 0.9 * fps + 0.1 / raw;
     const input = keys.take();
+    // The menu (or a counter) up: the game waits (the loop stops; input wakes it once it's gone).
+    if (menu.isOpen || shop.isOpen) {
+      running = false;
+      return;
+    }
     if (drive) {
       // Driving: the mouse (captured) is an analog wheel (left–right; it stays where it's left) and pedal (forward:
       // throttle, back: brake, then reverse); W/S and A/D add to them; Space is the handbrake. The camera chases.
@@ -923,7 +1014,13 @@ async function start(): Promise<void> {
     if (foot) {
       // On foot: WASD relative to the camera, Shift to run, Space to jump; the mouse turns the camera behind them. A
       // click with empty hands does what's in reach: yanks a street sign out, into their arms.
-      if (input.fire && within && foot.holding === "hands" && !foot.carrying) {
+      if (input.fire && within?.store && !foot.aiming) {
+        // Talking to them: their counter.
+        menu.letGo();
+        shop.open(within.store.name, within.store.goods);
+        input.fire = 0;
+      }
+      if (input.fire && within && !within.store && foot.holding === "hands" && !foot.carrying) {
         const { g, sign } = within;
         if (g) {
           const s = g.streetSigns!;
@@ -969,6 +1066,7 @@ async function start(): Promise<void> {
     requestAnimationFrame(frame);
   };
   const keys = attachInput(canvas, wake);
+  document.addEventListener("pointerlockchange", () => { if (!menu.isOpen) wake(); });  // back from the menu
   if (moving) wake();  // the traffic drives off from the start
   // The sun moves: an idle view is redrawn every so often (about each quarter degree of sun, at most every 10 s).
   if (!fixedSun) setInterval(() => { if (!running) render(); }, Math.max(100, Math.min(10_000, 60_000 / timescale)));
@@ -1029,16 +1127,17 @@ async function start(): Promise<void> {
         hit = true;
         thwack();
       }
+      // Suppressed, it's quieter: only those nearer hear it and run.
+      const quiet = inventory.suppressors[ITEMS[gun].gun!.caliber];
       effects.shot(muzzle, end, hit, performance.now() / 1000);
-      peopleView.scare(a, SCARED.shot, SCARED.seconds);
-      gunshot(gun === "rifle" ? "rifle" : "pistol");
+      peopleView.scare(a, quiet ? SCARED.suppressed : SCARED.shot, SCARED.seconds);
+      gunshot(quiet ? "suppressed" : gun === "rifle" ? "rifle" : "pistol");
     };
     return o;
   };
-  // H: the controls, in full or not; `: the stats line.
+  // `: the stats line.
   addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
-    if (e.code === "KeyH") document.body.classList.toggle("help");
     if (e.code === "Backquote") document.body.classList.toggle("stats");
   });
   // On foot: 1–9 take an inventory slot in hand (putting down a sign they carry); R reloads.
@@ -1065,10 +1164,10 @@ async function start(): Promise<void> {
     const c = parseGlobeHash(location.hash);
     if (c) { camera = c; render(); }
   });
-  attachPlaceSearch(canvas, () => {
+  const openAddress = attachPlaceSearch(() => {
     const [, , , yaw, pitch] = formatGlobeHash(camera).slice(1).split(",").map(Number);
     return [yaw!, pitch!];
-  });
+  }, () => menu.letGo());
   new ResizeObserver(() => render()).observe(canvas);
 
   render();
@@ -1112,7 +1211,7 @@ function handData(foot: OnFoot): HandData {
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
   const mags = inv.items.flatMap((k, i) => {
     const g = ITEMS[k].gun;
-    return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.spare[i]!, rifle: k === "rifle", inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
+    return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.ammo[g.caliber], rifle: k === "rifle", inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
   });
   return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, mags, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
 }
@@ -1149,6 +1248,9 @@ function addFurniture(out: CarInstances, fu: Furniture, model: Float32Array): vo
     addCar(out, fu.prop[k]!, { pos: toView(model, fu.x[k]!, fu.y[k]!, fu.z[k]!), fwd: dirToView(model, fu.fx[k]!, fu.fy[k]!) });
   }
 }
+
+/** What a store of an OSM kind sells across its counter, if anything (the game's: everywhere selling guns sells them). */
+const goodsFor = (kind: string): Good[] | undefined => (GUN_KINDS.has(kind) ? GUN_GOODS : undefined);
 
 /** A shop's staff, standing still, as men or women by their body, in the view frame. */
 function addStaff(men: PersonInstances, women: PersonInstances, s: Staff, model: Float32Array): void {

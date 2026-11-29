@@ -21,8 +21,7 @@
     #place-search[hidden] { display: none; }
     #place-search input { width: 360px; font: inherit; padding: 4px 6px; border: 1px solid #8aa0b8; border-radius: 4px; }
     body.promo #instruments, body.promo #help, body.promo #hud, body.promo #fps, body.promo #phone, body.promo footer { display: none; }
-    #help .full, body.help #help .short, body:not(.stats) #hud { display: none; }
-    body.help #help .full { display: inline; }
+    body:not(.stats) #hud { display: none; }
     #phone { position: fixed; left: 14px; bottom: 14px; width: 168px; padding: 8px 8px 10px; background: #121417;
       border-radius: 22px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.45), inset 0 0 0 2px #34383e; font: 12px system-ui, sans-serif;
       color: #eef2f6; pointer-events: none; }
@@ -31,7 +30,52 @@
     #phone .screen { position: relative; }
     #phone .notice { position: absolute; left: 6px; right: 6px; top: 6px; padding: 6px 8px; border-radius: 9px;
       background: rgb(245 247 250 / 0.95); color: #1d2a38; font-size: 12px; box-shadow: 0 2px 6px rgb(0 0 0 / 0.35); }
-    #phone .notice[hidden] { display: none; }
+    #phone .notice[hidden], #phone .route[hidden] { display: none; }
+    #phone .route { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 5px 8px; border-radius: 9px;
+      background: rgb(47 140 255 / 0.92); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden;
+      text-overflow: ellipsis; }
+    #menu { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding-top: 6vh;
+      background: rgb(10 16 24 / 0.55); font: 14px system-ui, sans-serif; color: #eef2f6; z-index: 10; }
+    #menu[hidden] { display: none; }
+    #menu .panel { width: min(720px, calc(100vw - 32px)); max-height: 86vh; overflow: auto; padding: 18px 22px;
+      background: #15191e; border-radius: 14px; box-shadow: 0 8px 30px rgb(0 0 0 / 0.5); }
+    #menu h1 { margin: 0 0 12px; font-size: 26px; }
+    #menu h2 { margin: 18px 0 8px; font-size: 15px; color: #9fb0c0; text-transform: uppercase; letter-spacing: 0.06em; }
+    #menu h3 { margin: 0 0 6px; font-size: 14px; color: #7fe08c; }
+    #menu .buttons { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    #menu button { font: inherit; font-weight: 600; padding: 8px 16px; border: 0; border-radius: 8px; cursor: pointer;
+      background: #2a323b; color: #eef2f6; }
+    #menu button.resume { background: #2f8cff; }
+    #menu button:hover { filter: brightness(1.15); }
+    #menu label { color: #b9c6bf; cursor: pointer; }
+    #menu input.find { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 12px; border: 1px solid #3a4550;
+      border-radius: 8px; background: #0e1216; color: #eef2f6; }
+    #shop { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh;
+      background: rgb(10 16 24 / 0.45); font: 14px system-ui, sans-serif; color: #eef2f6; z-index: 10; }
+    #shop[hidden] { display: none; }
+    #shop .panel { width: min(440px, calc(100vw - 32px)); padding: 18px 22px; background: #15191e; border-radius: 14px;
+      box-shadow: 0 8px 30px rgb(0 0 0 / 0.5); }
+    #shop h1 { margin: 0 0 4px; font-size: 22px; }
+    #shop .balance { margin: 0 0 12px; color: #7fe08c; font-weight: 700; }
+    #shop .balance b { font-style: italic; color: #5fb3ff; }
+    #shop .goods { list-style: none; margin: 0 0 14px; padding: 0; }
+    #shop .goods li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #262d35; }
+    #shop .goods .name { flex: 1; }
+    #shop .goods .price { color: #b9c6bf; font-variant-numeric: tabular-nums; }
+    #shop button { font: inherit; font-weight: 600; padding: 6px 14px; border: 0; border-radius: 8px; cursor: pointer;
+      background: #2f8cff; color: #fff; }
+    #shop button:disabled { background: #2a323b; color: #6b7783; cursor: default; }
+    #shop button.done { background: #2a323b; color: #eef2f6; }
+    #menu .results { list-style: none; margin: 8px 0 0; padding: 0; }
+    #menu .results li { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+    #menu .results li:hover { background: #22303d; }
+    #menu .results .kind { color: #8a99a8; font-size: 12px; }
+    #menu .results .far { margin-left: auto; color: #b9c6bf; font-variant-numeric: tabular-nums; }
+    #menu .results li.none { color: #8a99a8; cursor: default; }
+    #menu .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    #menu dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; font-size: 13px; }
+    #menu dt { font-weight: 700; color: #eef2f6; white-space: nowrap; }
+    #menu dd { margin: 0; color: #b9c6bf; }
     #phone .notice b { font-style: italic; color: #2a7fd4; }
     #phone .bank, #phone .watch { display: flex; justify-content: space-between; align-items: baseline; margin-top: 7px;
       padding: 7px 10px; background: #1f2a24; border-radius: 10px; font-size: 12px; color: #b9c6bf; }
@@ -65,7 +109,7 @@
 <body>
   <canvas></canvas>
   <canvas id="instruments"></canvas>
-  <div id="help"><span class="short">H: controls</span><span class="full">click to look (Esc releases) · WASD / arrows move · E / Space up · Q / C down · Shift fast · V drive · F on foot (Space jumps; click by a street sign to yank it, again to swing; number keys pick what you've found, hold the right button to aim, then left fires; R reloads) · G road graph · / go to a place · ` stats · H hides this</span></div>
+  <div id="help">Esc: menu · M: find a place</div>
   <div id="hud"></div>
   <div id="fps"></div>
   <footer>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · aircraft <a href="https://adsb.fi/">adsb.fi</a> · weather <a href="https://open-meteo.com/">Open-Meteo</a></footer>

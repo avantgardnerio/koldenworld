@@ -8,8 +8,11 @@
 export const ARRIVAL_HEIGHT = 2500;
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
 
-/** Adds the search box. `heading` gives the camera's current yaw and pitch (degrees) to keep on arrival. */
-export function attachPlaceSearch(canvas: HTMLCanvasElement, heading: () => [yaw: number, pitch: number]) {
+/**
+ * Adds the search box. `heading` gives the camera's current yaw and pitch (degrees) to keep on arrival; `letGo` lets
+ * go of the mouse for typing. Returns what opens it.
+ */
+export function attachPlaceSearch(heading: () => [yaw: number, pitch: number], letGo: () => void): () => void {
   const form = document.createElement("form");
   form.id = "place-search";
   form.hidden = true;
@@ -22,7 +25,7 @@ export function attachPlaceSearch(canvas: HTMLCanvasElement, heading: () => [yaw
   document.body.append(form);
 
   const open = () => {
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    letGo();
     form.hidden = false;
     note.textContent = "";
     input.select();
@@ -63,6 +66,7 @@ export function attachPlaceSearch(canvas: HTMLCanvasElement, heading: () => [yaw
       note.textContent = String(err);
     }
   });
+  return open;
 }
 
 /** The first place Nominatim finds for some text, or null. */

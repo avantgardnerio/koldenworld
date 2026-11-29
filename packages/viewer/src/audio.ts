@@ -1,6 +1,7 @@
 // Sounds, made on the spot with Web Audio (no files): a gunshot is a burst of
 // noise, bright at first and darkening as it dies away, over a low thump; a
-// rifle's is sharper, louder and rings on longer. Glass breaking is a thud,
+// rifle's is sharper, louder and rings on longer; suppressed, either is a
+// short muffled thump. Glass breaking is a thud,
 // a bright crash of noise and a scatter of tinkles; a blow on someone, a
 // dull thwack. The audio context starts on
 // the first sound (after a click, so the browser allows it).
@@ -12,6 +13,7 @@ let noise: AudioBuffer | undefined;
 const SHOT = {
   pistol: { gain: 0.9, bright: 9000, ring: 0.45, thump: 140 },
   rifle: { gain: 1.0, bright: 14000, ring: 0.7, thump: 110 },
+  suppressed: { gain: 0.35, bright: 2200, ring: 0.16, thump: 90 },
 } as const;
 
 /** The audio context, and the shared buffer of white noise. */
@@ -26,7 +28,7 @@ function audio(): { c: AudioContext; noise: AudioBuffer } {
 }
 
 /** A shot from a gun, now. */
-export function gunshot(gun: "pistol" | "rifle" = "pistol"): void {
+export function gunshot(gun: "pistol" | "rifle" | "suppressed" = "pistol"): void {
   const s = SHOT[gun];
   const { c, noise } = audio(), t = c.currentTime;
   // The crack: noise through a low-pass that closes, fading fast.

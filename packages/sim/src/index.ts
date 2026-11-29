@@ -3,7 +3,9 @@ export {
   type People, type PersonStart, type SidewalkNet,
 } from "./people.ts";
 export {
-  createInventory, drop, fire, give, held, heldGun, ITEMS, LOOT, lootCar, reload, select, stepInventory, type Gun, type Inventory, type ItemKind,
+  buy, createInventory, drop, fire, give, GUN_GOODS, held, heldGun, ITEMS, LOOT, lootCar, owned, reload, select, stepInventory,
+  suppressed,
+  type Caliber, type Good, type Gun, type Inventory, type ItemKind,
 } from "./inventory.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";

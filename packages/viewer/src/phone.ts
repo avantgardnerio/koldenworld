@@ -13,7 +13,7 @@ const RANGE = 160;
 const SIZE = { w: 168, h: 240 }, ARROW = 0.62;
 /** The map is redrawn when they've moved this far (m) or turned this much (radians), at most every MIN_REDRAW ms. */
 const REDRAW = { move: 0.5, turn: 0.01 }, MIN_REDRAW = 50;
-const COLORS = { ground: "#2f3a34", building: "#56605c", road: "#c9ced2", you: "#ff5a3c" };
+const COLORS = { ground: "#2f3a34", building: "#56605c", road: "#c9ced2", you: "#ff5a3c", dest: "#2f8cff" };
 
 /** A fine cell for the map: its roads and buildings (in its frame) and its frame → the view frame. */
 export interface MapCell {
@@ -39,12 +39,13 @@ export class Phone {
   private hearts: HTMLElement;
   private notice: HTMLElement;
   private noticeUntil = 0;  // performance.now() ms
-  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "" };
+  private route: HTMLElement;
+  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "", route: "" };
 
   constructor(parent: HTMLElement) {
     this.el = document.createElement("div");
     this.el.id = "phone";
-    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><div class="screen"><canvas></canvas><div class="notice" hidden></div></div>` +
+    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div></div>` +
       `<div class="watch"><span class="app"><span class="bt">ᛒ</span> flipbit</span><span class="hearts"></span></div>` +
       `<div class="bank"><span class="app">vonmo</span><span class="balance"></span></div>`;
     parent.append(this.el);
@@ -52,6 +53,7 @@ export class Phone {
     this.bank = this.el.querySelector(".balance")!;
     this.hearts = this.el.querySelector(".hearts")!;
     this.notice = this.el.querySelector(".notice")!;
+    this.route = this.el.querySelector(".route")!;
     this.canvas = this.el.querySelector("canvas")!;
     this.canvas.style.width = `${SIZE.w}px`;
     this.canvas.style.height = `${SIZE.h}px`;
@@ -67,8 +69,14 @@ export class Phone {
     this.noticeUntil = performance.now() + NOTICE * 1000;
   }
 
-  /** The time, the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their money. */
-  draw(o: { at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell> }): void {
+  /**
+   * The time, the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their money; where they're
+   * going, if anywhere (a pin, on the map's edge if it's off it; its name and how far, over the map).
+   */
+  draw(o: {
+    at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell>;
+    dest?: { at: readonly [number, number]; name: string; left: number }; route?: Float64Array;
+  }): void {
     // The text only when it changes; the map only once they've moved or turned (and not too often).
     const l = this.last, clock = CLOCK.format(o.time), bank = `$${o.money.toLocaleString()}`;
     if (clock !== l.clock) this.clock.textContent = l.clock = clock;
@@ -76,6 +84,14 @@ export class Phone {
     const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));
     if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
     if (!this.notice.hidden && performance.now() > this.noticeUntil) this.notice.hidden = true;
+    const far = o.dest?.left;
+    const route = o.dest ? `${o.dest.name} · ${far! < 1000 ? `${Math.round(far! / 10) * 10} m` : `${(far! / 1000).toFixed(1)} km`}` : "";
+    if (route !== l.route) {
+      l.route = route;
+      this.route.hidden = !route;
+      this.route.textContent = route;
+      l.ms = -Infinity;  // and the pin, now
+    }
     // (Else once a second anyway, for cells coming in.)
     const now = performance.now(), dh = o.heading - l.heading;
     const turned = Math.abs(dh - 2 * Math.PI * Math.round(dh / (2 * Math.PI))), moved = Math.hypot(o.at[0] - l.x, o.at[1] - l.y);
@@ -125,6 +141,30 @@ export class Phone {
         for (let p = p0 + 1; p < p1; p++) ctx.lineTo(...to(g.points[2 * p]!, g.points[2 * p + 1]!));
         ctx.stroke();
       }
+    }
+    // The way there: a wide blue line along the streets.
+    if (o.route && o.route.length >= 4) {
+      ctx.strokeStyle = COLORS.dest;
+      ctx.lineWidth = (5 * devicePixelRatio) / k;
+      ctx.lineCap = ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(o.route[0]!, o.route[1]!);
+      for (let i = 2; i + 1 < o.route.length; i += 2) ctx.lineTo(o.route[i]!, o.route[i + 1]!);
+      ctx.stroke();
+    }
+    // Where they're going: a pin, kept inside the map's edge.
+    if (o.dest) {
+      const [dx, dy] = [o.dest.at[0] - o.at[0], o.dest.at[1] - o.at[1]], inset = 10 * devicePixelRatio;
+      const px = Math.max(inset, Math.min(pw - inset, ax + k * (c * dx - s * dy)));
+      const py = Math.max(inset, Math.min(ph - inset, ay - k * (s * dx + c * dy)));
+      ctx.setTransform(1, 0, 0, 1, px, py);
+      ctx.fillStyle = COLORS.dest;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 1.5 * devicePixelRatio;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5 * devicePixelRatio, 0, 2 * Math.PI);
+      ctx.fill();
+      ctx.stroke();
     }
     // Them: the arrow, pointing up (where the camera looks).
     ctx.setTransform(1, 0, 0, 1, ax, ay);

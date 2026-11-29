@@ -1,0 +1,47 @@
+// Finding businesses near the player (the menu's search): over the loaded
+// fine cells' points of interest, nearest first. A business matches when
+// every word of the query is in its name or its kind (OSM's, "fast_food" read
+// as "fast food"); a word about guns matches every place that sells them in
+// the game: gun shops, and (the game's rule) every sporting goods store.
+
+import type { Pois } from "@game/world";
+
+/** Words that mean "somewhere selling guns". */
+const GUN_WORDS = new Set(["gun", "guns", "firearm", "firearms", "ammo", "ammunition", "rifle", "rifles", "pistol", "pistols"]);
+/** OSM shop kinds that sell guns, in the game: gun shops, hunting shops, and sporting goods (outdoor stores too). */
+export const GUN_KINDS = new Set(["weapons", "guns", "hunting", "sports", "outdoor"]);
+/** Words that say nothing about what's wanted ("gun store near me"). */
+const FILLER = new Set(["store", "stores", "shop", "shops", "near", "me", "a", "the", "nearby", "closest", "nearest"]);
+
+/** A loaded fine cell's businesses, and its frame → the view frame. */
+export interface SearchCell {
+  pois?: Pois;
+  model: Float32Array;
+}
+
+export interface Business {
+  name: string;
+  kind: string;      // as people say it: "fast food"
+  distance: number;  // m, level, from where they are
+  x: number;         // where it is, view frame
+  y: number;
+}
+
+/** The businesses matching `query` near `at` (view frame), nearest first, at most `limit`. */
+export function searchBusinesses(cells: Iterable<SearchCell>, at: readonly [number, number], query: string, limit = 20): Business[] {
+  const words = query.toLowerCase().split(/[^a-z0-9']+/).filter((w) => w && !FILLER.has(w));
+  if (words.length === 0) return [];
+  const found: Business[] = [];
+  for (const { pois: p, model: m } of cells) {
+    if (!p) continue;
+    for (let i = 0; i < p.count; i++) {
+      const name = p.names[p.name[i]!] ?? "", raw = p.kinds[p.kind[i]!] ?? "", kind = raw.replace(/_/g, " ");
+      if (!name) continue;
+      const text = `${name} ${kind}`.toLowerCase();
+      if (!words.every((w) => (GUN_WORDS.has(w) ? GUN_KINDS.has(raw) : text.includes(w)))) continue;
+      const [x, y] = [m[0]! * p.x[i]! + m[4]! * p.y[i]! + m[12]!, m[1]! * p.x[i]! + m[5]! * p.y[i]! + m[13]!];
+      found.push({ name, kind, distance: Math.hypot(x - at[0], y - at[1]), x, y });
+    }
+  }
+  return found.sort((a, b) => a.distance - b.distance).slice(0, limit);
+}
