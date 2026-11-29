@@ -36,7 +36,7 @@ use parquet::file::statistics::Statistics;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 
-type Error = Box<dyn std::error::Error + Send + Sync>;
+pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The level of the cells the files are split by.
 const FILE_LEVEL: u32 = 6;
@@ -301,7 +301,7 @@ fn cell_folder(c: &Cell) -> String {
 }
 
 /// The record batches of a file's row groups `keep` takes, fetched by range; None where S3 has no such file.
-fn read_pruned(
+pub(crate) fn read_pruned(
     url: &str,
     keep: impl Fn(&RowGroupMetaData) -> bool,
 ) -> Result<Option<Vec<RecordBatch>>, Error> {

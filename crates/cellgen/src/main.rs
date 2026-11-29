@@ -7,8 +7,10 @@ mod building_table;
 mod buildings;
 mod cell;
 mod clip;
+mod cover;
 mod crossings;
 mod db;
+mod demographics;
 mod draw;
 mod elevation;
 mod extract;
@@ -57,6 +59,8 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
+  cellgen demographics                          the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
+                                                not, by race), fetched and written to S3 (demographics.rs)
   cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
                                                 fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
   cellgen cells                                 where the server keeps built cells (S3 URL; CELLGEN_OSM_S3 and
@@ -400,6 +404,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     runtime.block_on(db::ban(&endpoint, email, command == "ban"))?
                 }
             }
+            Ok(())
+        }
+        Some("demographics") => {
+            tokio::runtime::Runtime::new()?.block_on(demographics::import(|m| println!("{m}")))?;
             Ok(())
         }
         Some("gateways") => {

@@ -14,8 +14,9 @@
 //
 // A mix is how many of each group live somewhere, as such a dataset gives
 // them (its rows: a group, Hispanic or not, its share, and the origins it
-// stands for). For now everyone is drawn from US_2020; later a place's own
-// (by country, and by county or zip code where there's data).
+// stands for). In the US, a person is drawn from their block group's
+// (usCountsMix, from the counts cellgen gives each sidewalk); elsewhere, for
+// now, from US_2020 (later a country's own, and finer where there's data).
 //
 // Skin tones run light to dark (SKIN: indices into the viewer's strip of
 // them); each origin has its span of them, and someone of two origins falls
@@ -91,10 +92,45 @@ export const US_2020: readonly MixRow[] = [
 ];
 
 /**
+ * Each census group's origins, for a place's counts by group (the US's 2020 block groups, as cellgen sends them: P2,
+ * not Hispanic but `hispanic`): the Hispanic, and the Asian, split as US_2020 splits them nationally (a block group's
+ * own split isn't counted); `other` (not Hispanic, some other race: mostly write-ins from the Middle East and North
+ * Africa, before SPD 15 counted them) as such; two or more races otherwise as European and Indigenous American.
+ */
+const US_GROUPS: Record<string, readonly (readonly [number, readonly [number, number]])[]> = {
+  hispanic: [[10.3, [EU, IA]], [3.7, [EU, EU]], [1.9, [IA, IA]], [1.9, [EU, AF]], [0.9, [AF, AF]]],
+  white: [[1, [EU, EU]]],
+  black: [[1, [AF, AF]]],
+  aian: [[1, [IA, IA]]],
+  asian: [[2.6, [EA, EA]], [1.6, [SA, SA]], [1.7, [SE, SE]]],
+  nhpi: [[1, [PI, PI]]],
+  other: [[1, [ME, ME]]],
+  white_black: [[1, [EU, AF]]],
+  white_aian: [[1, [EU, IA]]],
+  white_asian: [[1, [EU, EA]]],
+  black_aian: [[1, [AF, IA]]],
+  multi: [[1, [EU, IA]]],
+};
+
+/** A mix from a place's counts by US census group (`groups`' names, a count each); groups it doesn't know are left out. */
+export function usCountsMix(groups: readonly string[], counts: readonly number[]): MixRow[] {
+  const rows: MixRow[] = [];
+  groups.forEach((group, k) => {
+    const split = US_GROUPS[group], n = counts[k] ?? 0;
+    if (!split || n <= 0) return;
+    let total = 0;
+    for (const [w] of split) total += w;
+    for (const [w, origins] of split) rows.push({ group, hispanic: group === "hispanic", share: (n * w) / total, origins });
+  });
+  return rows;
+}
+
+/**
  * A person drawn from `mix` by `seed` into `out`: their origins (ORIGIN), 1 if they're Hispanic, and their look
  * (lookSkin, lookHair). The same seed, the same person.
  */
 export function drawAncestry(seed: number, out: number[], mix: readonly MixRow[] = US_2020): void {
+  if (mix.length === 0) mix = US_2020;
   const rng = new Rng(seed);
   let total = 0;
   for (const row of mix) total += row.share;

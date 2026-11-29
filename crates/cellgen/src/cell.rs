@@ -696,7 +696,19 @@ pub fn build(
             let started = Instant::now();
             let mut ground = Ground::new(|lat, lon| heights.height(lat, lon), c.level, n);
             let (edges, before) = (g.from.len(), g.points.len());
-            let g = road_table::drape(g, &c.frame(), |lat, lon| ground.at(lat, lon));
+            let mut g = road_table::drape(g, &c.frame(), |lat, lon| ground.at(lat, lon));
+            // Who lives along each edge (none known: as anywhere, the viewer's default).
+            match crate::demographics::people(&g.points, &g.point_start, &c.frame()) {
+                Ok((mix, mixes)) => {
+                    log.push(format!(
+                        "people: {} block groups along {} edges",
+                        mixes.len(),
+                        mix.len()
+                    ));
+                    (g.mix, g.mixes) = (mix, mixes);
+                }
+                Err(e) => log.push(format!("people: none ({e})")),
+            }
             log.push(format!(
                 "road graph in {:.0?}: {} nodes, {edges} edges, {before} points draped as {} (lattice crossings added), \
                  on {} cells' lattices",

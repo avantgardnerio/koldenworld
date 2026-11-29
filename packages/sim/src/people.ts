@@ -37,7 +37,7 @@
 // The step is a batch pass over the columns (distance and phase for everyone)
 // followed by a row pass for the few who reached the end of their leg.
 
-import { drawAncestry } from "./ancestry.ts";
+import { drawAncestry, type MixRow } from "./ancestry.ts";
 import type { Rng } from "./rng.ts";
 import { Table, type Cursor } from "./table.ts";
 
@@ -127,8 +127,8 @@ export interface PersonStart {
 
 const drawn: number[] = [];  // scratch: drawAncestry's
 
-/** Adds a person at their own pace, mid-stride somewhere. Returns their row. */
-export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rng: Rng): number {
+/** Adds a person at their own pace, mid-stride somewhere, of an ancestry drawn from `mix` (who lives there). Returns their row. */
+export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rng: Rng, mix?: readonly MixRow[]): number {
   const i = people.add(), c = people.c;
   const lo = net.enter(a.cell, a.edge, a.dir), hi = net.leave(a.cell, a.edge, a.dir);
   c.cell[i] = a.cell;
@@ -142,7 +142,7 @@ export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rn
   c.across[i] = WALK.keep;
   c.phase[i] = 2 * Math.PI * rng.next();
   c.body[i] = rng.next() < 0.5 ? BODY.woman : BODY.man;
-  drawAncestry(rng.int(2 ** 32), drawn);
+  drawAncestry(rng.int(2 ** 32), drawn, mix);
   [c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = drawn;
   return i;
 }

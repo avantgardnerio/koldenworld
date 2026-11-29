@@ -37,10 +37,10 @@
 //   whoever the car's front reaches does.
 
 import {
-  AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
-  type People, type SidewalkNet,
+  AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, usCountsMix,
+  WALKER, type MixRow, type People, type SidewalkNet,
 } from "@game/sim";
-import { offsetPoint, placePeople, scatterPart, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
+import { NO_MIX, offsetPoint, placePeople, scatterPart, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
 import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { TrafficCell } from "./traffic-view.ts";
@@ -56,6 +56,7 @@ export class PeopleView implements SidewalkNet {
   readonly people: People = createPeople(256);
   private slots = new Map<number, TrafficCell>();
   private seeds = new Map<number, number>();  // per slot: its cell's placement seed
+  private mixes = new Map<number, MixRow[][]>();  // per slot: who lives along its roads (its graph's people, as mixes)
   private populated = new Set<number>();      // slots
   private nodes = new Map<number, number[]>();  // OSM node id → slot, node, slot, node, …
   private rng: Rng;
@@ -77,6 +78,8 @@ export class PeopleView implements SidewalkNet {
   add(tc: TrafficCell, seed: number): TrafficCell {
     this.slots.set(tc.slot, tc);
     this.seeds.set(tc.slot, seed);
+    const people = tc.graph.people;
+    this.mixes.set(tc.slot, people ? people.mixes.map((counts) => usCountsMix(people.groups, counts)) : []);
     for (let n = 0; n < tc.graph.nodes.count; n++) {
       const id = tc.graph.nodes.osmId[n]!, list = this.nodes.get(id);
       if (list) list.push(tc.slot, n);
@@ -85,10 +88,17 @@ export class PeopleView implements SidewalkNet {
     return tc;
   }
 
+  /** Who lives along a cell's edge (its block group's mix, in the US); undefined: unknown (the sim's default). */
+  private mixOf(slot: number, edge: number): MixRow[] | undefined {
+    const m = this.slots.get(slot)?.graph.edges.mix?.[edge];
+    return m === undefined || m === NO_MIX ? undefined : this.mixes.get(slot)?.[m];
+  }
+
   /** Unregisters a cell; everyone on, crossing or heading for its sidewalks leaves with it. */
   remove(tc: TrafficCell): void {
     if (!this.slots.delete(tc.slot)) return;
     this.seeds.delete(tc.slot);
+    this.mixes.delete(tc.slot);
     this.populated.delete(tc.slot);
     for (let n = 0; n < tc.graph.nodes.count; n++) {
       const id = tc.graph.nodes.osmId[n]!, list = this.nodes.get(id)!;
@@ -111,7 +121,8 @@ export class PeopleView implements SidewalkNet {
         const p = placePeople(tc.graph, this.seeds.get(slot)!);
         for (let i = 0; i < p.count; i++) {
           const dir = p.dir[i]!, s = dir > 0 ? p.s[i]! : tc.lengths[p.edge[i]!]! - p.s[i]!;
-          spawnPerson(this.people, this, { cell: slot, edge: p.edge[i]!, side: p.side[i]!, dir, s }, this.rng);
+          const edge = p.edge[i]!;
+          spawnPerson(this.people, this, { cell: slot, edge, side: p.side[i]!, dir, s }, this.rng, this.mixOf(slot, edge));
         }
       } else if (this.populated.has(slot) && d > far) {
         this.populated.delete(slot);
@@ -166,7 +177,7 @@ export class PeopleView implements SidewalkNet {
     // A sidewalk on the car's right, else on its left (sidewalks: bit 1 left of from → to, bit 2 right).
     const walks = tc.graph.edges.sidewalks[edge]!, right = dir > 0 ? 2 : 1;
     const side = walks & right || !walks ? dir : -dir;
-    const i = spawnPerson(this.people, this, { cell, edge, side, dir, s }, this.rng);
+    const i = spawnPerson(this.people, this, { cell, edge, side, dir, s }, this.rng, this.mixOf(cell, edge));
     const { p } = this;
     this.place(i, p);
     if (p[3]! * (p[0]! - from[0]) + p[4]! * (p[1]! - from[1]) < 0) this.turnAround(i);

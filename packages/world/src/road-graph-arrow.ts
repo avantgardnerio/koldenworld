@@ -30,7 +30,7 @@ import {
   column, dictionaryStrings, f32, f64, listParts, readTable, toIPC, u32, u8, utf8Dictionary, values,
   type FileMetadata,
 } from "./arrow-util.ts";
-import { ROAD_CLASSES, ROAD_STRUCTURES, type RoadEdges, type RoadGraph, type RoadNodes } from "./road-graph.ts";
+import { ROAD_CLASSES, ROAD_STRUCTURES, type RoadEdges, type RoadGraph, type RoadNodes, type RoadPeople } from "./road-graph.ts";
 
 export interface RoadGraphFiles {
   nodes: Uint8Array;
@@ -144,6 +144,9 @@ export function roadGraphFromArrow(files: RoadGraphFiles): { graph: RoadGraph; m
     osmWayId: values(ec("osm_way_id"), edgeCount, Float64Array, "edges.osm_way_id"),
     pointStart: pts.offsets,
   };
+  // Who lives along each edge (cellgen's, since ROAD_GRAPH_VERSION 7), if it's said.
+  if (e.table.getChild("mix")) edges.mix = values(ec("mix"), edgeCount, Uint16Array, "edges.mix");
+  const people = e.metadata.people as RoadPeople | undefined;
 
   return {
     graph: {
@@ -153,6 +156,7 @@ export function roadGraphFromArrow(files: RoadGraphFiles): { graph: RoadGraph; m
       pointZ: values(listParts(ec("point_z"), "edges.point_z").child, pointCount, Float32Array, "edges.point_z"),
       pointDrop: values(listParts(ec("point_drop"), "edges.point_drop").child, pointCount, Float32Array, "edges.point_drop"),
       names: dictionaryStrings(nameData, "edges.name"),
+      ...(people?.mixes.length ? { people } : {}),
     },
     metadata: { ...n.metadata, ...e.metadata },
   };

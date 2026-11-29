@@ -66,6 +66,16 @@ export interface RoadEdges {
   sidewalks: Uint8Array;     // bits: 1 left, 2 right, looking from → to
   osmWayId: Float64Array;
   pointStart: Int32Array;    // count + 1 offsets, in points, into RoadGraph.points (CSR)
+  mix?: Uint16Array;         // who lives along it: an index into RoadGraph.people's mixes; NO_MIX: unknown
+}
+
+/** An edge's mix: unknown (as anywhere: the sim's default). */
+export const NO_MIX = 0xffff;
+
+/** Who lives along a cell's roads: a census's groups, and mixes of them (a count per group each), as cellgen sends. */
+export interface RoadPeople {
+  groups: string[];
+  mixes: number[][];
 }
 
 export interface RoadGraph {
@@ -75,6 +85,7 @@ export interface RoadGraph {
   pointZ: Float32Array;      // z per point (0 until draped on terrain)
   pointDrop: Float32Array;   // m from the road's edge down to the ground below its lower side (fill skirt) per point
   names: string[];           // names[0] = ""
+  people?: RoadPeople;       // the edges' mixes (cellgen's, from the census: the US's block groups)
 }
 
 /**

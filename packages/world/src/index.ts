@@ -17,8 +17,8 @@ export {
   terrainToArrow, type CellTerrain, type GroundSampler, type HeightFn,
 } from "./terrain.ts";
 export {
-  buildRoadGraph, componentSizes, ROAD_CLASSES, ROAD_GRAPH_VERSION, ROAD_STRUCTURES,
-  type RoadClass, type RoadEdges, type RoadGraph, type RoadNodes, type RoadWayInput,
+  buildRoadGraph, componentSizes, NO_MIX, ROAD_CLASSES, ROAD_GRAPH_VERSION, ROAD_STRUCTURES,
+  type RoadClass, type RoadEdges, type RoadGraph, type RoadNodes, type RoadPeople, type RoadWayInput,
 } from "./road-graph.ts";
 export { roadGraphFromArrow, roadGraphToArrow, type GraphMetadata, type RoadGraphFiles } from "./road-graph-arrow.ts";
 export { roadLineMesh, type Bounds, type RoadLineMesh } from "./road-lines.ts";

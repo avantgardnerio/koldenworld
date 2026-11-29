@@ -19,12 +19,15 @@
 //!                                        name        dictionary<uint32, utf8>; "" = unnamed
 //!                                        structure   dictionary<uint8, utf8>    ROAD_STRUCTURES
 //!                                        sidewalks   uint8     bits: 1 left, 2 right (from → to)
+//!                                        mix         uint16    who lives along it: a mix of the metadata's people
+//!                                                              (65535: unknown)
 //!                                        osm_way_id  float64
 //!                                        points      list<fixed_size_list<float32, 2>>  x, y in m
 //!                                        point_z     list<float32>  z per point, m (same offsets as points)
 //!                                        point_drop  list<float32>  0
 //!
-//! The schema metadata (values JSON-encoded) holds the cell's token and ROAD_GRAPH_VERSION.
+//! The schema metadata (values JSON-encoded) holds the cell's token, ROAD_GRAPH_VERSION, and `people`: the mixes, as
+//! {groups: [names], mixes: [[count per group]]} (demographics.rs: US block groups' 2020 Census counts).
 
 use crate::geodesy::{self, Frame};
 use crate::s2;
@@ -32,7 +35,7 @@ use crate::ways::{ROAD_CLASSES, RoadWays};
 use arrow_array::types::{UInt8Type, UInt32Type};
 use arrow_array::{
     ArrayRef, DictionaryArray, FixedSizeListArray, Float32Array, Float64Array, ListArray,
-    RecordBatch, StringArray, UInt8Array, UInt32Array,
+    RecordBatch, StringArray, UInt8Array, UInt16Array, UInt32Array,
 };
 use arrow_buffer::{OffsetBuffer, ScalarBuffer};
 use arrow_ipc::writer::FileWriter;
@@ -40,8 +43,8 @@ use arrow_schema::{DataType, Field, Schema};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground.
-pub const ROAD_GRAPH_VERSION: u32 = 6;
+/// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground, then for who lives along each edge.
+pub const ROAD_GRAPH_VERSION: u32 = 7;
 /// Edge structure, as the TS ROAD_STRUCTURES.
 const ROAD_STRUCTURES: [&str; 3] = ["ground", "bridge", "tunnel"];
 /// Lattice squares across a fine cell's ground (cell::TERRAIN_N): the grid the crossings are found on.
@@ -70,6 +73,9 @@ pub struct Graph {
     pub osm_way: Vec<f64>,
     pub point_start: Vec<i32>,
     pub points: Vec<[f32; 2]>,
+    /// Who lives along each edge: an index into `mixes` (u16::MAX: unknown); the mixes (demographics::GROUPS' counts).
+    pub mix: Vec<u16>,
+    pub mixes: Vec<[u32; 12]>,
     pub point_z: Vec<f32>,
     pub names: Vec<String>,
 }
@@ -230,7 +236,17 @@ pub fn encode(g: &Graph, token: &str) -> Result<(Vec<u8>, Vec<u8>), Box<dyn std:
             "roadGraphVersion".to_string(),
             ROAD_GRAPH_VERSION.to_string(),
         ),
+        (
+            "people".to_string(),
+            serde_json::json!({ "groups": crate::demographics::GROUPS, "mixes": g.mixes })
+                .to_string(),
+        ),
     ]);
+    let mix = if g.mix.len() == g.from.len() {
+        g.mix.clone()
+    } else {
+        vec![u16::MAX; g.from.len()]
+    };
     let offsets = |o: &[i32]| OffsetBuffer::new(ScalarBuffer::from(o.to_vec()));
     let list = |name: &str, values: ArrayRef, o: &[i32]| -> ArrayRef {
         let item = Arc::new(Field::new(name, values.data_type().clone(), false));
@@ -300,6 +316,7 @@ pub fn encode(g: &Graph, token: &str) -> Result<(Vec<u8>, Vec<u8>), Box<dyn std:
             )?),
         ),
         ("sidewalks", Arc::new(UInt8Array::from(g.sidewalks.clone()))),
+        ("mix", Arc::new(UInt16Array::from(mix))),
         (
             "osm_way_id",
             Arc::new(Float64Array::from(g.osm_way.clone())),
