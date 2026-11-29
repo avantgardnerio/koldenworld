@@ -41,11 +41,16 @@ export const AIRCRAFT_PALETTE: Uint8Array = (() => {
 
 type V3 = [number, number, number];
 
-/** Flat-shaded triangles: three vertices each, one swatch per face (of a 16-swatch palette). */
+/** Flat-shaded triangles: three vertices each, one swatch per face (of a palette `swatches` wide, 16 unless said). */
 export class Builder {
   pos: number[] = [];
   nrm: number[] = [];
   uv: number[] = [];
+  readonly swatches: number;
+
+  constructor(swatches = PALETTE_SIZE) {
+    this.swatches = swatches;
+  }
 
   tri(a: V3, b: V3, c: V3, swatch: number): void {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
@@ -53,7 +58,7 @@ export class Builder {
     const l = Math.hypot(nx, ny, nz);
     if (l < 1e-9) return;
     nx /= l; ny /= l; nz /= l;
-    const u = (swatch + 0.5) / PALETTE_SIZE;
+    const u = (swatch + 0.5) / this.swatches;
     for (const p of [a, b, c]) {
       this.pos.push(...p);
       this.nrm.push(nx, ny, nz);

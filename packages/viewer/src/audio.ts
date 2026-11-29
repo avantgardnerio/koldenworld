@@ -107,3 +107,33 @@ export function thwack(): void {
   hit.start(t);
   hit.stop(t + 0.12);
 }
+
+/** The siren: its tone's lowest and highest pitch (Hz), how long a sweep up and back takes (s), its loudest. */
+const SIREN = { low: 650, high: 1450, sweep: 4, loudest: 0.25 };
+let siren: { gain: GainNode } | undefined;
+
+/** The nearest siren `distance` m off (Infinity: none): wailing, quieter the farther it is. */
+export function sirenAt(distance: number): void {
+  if (!ctx && !Number.isFinite(distance)) return;
+  const { c } = audio();
+  if (!siren) {
+    // A sawtooth, softened, whose pitch a triangle LFO sweeps between low and high.
+    const tone = c.createOscillator(), lfo = c.createOscillator(), depth = c.createGain(), gain = c.createGain();
+    tone.type = "sawtooth";
+    tone.frequency.value = (SIREN.low + SIREN.high) / 2;
+    lfo.type = "triangle";
+    lfo.frequency.value = 1 / SIREN.sweep;
+    depth.gain.value = (SIREN.high - SIREN.low) / 2;
+    lfo.connect(depth).connect(tone.frequency);
+    const soft = c.createBiquadFilter();
+    soft.type = "lowpass";
+    soft.frequency.value = 3000;
+    gain.gain.value = 0;
+    tone.connect(soft).connect(gain).connect(c.destination);
+    tone.start();
+    lfo.start();
+    siren = { gain };
+  }
+  const level = Number.isFinite(distance) ? SIREN.loudest / (1 + (distance / 40) ** 2) : 0;
+  siren.gain.gain.setTargetAtTime(level, c.currentTime, 0.1);
+}

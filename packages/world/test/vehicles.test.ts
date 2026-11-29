@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carMeshes, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
+  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carMeshes, isPolice, LIGHTS, policeModel, POLICE_MODEL, withLights, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
   type RoadWayInput,
 } from "../src/index.ts";
 
@@ -19,8 +19,8 @@ describe("sedanMesh", () => {
 
   it("makes one per model (each paint, intact and with either front window broken), its shape's size, tires on z = 0", () => {
     expect(meshes).toHaveLength(CAR_MODEL_COUNT);
-    expect(CAR_MODEL_COUNT).toBe(3 * VEHICLE_MODELS.length);
-    for (const m of meshes) {
+    expect(CAR_MODEL_COUNT).toBe(3 * VEHICLE_MODELS.length + 9);  // and the police car's 3 windows × 3 lights
+    for (const m of meshes.slice(0, 3 * VEHICLE_MODELS.length)) {
       const { lo, hi } = bounds(m);
       expect(hi[1]! - lo[1]!).toBeCloseTo(SHAPE.length, 1);  // lights stand 5 mm proud
       expect(hi[0]! - lo[0]!).toBeLessThan(SHAPE.width + 0.35);  // mirrors stick out
@@ -30,12 +30,26 @@ describe("sedanMesh", () => {
     }
   });
 
+  it("has a police car: black and white, a light bar dark or flashing, its own broken windows", () => {
+    const sw = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 32 - 0.5)));
+    const [off, red, blue] = [LIGHTS.off, LIGHTS.red, LIGHTS.blue].map((l) => sw(meshes[policeModel(BROKEN.none, l)]!));
+    expect(isPolice(POLICE_MODEL)).toBe(true);
+    expect(isPolice(0)).toBe(false);
+    expect(off.has(16) || off.has(18)).toBe(false);  // nothing lit
+    expect(red.has(16) && !red.has(18)).toBe(true);
+    expect(blue.has(18) && !blue.has(16)).toBe(true);
+    expect(off.has(19) && off.has(20)).toBe(true);  // white and black
+    expect(brokenModel(policeModel(BROKEN.none, LIGHTS.red), BROKEN.left)).toBe(policeModel(BROKEN.left, LIGHTS.red));
+    expect(withLights(policeModel(BROKEN.right, LIGHTS.off), LIGHTS.blue)).toBe(policeModel(BROKEN.right, LIGHTS.blue));
+    expect(withLights(3, LIGHTS.blue)).toBe(3);
+  });
+
   it("stays under the old Kenney sedan's 2,032 triangles", () => {
     expect(meshes[0]!.indices.length / 3).toBeLessThan(2032);
   });
 
   it("breaks a front window to the inside's dark, on the side asked, the rest of the glass intact", () => {
-    const swatches = (m: { uvs: Float32Array }) => Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 16 - 0.5));
+    const swatches = (m: { uvs: Float32Array }) => Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 32 - 0.5));
     const count = (m: { uvs: Float32Array }, sw: number) => swatches(m).filter((s) => s === sw).length;
     const [intact, left, right] = [meshes[0]!, meshes[brokenModel(0, BROKEN.left)]!, meshes[brokenModel(0, BROKEN.right)]!];
     expect(count(intact, 14)).toBe(0);
@@ -52,7 +66,7 @@ describe("sedanMesh", () => {
     const uv = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => m.uvs[2 * i]!));
     expect(meshes[1]!.positions).toEqual(meshes[0]!.positions);
     expect(uv(meshes[0]!)).not.toEqual(uv(meshes[1]!));
-    expect(uv(meshes[0]!).has((8 + 0.5) / 16)).toBe(true);  // the glass swatch
+    expect(uv(meshes[0]!).has((8 + 0.5) / 32)).toBe(true);  // the glass swatch
   });
 });
 

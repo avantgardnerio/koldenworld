@@ -54,7 +54,7 @@ import {
   BODY, buy, calling, COOL, createInventory, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
   type Crime, type Good,
 } from "@game/sim";
-import { glassBreak, gunshot, thwack } from "./audio.ts";
+import { glassBreak, gunshot, sirenAt, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -657,7 +657,7 @@ async function start(): Promise<void> {
 
   // Vehicle models: generated, a sedan (sim's SEDAN) in each paint.
   const carRenderer: CarRenderer = createCarRenderer(gl,
-    createCarModels(gl, carMeshes(SEDAN), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 16, 1)), CAR_LOD_DISTANCE);
+    createCarModels(gl, carMeshes(SEDAN), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1)), CAR_LOD_DISTANCE);
   status.carModels = CAR_MODEL_COUNT;
 
   const visible: CellGpu[] = [];  // reused every frame
@@ -999,8 +999,11 @@ async function start(): Promise<void> {
         destination = dest = line = route = undefined;
       }
     }
-    // Wanted: reports getting through, stars cooling off (no police yet to see them).
+    // Wanted: reports getting through, stars cooling off (no police yet to see them). Wanted, every police car runs its
+    // lights and siren (till they're dispatched to them).
     stepWanted(wanted, dt, false);
+    traffic.lights = wanted.stars > 0;
+    sirenAt(traffic.lights ? traffic.nearestPolice(player) : Infinity);
     phone.draw({
       wanted: { stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0 },
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells, dest, route: line,

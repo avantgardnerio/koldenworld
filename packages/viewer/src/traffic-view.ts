@@ -22,7 +22,7 @@
 
 import { BRAKING, CAR_LENGTH, createCars, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet } from "@game/sim";
 import {
-  BROKEN, brokenModel, CAR_MODEL_COUNT, edgeLanes, junctionReach, laneGeometry, lanePoint, turnPoint,
+  BROKEN, brokenModel, CAR_MODEL_COUNT, edgeLanes, isPolice, LIGHTS, withLights, junctionReach, laneGeometry, lanePoint, turnPoint,
   type LaneGeometry, type RoadGraph, type VehiclePlacements,
 } from "@game/world";
 import type { CarInstances } from "./car-layer.ts";
@@ -35,6 +35,8 @@ const HALF_WHEELBASE = 1.35;  // m
  * looking this far either side of its own line (m, about a lane), at cars this near (m) and in cells this near (m).
  */
 export const YIELD = { gap: 4, half: 2.2, near: 80, cells: 1500 };
+/** A police light bar's flashes a second (each side in turn). */
+const LIGHT_RATE = 4;
 /** s a car must be kept at gunpoint for its driver to bail. */
 const GUNPOINT = 0.8;
 /** A traffic car's rectangle for collisions: half length, half width (m). */
@@ -284,6 +286,20 @@ export class TrafficView implements RoadNet {
     out.set([...pose, BROKEN.none, ...this.road(best)]);
     return true;
   }
+  /** Police cars run their lights (and sirens). */
+  lights = false;
+
+  /** How far (m) the nearest police car is from `me` (view frame); Infinity: none. */
+  nearestPolice(me: readonly number[]): number {
+    const { model } = this.cars.c;
+    let near = Infinity;
+    for (let i = 0; i < this.cars.count; i++) {
+      const pose = isPolice(model[i]!) ? this.pose(i) : undefined;
+      if (pose) near = Math.min(near, Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!));
+    }
+    return near;
+  }
+
   /** How far along holding a car at gunpoint is, 0..1 (0: no car aimed at). */
   gunpoint = 0;
   private aimedAt = new Float64Array(2);
@@ -318,6 +334,7 @@ export class TrafficView implements RoadNet {
   /** Writes the poses of cars in visible cells into per-model instance arrays, in the view frame. */
   instances(out: CarInstances): void {
     out.count.fill(0);
+    const flash = Math.floor(this.simTime * LIGHT_RATE) % 2 ? LIGHTS.blue : LIGHTS.red;
     const { model, cell } = this.cars.c;
     const { rear, mid, front } = this;
     for (let i = 0; i < this.cars.count; i++) {
@@ -325,7 +342,8 @@ export class TrafficView implements RoadNet {
       this.pathPoint(i, -HALF_WHEELBASE, rear);
       this.pathPoint(i, 0, mid);
       this.pathPoint(i, HALF_WHEELBASE, front);
-      const k = model[i]!;
+      // A police car with its lights on: its red side, then its blue, LIGHT_RATE times a second.
+      const k = this.lights && isPolice(model[i]!) ? withLights(model[i]!, flash) : model[i]!;
       let data = out.data[k]!;
       const o = 6 * out.count[k]!++;
       if (o + 6 > data.length) {

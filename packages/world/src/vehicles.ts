@@ -8,14 +8,15 @@
 // traffic, lanes as in road-surface.ts: looking from → to, forward lanes lie
 // right of the boundary c = (back − fwd) · laneWidth / 2, backward lanes left.
 
-import { CAR_PAINTS, PAINT_WEIGHTS } from "./cars.ts";
+import { CAR_PAINTS, PAINT_WEIGHTS, POLICE_MODEL } from "./cars.ts";
 import { nodeRadii, ROAD_PROFILES } from "./road-surface.ts";
 import { ROAD_CLASSES, type RoadClass, type RoadGraph } from "./road-graph.ts";
 
 /** The models, in the order placements refer to them (and carMeshes makes them): a sedan in each paint. */
 export const VEHICLE_MODELS = CAR_PAINTS.map((p) => `sedan-${p}` as const);
 export type VehicleModel = (typeof VEHICLE_MODELS)[number];
-const WEIGHTS = PAINT_WEIGHTS;
+/** How common each placed car is: the paints, then a police car on patrol. */
+const WEIGHTS = [...PAINT_WEIGHTS, 2];
 
 /** Average gap between cars in one lane, m, by class: busy roads are fuller. */
 const SPACING: Record<RoadClass, number> = {
@@ -27,7 +28,7 @@ const CLEAR = 4;  // m kept free beyond an intersection disc
 
 export interface VehiclePlacements {
   count: number;
-  model: Uint8Array;  // index into VEHICLE_MODELS
+  model: Uint8Array;  // a car model (cars.ts): a paint's sedan, or the police car
   edge: Uint32Array;
   dir: Int8Array;
   lane: Uint8Array;
@@ -55,7 +56,7 @@ export function placeVehicles(g: RoadGraph, seed: number): VehiclePlacements {
   const pick = () => {
     let r = rand() * total, i = 0;
     while (r >= WEIGHTS[i]!) r -= WEIGHTS[i++]!;
-    return i;
+    return i < CAR_PAINTS.length ? i : POLICE_MODEL;
   };
   const radius = nodeRadii(g);
   const out = { model: [] as number[], edge: [] as number[], dir: [] as number[], lane: [] as number[], s: [] as number[] };

@@ -1,7 +1,7 @@
 // Cars, generated (decision 27's models, now our own): a sedan from its
 // spec's numbers, in each of CAR_PAINTS. Facing +y, z up, x to its right, its
 // middle at x = y = 0, its tires on z = 0, m. Colors are swatches in
-// CAR_PALETTE, a 16 × 1 texture the uvs point at.
+// CAR_PALETTE, a 32 × 1 texture the uvs point at.
 //
 // The body is lofted along its length: at every station (each place one of
 // its profiles bends) a ring of eight points across it, its sill, its
@@ -17,6 +17,10 @@
 // goes.
 //
 // Round wheels in the arches, lights and a grille front and back, mirrors.
+//
+// A police car is the same sedan in black and white (white doors and roof),
+// a push bar on its nose and a light bar on its roof: red on the left, blue
+// on the right, dark, or one side lit (its models alternate, flashing).
 
 import { Builder } from "./aircraft.ts";
 import type { ModelMesh } from "./model-mesh.ts";
@@ -32,11 +36,17 @@ export const CAR_PAINTS = ["white", "black", "gray", "silver", "blue", "red", "b
 export const PAINT_WEIGHTS = [24, 20, 17, 14, 10, 9, 3, 3];
 const PAINT_COLORS = ["#e9eaec", "#1c1e22", "#6b7077", "#b4b8bd", "#2c4f86", "#a5262a", "#c9b994", "#2f5a43"];
 
-const SWATCH = { glass: 8, tire: 9, rim: 10, dark: 11, headlight: 12, taillight: 13, broken: 14 } as const;
-const PALETTE = [...PAINT_COLORS, "#283542", "#1a1a1a", "#a9adb2", "#2a2c2f", "#f4f1e0", "#c0221e", "#d3d9de"];
-const PALETTE_SIZE = 16;
+const SWATCH = {
+  glass: 8, tire: 9, rim: 10, dark: 11, headlight: 12, taillight: 13, broken: 14,
+  redOff: 15, redOn: 16, blueOff: 17, blueOn: 18, policeWhite: 19, policeBlack: 20,
+} as const;
+const PALETTE = [
+  ...PAINT_COLORS, "#283542", "#1a1a1a", "#a9adb2", "#2a2c2f", "#f4f1e0", "#c0221e", "#d3d9de",
+  "#4a1212", "#ff2b2b", "#132046", "#3a78ff", "#f2f3f5", "#141619",
+];
+const PALETTE_SIZE = 32;
 
-/** RGBA, 16 × 1: the texture cars' uvs point at. */
+/** RGBA, 32 × 1: the texture cars' uvs point at. */
 export const CAR_PALETTE: Uint8Array = (() => {
   const out = new Uint8Array(4 * PALETTE_SIZE);
   PALETTE.forEach((hex, i) => {
@@ -49,13 +59,26 @@ export const CAR_PALETTE: Uint8Array = (() => {
 /** Which front side window is broken: none, the left's (the driver's), the right's. */
 export const BROKEN = { none: 0, left: 1, right: 2 } as const;
 
+/** A police car's light bar: dark, the red (left) side lit, the blue (right). */
+export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
+
 /**
  * Every car model, by index: the sedan in each paint (VEHICLE_MODELS' order: what traffic is placed as), then each with
- * its left front window broken, then its right.
+ * its left front window broken, then its right; then the police car, by its window (intact, left, right), by its
+ * lights (LIGHTS).
  */
-export const CAR_MODEL_COUNT = CAR_PAINTS.length * 3;
+const CIVILIAN = CAR_PAINTS.length * 3;
+export const POLICE_MODEL = CIVILIAN;
+export const CAR_MODEL_COUNT = CIVILIAN + 9;
+export const isPolice = (model: number) => model >= CIVILIAN;
+/** A police car's model, its window (BROKEN) and lights (LIGHTS). */
+export const policeModel = (broken: number, lights: number) => CIVILIAN + 3 * broken + lights;
 /** A model with a front side window broken (BROKEN.left or right), from its intact one. */
-export const brokenModel = (model: number, side: number) => (model % CAR_PAINTS.length) + CAR_PAINTS.length * side;
+export const brokenModel = (model: number, side: number) =>
+  isPolice(model) ? policeModel(side, (model - CIVILIAN) % 3) : (model % CAR_PAINTS.length) + CAR_PAINTS.length * side;
+/** A police car's model with its lights so (LIGHTS); another car's as it is. */
+export const withLights = (model: number, lights: number) =>
+  isPolice(model) ? policeModel(Math.floor((model - CIVILIAN) / 3), lights) : model;
 
 /**
  * The sedan's lines, m: its sill; the arches' clearance over the tire; where the hood meets the windshield (the cowl,
@@ -65,18 +88,27 @@ export const brokenModel = (model: number, side: number) => (model % CAR_PAINTS.
  */
 const SEDAN_LINES = {
   sill: 0.24, archClear: 0.07, cowl: 0.95, roofFront: -0.05, roofBack: -0.95, deck: -1.65,
-  aPillar: 0.25, bPillar: [-0.45, -0.55], cPillar: 0.12,
+  aPillar: 0.25, bPillar: [-0.45, -0.55], cPillar: 0.12, doors: [0.85, -1.2],
   belt: { nose: 0.64, hood: 0.8, cowl: 0.9, deck: 0.98, tail: 0.8 }, roofWidth: 0.72,
 };
 
 /** Every car model (CAR_MODEL_COUNT of them, in their order). */
 export function carMeshes(shape: CarShape): ModelMesh[] {
-  return [BROKEN.none, BROKEN.left, BROKEN.right].flatMap((broken) => CAR_PAINTS.map((_, paint) => sedanMesh(shape, paint, broken)));
+  const windows = [BROKEN.none, BROKEN.left, BROKEN.right];
+  return [
+    ...windows.flatMap((broken) => CAR_PAINTS.map((_, paint) => sedanMesh(shape, paint, broken))),
+    ...windows.flatMap((broken) => [LIGHTS.off, LIGHTS.red, LIGHTS.blue].map((lights) => sedanMesh(shape, 0, broken, lights))),
+  ];
 }
 
-/** A sedan of a given shape, in paint `paint` (its swatch), a front side window broken or not (BROKEN). */
-export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.none): ModelMesh {
-  const b = new Builder(), S = SEDAN_LINES, W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
+/**
+ * A sedan of a given shape, in paint `paint` (its swatch), a front side window broken or not (BROKEN); a police car,
+ * if it has `lights` (LIGHTS), in its own colors (paint aside).
+ */
+export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.none, lights?: number): ModelMesh {
+  const police = lights !== undefined;
+  if (police) paint = SWATCH.policeBlack;
+  const b = new Builder(PALETTE_SIZE), S = SEDAN_LINES, W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
   const [axleF, axleR, r] = [s.wheelbase / 2, -s.wheelbase / 2, s.wheelRadius];
 
   // The profiles, as (y, value) from front to back: piecewise linear between.
@@ -104,7 +136,7 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
 
   // The stations: every bend of every profile, and the pillars' edges.
   const pillars = [S.cowl - S.aPillar, ...S.bPillar, S.roofBack + S.cPillar];
-  const ys = [...new Set([...sill, ...belt, ...cabin].map(([y]) => y).concat(pillars))]
+  const ys = [...new Set([...sill, ...belt, ...cabin].map(([y]) => y).concat(pillars, S.doors))]
     .filter((y) => y <= yF && y >= yR).sort((a, b) => b - a);
   type V3 = [number, number, number];
   // The ring at y: right side bottom to top, then left side top to bottom.
@@ -118,9 +150,12 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
   // The broken window: the front one's side faces (edge 2 is the right side's greenhouse, 4 the left's).
   const shattered = (e: number, y: number) =>
     y > S.bPillar[0]! && ((broken === BROKEN.right && e === 2) || (broken === BROKEN.left && e === 4));
+  // A police car's white: its doors (the sides below the windows, between the door lines) and its roof.
+  const white = (e: number, y: number) =>
+    police && (((e <= 1 || e === 5 || e === 6) && y < S.doors[0]! && y > S.doors[1]!) || (e === 3 && y < S.roofFront && y > S.roofBack));
   const swatch = (e: number, y: number) =>
     e === 7 ? SWATCH.dark : (e === 2 || e === 4) && glassSide(y) ? (shattered(e, y) ? SWATCH.broken : SWATCH.glass)
-      : e === 3 && glassTop(y) ? SWATCH.glass : paint;
+      : e === 3 && glassTop(y) ? SWATCH.glass : white(e, y) ? SWATCH.policeWhite : paint;
   for (let i = 0; i + 1 < ys.length; i++) {
     const [a, c] = [ring(ys[i]!), ring(ys[i + 1]!)], ym = (ys[i]! + ys[i + 1]!) / 2;
     for (let e = 0; e < 8; e++) b.quad(a[e]!, a[(e + 1) % 8]!, c[(e + 1) % 8]!, c[e]!, swatch(e, ym));
@@ -144,6 +179,15 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
     b.box(Math.min(x0, x1), Math.max(x0, x1), S.cowl - 0.25, S.cowl - 0.15, zb + 0.04, zb + 0.16, paint);
   }
   for (const y of [axleF, axleR]) for (const side of [1, -1]) wheel(b, side * (s.track / 2), y, r, s.wheelWidth, side);
+  if (police) {
+    // The light bar across the roof's front half: its base, red on the left, blue on the right; the push bar.
+    const [y0, y1, z] = [S.roofFront - 0.42, S.roofFront - 0.22, s.height];
+    b.box(-0.58, 0.58, y0, y1, z, z + 0.03, SWATCH.dark);
+    b.box(-0.56, -0.02, y0 + 0.01, y1 - 0.01, z + 0.03, z + 0.1, lights === LIGHTS.red ? SWATCH.redOn : SWATCH.redOff);
+    b.box(0.02, 0.56, y0 + 0.01, y1 - 0.01, z + 0.03, z + 0.1, lights === LIGHTS.blue ? SWATCH.blueOn : SWATCH.blueOff);
+    b.box(-0.42, 0.42, yF, yF + 0.12, 0.32, 0.7, SWATCH.dark);
+    for (const x of [-0.3, 0.3]) b.box(x - 0.03, x + 0.03, yF - 0.05, yF + 0.12, 0.32, 0.7, SWATCH.dark);
+  }
   return b.mesh();
 }
 
