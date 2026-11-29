@@ -20,9 +20,16 @@
 // BUST.foot m of them (of their car, BUST.car m, stopped) for BUST.seconds,
 // seeing them, and they're busted. Lost (out of sight, or RETURN m off, for
 // LOSE s), the officer walks back, gets in, and the unit drives on.
+//
+// An officer can be downed (a shot, a sign, the player's car: shotAt,
+// strike, runOver): broken apart as anyone is (world's scatterPart, kept as
+// the blow: its energy, its way, a seed, the time since), their car parked
+// where it stopped, lights on, no longer after anyone. Called off, the units
+// still after them go; the downed stay where they fell.
 
 import { placeWalker, placeVehicle, SEDAN, stepVehicle, stepWalker, Table, walkerGait, type Vehicle, type Walker } from "@game/sim";
-import { frameToFrame, LIGHTS, POLICE_MODEL, withLights, type Frame, type Vec3 } from "@game/world";
+import { frameToFrame, LIGHTS, POLICE_MODEL, scatterPart, withLights, type Frame, type Vec3 } from "@game/world";
+import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { LocalWorld, type LoadedWorld } from "./local-world.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import { findRoute, routeLine, type RouteCell } from "./route.ts";
@@ -64,6 +71,8 @@ const UNIT = {
   ovz: Float32Array, oair: Uint8Array, ophase: Float32Array,
   aiming: Uint8Array,    // the officer's pistol up at them
   lost: Float32Array,    // s the officer's been without them
+  downed: Uint8Array,    // the officer's in pieces, since `since` s, by a blow of `energy` J along (blowX, blowY), drawn by `seed`
+  since: Float32Array, energy: Float32Array, blowX: Float32Array, blowY: Float32Array, seed: Uint32Array,
 } as const;
 
 export class Pursuit {
@@ -81,8 +90,11 @@ export class Pursuit {
     this.world = world;
   }
 
+  /** How many units are still after them (not downed). */
   get count(): number {
-    return this.table.count;
+    let n = 0;
+    for (let i = 0; i < this.table.count; i++) if (!this.table.c.downed[i]) n++;
+    return n;
   }
 
   /** A unit joining at `at` facing (fx, fy) (view frame `vf`), from rest; `lat`, `lon`: where that is. */
@@ -97,10 +109,16 @@ export class Pursuit {
     this.routes[i] = this.goals[i] = undefined;
   }
 
-  /** All of them called off. */
+  /** Called off: the units still after them go; the downed stay. */
   clear(): void {
-    this.table.clear();
-    this.routes.length = this.goals.length = 0;
+    const t = this.table;
+    for (let i = t.count - 1; i >= 0; i--) {
+      if (t.c.downed[i]) continue;
+      t.remove(i);
+      this.routes[i] = this.routes[t.count];
+      this.goals[i] = this.goals[t.count];
+    }
+    this.routes.length = this.goals.length = t.count;
   }
 
   /**
@@ -140,6 +158,14 @@ export class Pursuit {
     };
     for (let i = 0; i < t.count; i++) {
       const v = this.read(i), [dx, dy] = [mx - v.x, my - v.y], d = Math.hypot(dx, dy);
+      if (c.downed[i]) {
+        // Its officer down: the car where it stopped, brakes on; no longer after them.
+        c.since[i]! += dt;
+        [c.sees[i], c.aiming[i]] = [0, 0];
+        stepVehicle(v, { throttle: 0, steer: 0, handbrake: true }, dt, local);
+        this.write(i);
+        continue;
+      }
       if (c.out[i]) {
         // The car parked, brakes on; its officer on foot.
         stepVehicle(v, { throttle: 0, steer: 0, handbrake: true }, dt, local);
@@ -227,7 +253,7 @@ export class Pursuit {
     if (!local) return;
     for (let i = 0; i < t.count; i++) {
       const { pos, fwd } = local.pose(vf, c.ox[i]!, c.oy[i]!, c.oz[i]!, c.oheading[i]!), d = Math.hypot(pos[0] - me[0], pos[1] - me[1]);
-      if (!c.out[i] || !c.aiming[i] || d > FIRE.range) {
+      if (!c.out[i] || !c.aiming[i] || c.downed[i] || d > FIRE.range) {
         c.fireIn[i] = FIRE.first;  // up again: a moment to aim before the first shot
         continue;
       }
@@ -240,6 +266,99 @@ export class Pursuit {
       shot([pos[0] + rx * 0.24 + fwd[0] * 0.6, pos[1] + ry * 0.24 + fwd[1] * 0.6, pos[2] + 1.38], Math.random() < odds);
     }
   }
+
+  /**
+   * A shot of `energy` J from a to b (view frame): the first officer standing it passes within 0.25 m of (their middle,
+   * from feet to head) goes down along it. How far along it they were, 0..1; or −1, no one.
+   */
+  shotAt(vf: Frame, a: Vec3, b: Vec3, energy: number): number {
+    const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dh = dx * dx + dy * dy;
+    let first = -1, hitT = 1;
+    this.officers(vf, (pos, _fwd, _aiming, _phase, _gait, i) => {
+      const t = dh > 0 ? ((pos[0] - a[0]) * dx + (pos[1] - a[1]) * dy) / dh : 0;
+      if (t < 0 || t > hitT) return;
+      const [x, y, z] = [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
+      if (Math.hypot(x - pos[0], y - pos[1]) <= 0.25 && z >= pos[2] && z <= pos[2] + 1.85) [first, hitT] = [i, t];
+    });
+    if (first < 0) return -1;
+    this.down(vf, first, energy, dx, dy);
+    return hitT;
+  }
+
+  /**
+   * A blow of `energy` J at points (x, y, z interleaved, view frame), from `from` (a swung sign): the first officer
+   * standing within `reach` m of one goes down, struck away from `from`. Their feet into `out`; false if none was hit.
+   */
+  strike(vf: Frame, points: ArrayLike<number>, reach: number, energy: number, from: Vec3, out: Float64Array): boolean {
+    let hit = -1;
+    this.officers(vf, (pos, _fwd, _aiming, _phase, _gait, i) => {
+      for (let k = 0; hit < 0 && k < points.length; k += 3) {
+        const dz = points[k + 2]! - pos[2];
+        if (Math.hypot(points[k]! - pos[0], points[k + 1]! - pos[1]) <= reach && dz >= 0 && dz <= 1.85) {
+          hit = i;
+          out.set(pos);
+        }
+      }
+    });
+    if (hit < 0) return false;
+    this.down(vf, hit, energy, out[0]! - from[0], out[1]! - from[1]);
+    return true;
+  }
+
+  /**
+   * A car (as PeopleView.runOver takes it: its middle `at`, facing (fx, fy), half hl × hw, view frame) going `speed`
+   * m/s: every officer standing it reaches goes down, thrown the way it goes by `energy` J. How many it hit.
+   */
+  runOver(vf: Frame, at: Vec3, fx: number, fy: number, hl: number, hw: number, speed: number, energy: number): number {
+    const hits: number[] = [];
+    this.officers(vf, (pos, _fwd, _aiming, _phase, _gait, i) => {
+      const [dx, dy, dz] = [pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]];
+      if (Math.abs(dx * fx + dy * fy) <= hl + 0.25 && Math.abs(-dx * fy + dy * fx) <= hw + 0.25 && Math.abs(dz) <= 1) hits.push(i);
+    });
+    for (const i of hits) this.down(vf, i, energy, fx * Math.sign(speed), fy * Math.sign(speed));
+    return hits.length;
+  }
+
+  /** Unit i's officer down: a blow of `energy` J along (dx, dy) (view frame). */
+  private down(vf: Frame, i: number, energy: number, dx: number, dy: number): void {
+    const c = this.table.c, m = frameToFrame(vf, this.local!.anchorFrame, this.toLocal);
+    const [bx, by] = [m[0]! * dx + m[4]! * dy, m[1]! * dx + m[5]! * dy], bl = Math.hypot(bx, by) || 1;
+    [c.downed[i], c.since[i], c.energy[i], c.blowX[i], c.blowY[i], c.seed[i]] = [1, 0, energy, bx / bl, by / bl, (Math.random() * 2 ** 32) >>> 0];
+    [c.aiming[i], c.ovx[i], c.ovy[i]] = [0, 0, 0];
+  }
+
+  /**
+   * Writes the downed officers, part by part, into `out`, in the view frame: each part where scatterPart has it now,
+   * from its middle as they stood (`mids`: partMids of the officer's figure).
+   */
+  downedParts(vf: Frame, out: PartInstances, mids: Float64Array): void {
+    const t = this.table, c = t.c, local = this.local, o = this.part;
+    out.count.fill(0);
+    if (!local) return;
+    for (let i = 0; i < t.count; i++) {
+      if (!c.downed[i]) continue;
+      const { pos, fwd } = local.pose(vf, c.ox[i]!, c.oy[i]!, c.oz[i]!, c.oheading[i]!);
+      const fl = Math.hypot(fwd[0], fwd[1]) || 1, [fx, fy] = [fwd[0] / fl, fwd[1] / fl], [rx, ry] = [fy, -fx];
+      // The blow in their frame: from this frame (the local one's heading is theirs).
+      const [hx, hy] = [Math.cos(c.oheading[i]!), Math.sin(c.oheading[i]!)];
+      const [bx, by] = [c.blowX[i]! * hy - c.blowY[i]! * hx, c.blowX[i]! * hx + c.blowY[i]! * hy];
+      for (let k = 0; k < PART_COUNT; k++) {
+        scatterPart(k, mids.subarray(3 * k, 3 * k + 3), c.seed[i]!, c.energy[i]!, bx, by, c.since[i]!, o);
+        if (PART_STRIDE * (out.count[k]! + 1) > out.data[k]!.length) {
+          const grown = new Float32Array(out.data[k]!.length * 2);
+          grown.set(out.data[k]!);
+          out.data[k] = grown;
+        }
+        const d = out.data[k]!, at = PART_STRIDE * out.count[k]!++;
+        d.set([pos[0] + rx * o[0]! + fx * o[1]!, pos[1] + ry * o[0]! + fy * o[1]!, pos[2] + o[2]!], at);
+        for (let col = 0; col < 3; col++) {
+          const [a, b, z] = [o[3 + 3 * col]!, o[4 + 3 * col]!, o[5 + 3 * col]!];
+          d.set([rx * a + fx * b, ry * a + fy * b, z], at + 3 + 3 * col);
+        }
+      }
+    }
+  }
+  private part = new Float64Array(12);
 
   /** Whether a ray (from, unit d: view frame) meets a unit's car, or an officer out, within `range` m. */
   hits(vf: Frame, from: Vec3, d: Vec3, range: number): boolean {
@@ -277,16 +396,19 @@ export class Pursuit {
     const m = frameToFrame(vf, local.anchorFrame, this.toLocal);
     const [x, y, z] = [0, 1, 2].map((k) => m[k]! * at[0] + m[4 + k]! * at[1] + m[8 + k]! * at[2] + m[12 + k]!) as [number, number, number];
     for (let i = 0; i < t.count; i++) {
+      if (c.downed[i]) continue;
       const eye: Vec3 = [c.x[i]!, c.y[i]!, c.z[i]! + SEDAN.height], d: Vec3 = [x - eye[0], y - eye[1], z + 1 - eye[2]], l = Math.hypot(...d);
       if (Math.hypot(d[0], d[1]) < SIGHT && local.raycast(eye, [d[0] / l, d[1] / l, d[2] / l], l).t >= l - 1) return true;
     }
     return false;
   }
 
-  /** How far each unit is from `me` (view frame), m. */
+  /** How far each unit still after them is from `me` (view frame), m: their sirens. */
   distances(vf: Frame, me: Vec3): number[] {
     const out: number[] = [];
-    this.each(vf, (pos) => out.push(Math.hypot(pos[0] - me[0], pos[1] - me[1])));
+    this.each(vf, (pos, _fwd, downed) => {
+      if (!downed) out.push(Math.hypot(pos[0] - me[0], pos[1] - me[1]));
+    });
     return out;
   }
 
@@ -297,24 +419,24 @@ export class Pursuit {
     return near;
   }
 
-  /** Each unit's pose in the view frame. */
-  each(vf: Frame, visit: (pos: Vec3, fwd: Vec3) => void): void {
+  /** Each unit's car's pose in the view frame, and whether its officer's down. */
+  each(vf: Frame, visit: (pos: Vec3, fwd: Vec3, downed: boolean) => void): void {
     const t = this.table, c = t.c, local = this.local;
     if (!local) return;
     for (let i = 0; i < t.count; i++) {
       const { pos, fwd } = local.pose(vf, c.x[i]!, c.y[i]!, c.z[i]!, c.heading[i]!, c.pitch[i]!);
-      visit(pos, fwd);
+      visit(pos, fwd, c.downed[i] === 1);
     }
   }
 
-  /** Each officer out: where they stand and face, in the view frame; aiming or not, and where they're walking. */
-  officers(vf: Frame, visit: (pos: Vec3, fwd: Vec3, aiming: boolean, phase: number, gait: number) => void): void {
+  /** Each officer out and standing: where they stand and face, in the view frame; aiming or not, their walk; their unit. */
+  officers(vf: Frame, visit: (pos: Vec3, fwd: Vec3, aiming: boolean, phase: number, gait: number, unit: number) => void): void {
     const t = this.table, c = t.c, local = this.local;
     if (!local) return;
     for (let i = 0; i < t.count; i++) {
-      if (!c.out[i]) continue;
+      if (!c.out[i] || c.downed[i]) continue;
       const { pos, fwd } = local.pose(vf, c.ox[i]!, c.oy[i]!, c.oz[i]!, c.oheading[i]!);
-      visit(pos, fwd, c.aiming[i] === 1, c.ophase[i]!, walkerGait(this.readWalker(i)));
+      visit(pos, fwd, c.aiming[i] === 1, c.ophase[i]!, walkerGait(this.readWalker(i)), i);
     }
   }
 

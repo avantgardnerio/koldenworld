@@ -752,6 +752,8 @@ async function start(): Promise<void> {
   const officerRenderer = createPersonRenderer(gl, officerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const officersPlain: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
   const officersArmed: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+  const officerPartsRenderer = createPartsRenderer(gl, officerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const officerParts = emptyParts(), OFFICER_MIDS = partMids(officerMesh());
   const womanInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // Vagrants: around the places that draw them, roaming anywhere.
   const vagrantRenderer = createPersonRenderer(gl, vagrantMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
@@ -1018,9 +1020,11 @@ async function start(): Promise<void> {
         if (Math.abs(speed) > RUN_OVER.slowest) {
           const energy = 0.5 * SCATTER.mass * (RUN_OVER.thrown * speed) ** 2;
           const hits = peopleView.runOver(me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy);
-          if (hits > 0) {
+          const cops = pursuit?.runOver(vf, me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy) ?? 0;
+          if (hits + cops > 0) {
             thwack();
             for (let k = 0; k < hits; k++) crime("hitAndRun", me.pos, 0, true);
+            for (let k = 0; k < cops; k++) crime("copAttack", me.pos, 0, true);
             peopleView.scare(me.pos, SCARED.near, SCARED.seconds);
           }
         }
@@ -1036,6 +1040,8 @@ async function start(): Promise<void> {
         officerRenderer.draw(f, sun, ROAD_BIAS, officersPlain);
         officerRenderer.draw(f, sun, ROAD_BIAS, officersArmed);
         pistolRenderer.draw(f, sun, ROAD_BIAS, officersArmed);
+        pursuit.downedParts(vf, officerParts, OFFICER_MIDS);
+        officerPartsRenderer.draw(f, sun, ROAD_BIAS, officerParts);
       }
       const parked = foot?.carPose(vf);
       if (parked) addCar(carInstances, playerModel, parked);
@@ -1069,7 +1075,12 @@ async function start(): Promise<void> {
             const [x, y, z] = [SIGN_POINTS[p]!, SIGN_POINTS[p + 1]!, SIGN_POINTS[p + 2]!], m = carriedModel;
             for (let k = 0; k < 3; k++) signPoints[p + k] = m[k]! * x + m[4 + k]! * y + m[8 + k]! * z + m[12 + k]!;
           }
-          if (peopleView.strike(signPoints, SIGN_BLOW.reach, SIGN_BLOW.energy, pos, smashed)) {
+          if (pursuit?.strike(vf, signPoints, SIGN_BLOW.reach, SIGN_BLOW.energy, pos, smashed)) {
+            foot.swingLanded = true;
+            thwack();
+            crime("copAttack", [smashed[0]!, smashed[1]!, smashed[2]!], 0, true);
+            peopleView.scare([smashed[0]!, smashed[1]!, smashed[2]!], SCARED.near, SCARED.seconds);
+          } else if (peopleView.strike(signPoints, SIGN_BLOW.reach, SIGN_BLOW.energy, pos, smashed)) {
             foot.swingLanded = true;
             thwack();
             crime("assault", [smashed[0]!, smashed[1]!, smashed[2]!], 0, true);
@@ -1388,10 +1399,14 @@ async function start(): Promise<void> {
       lastShot = performance.now();
       // The first one standing along its line breaks apart, and the shot stops there.
       const vf = viewFrame(camera), [a, b] = [ecefToLocal(vf, muzzle), ecefToLocal(vf, end)];
-      const t = peopleView.shoot(a, b, ITEMS[gun].gun!.energy);
+      // An officer along the line goes down (and the shot stops there), else the first one standing short of that.
+      const energy = ITEMS[gun].gun!.energy, officer = pursuit?.shotAt(vf, a, b, energy) ?? -1;
+      const short: Vec3 = officer >= 0 ? [0, 1, 2].map((k) => a[k]! + (b[k]! - a[k]!) * officer) as Vec3 : b;
+      const person = peopleView.shoot(a, short, energy), t = person >= 0 ? person * (officer >= 0 ? officer : 1) : officer;
       // Shooting at the police: they see that.
       const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dl = Math.hypot(dx, dy, dz) || 1;
-      if (pursuit?.hits(vf, a, [dx / dl, dy / dl, dz / dl], dl * (t >= 0 ? t : 1))) crime("copAttack", a);
+      if (officer >= 0 && person < 0) crime("copAttack", a, 0, true);
+      else if (pursuit?.hits(vf, a, [dx / dl, dy / dl, dz / dl], dl * (t >= 0 ? t : 1))) crime("copAttack", a);
       // How far it's heard: suppressed, less far; a suppressed 300blk (subsonic: a whoosh) not at all, only seen.
       const can = inventory.suppressors[ITEMS[gun].gun!.caliber], whoosh = can && gun === "rifle";
       const heard = whoosh ? 0 : can ? SCARED.suppressed : SCARED.shot;
@@ -1399,7 +1414,7 @@ async function start(): Promise<void> {
         end = [0, 1, 2].map((k) => muzzle[k]! + (end[k]! - muzzle[k]!) * t) as Vec3;
         hit = true;
         thwack();
-        crime("shooting", ecefToLocal(vf, end), heard, true);
+        if (person >= 0) crime("shooting", ecefToLocal(vf, end), heard, true);
       } else {
         crime("gunfire", a, heard);
       }

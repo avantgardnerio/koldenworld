@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
 import { ahead, BUST, FIRE, Pursuit } from "../src/pursuit.ts";
+import { emptyParts, PART_COUNT } from "../src/parts-layer.ts";
 
 // A straight road east–west through the origin, on flat ground with no walls; the view frame ENU at the origin.
 const frame = enuFrame({ lat: 0, lon: 0, h: 0 }), ll = enuUnprojection(frame);
@@ -85,5 +86,25 @@ describe("pursuit", () => {
     expect(far.hit / far.fired).toBeLessThan(mid.hit / mid.fired);
     expect(fight.hit / fight.fired).toBeLessThan(mid.hit / mid.fired);
     expect(out.fired).toBe(0);
+  });
+
+  it("downs an officer a shot meets: in pieces, the unit no longer after them; called off, the downed stay", () => {
+    const p = new Pursuit(flat), me: [number, number, number] = [0, 2, 0];
+    p.add(frame, [-60, 0, 0], 1, 0, 0, 0);
+    p.add(frame, [60, 0, 0], -1, 0, 0, 0);
+    for (let t = 0; t < 20; t += 1 / 30) p.step(1 / 30, frame, me, me, false, 0, true, [{ roads: g, model: identity }], new Float64Array(0), 0);
+    let at: number[] = [];
+    p.officers(frame, (pos, _f, _a, _p, _g, unit) => { if (unit === 0) at = [...pos]; });
+    expect(at).toHaveLength(3);
+    // From them, through the officer and on.
+    const from: [number, number, number] = [me[0], me[1], 1.3], past: [number, number, number] = [2 * at[0]! - me[0], 2 * at[1]! - me[1], 1.3];
+    expect(p.shotAt(frame, from, past, 500)).toBeCloseTo(0.5, 1);
+    expect(p.count).toBe(1);
+    expect(p.distances(frame, me)).toHaveLength(1);  // its siren off
+    const parts = emptyParts();
+    p.downedParts(frame, parts, new Float64Array(3 * PART_COUNT));
+    expect(parts.count).toEqual(new Array(PART_COUNT).fill(1));
+    p.clear();
+    expect([p.count, p.table.count]).toEqual([0, 1]);
   });
 });
