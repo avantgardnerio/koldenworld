@@ -20,3 +20,4 @@ export {
 export {
   forwardSpeed, placeVehicle, rectangleSegment, SEDAN, stepVehicle, VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
 } from "./vehicle.ts";
+export { calling, COOL, createWanted, CRIMES, report, stepWanted, VICTIMS, type Crime, type Wanted } from "./wanted.ts";

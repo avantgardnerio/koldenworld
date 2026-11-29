@@ -45,8 +45,10 @@ import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { TrafficCell } from "./traffic-view.ts";
 
-/** m: a person's height, and how far from their middle a shot hits them, for what can strike them. */
-const HEIGHT = 1.85, RADIUS = 0.25;
+/** m: a person's height, and how far from their middle a shot hits them, for what can strike them; their eyes. */
+const HEIGHT = 1.85, RADIUS = 0.25, EYE = 1.6;
+/** s a 911 call takes to get through, the quickest and the slowest caller. */
+const CALL = [5, 15] as const;
 /** The weight of a way on that goes back along the road they came by (others: 1). */
 const BACK = 0.25;
 
@@ -279,6 +281,25 @@ export class PeopleView implements SidewalkNet {
     }
   }
   private part = new Float64Array(12);
+
+  /**
+   * Who'd report something at `at` (view frame): anyone standing within `see` m who can see it (`blocked` says whether
+   * a wall's between their eyes and it), or within `hear` m (a gunshot). How long the quickest one's 911 call takes
+   * (CALL s, by the person); −1: no one.
+   */
+  witness(at: Vec3, see: number, hear: number, blocked: (eye: Vec3, at: Vec3) => boolean): number {
+    const c = this.people.c, { p } = this;
+    let quickest = -1;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.has(c.cell[i]!) || c.broken[i]) continue;
+      this.place(i, p);
+      const d = Math.hypot(p[0]! - at[0], p[1]! - at[1]), eye: Vec3 = [p[0]!, p[1]!, p[2]! + EYE];
+      if (d > Math.max(see, hear) || (d > hear && blocked(eye, at))) continue;
+      const delay = CALL[0] + (CALL[1] - CALL[0]) * ((Math.imul(i + 1, 0x9e3779b9) >>> 0) / 2 ** 32);
+      if (quickest < 0 || delay < quickest) quickest = delay;
+    }
+    return quickest;
+  }
 
   /** Person i's fear: about `seconds` s of it, from `at` (view frame, kept in their cell's frame). */
   private frighten(i: number, at: Vec3, seconds: number): void {

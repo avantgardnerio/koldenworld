@@ -178,4 +178,14 @@ describe("people view", () => {
     expect(c.energy[i]).toBe(1000);
     expect(c.blowX[i]).toBeCloseTo(-1, 6);
   });
+
+  it("witnesses: those who see it (no wall between) or hear it; the quickest one's call", () => {
+    const v = crossroads(), open = () => false, walled = () => true;
+    const seen = v.witness([0, 0, 0], 40, 0, open);
+    expect(seen).toBeGreaterThanOrEqual(5);
+    expect(seen).toBeLessThanOrEqual(15);
+    expect(v.witness([0, 0, 0], 40, 0, walled)).toBe(-1);  // all behind walls
+    expect(v.witness([0, 0, 0], 40, 40, walled)).toBeGreaterThan(0);  // but a gunshot's heard through them
+    expect(v.witness([5000, 0, 0], 40, 40, open)).toBe(-1);  // no one there
+  });
 });

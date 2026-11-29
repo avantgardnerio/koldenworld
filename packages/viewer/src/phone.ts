@@ -3,7 +3,9 @@
 // (turning with the camera, so up is where they look; them an arrow, below
 // the middle so more of what's ahead shows), and, above their balance in their bank app (Vonmo), their health as their
 // Flipbit watch (paired over Bluetooth) reports it: hearts. Notifications
-// (notify) drop over the top of the map for a few seconds. A DOM element over the canvas; the map is a 2D canvas, redrawn
+// (notify) drop over the top of the map for a few seconds. Above the map,
+// the police scanner: how many stars they're wanted at, and whether a 911
+// call's going through, or how long till they cool off. A DOM element over the canvas; the map is a 2D canvas, redrawn
 // every frame from the loaded fine cells' road graphs and building footprints.
 
 import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
@@ -40,12 +42,17 @@ export class Phone {
   private notice: HTMLElement;
   private noticeUntil = 0;  // performance.now() ms
   private route: HTMLElement;
-  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "", route: "" };
+  private scanner: HTMLElement;
+  private stars: HTMLElement;
+  private status: HTMLElement;
+  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "", route: "", stars: "", status: "" };
 
   constructor(parent: HTMLElement) {
     this.el = document.createElement("div");
     this.el.id = "phone";
-    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div><div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div></div>` +
+    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div>` +
+      `<div class="scanner"><div><span class="app">scanner</span><span class="stars"></span></div><div class="status"></div></div>` +
+      `<div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div></div>` +
       `<div class="watch"><span class="app"><span class="bt">ᛒ</span> flipbit</span><span class="hearts"></span></div>` +
       `<div class="bank"><span class="app">vonmo</span><span class="balance"></span></div>`;
     parent.append(this.el);
@@ -54,6 +61,9 @@ export class Phone {
     this.hearts = this.el.querySelector(".hearts")!;
     this.notice = this.el.querySelector(".notice")!;
     this.route = this.el.querySelector(".route")!;
+    this.scanner = this.el.querySelector(".scanner")!;
+    this.stars = this.el.querySelector(".stars")!;
+    this.status = this.el.querySelector(".status")!;
     this.canvas = this.el.querySelector("canvas")!;
     this.canvas.style.width = `${SIZE.w}px`;
     this.canvas.style.height = `${SIZE.h}px`;
@@ -76,6 +86,7 @@ export class Phone {
   draw(o: {
     at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell>;
     dest?: { at: readonly [number, number]; name: string; left: number }; route?: Float64Array;
+    wanted: { stars: number; calling: boolean; cool: number };
   }): void {
     // The text only when it changes; the map only once they've moved or turned (and not too often).
     const l = this.last, clock = CLOCK.format(o.time), bank = `$${o.money.toLocaleString()}`;
@@ -84,6 +95,14 @@ export class Phone {
     const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));
     if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
     if (!this.notice.hidden && performance.now() > this.noticeUntil) this.notice.hidden = true;
+    const w = o.wanted, stars = "★".repeat(w.stars) + "☆".repeat(5 - w.stars);
+    const status = w.calling ? "911 call in progress…" : w.stars ? `cooling off · ${Math.ceil(w.cool)} s` : "all quiet";
+    if (stars !== l.stars || status !== l.status) {
+      [l.stars, l.status] = [stars, status];
+      this.stars.textContent = stars;
+      this.status.textContent = status;
+      this.scanner.classList.toggle("hot", w.stars > 0);
+    }
     const far = o.dest?.left;
     const route = o.dest ? `${o.dest.name} · ${far! < 1000 ? `${Math.round(far! / 10) * 10} m` : `${(far! / 1000).toFixed(1)} km`}` : "";
     if (route !== l.route) {

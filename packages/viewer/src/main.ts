@@ -50,7 +50,10 @@ import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
-import { BODY, buy, createInventory, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, SEDAN, suppressed, type Good } from "@game/sim";
+import {
+  BODY, buy, calling, COOL, createInventory, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
+  type Crime, type Good,
+} from "@game/sim";
 import { glassBreak, gunshot, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
@@ -159,6 +162,8 @@ const MAX_DROPPED = 8;
 const REROUTE = { off: 40, every: 2000 };
 /** m: how near someone behind a counter they can talk to them (across it). */
 const CLERK_REACH = 2.4;
+/** m: how far a witness sees a crime (a clear line between). */
+const SEEN = 40;
 /** m from a destination they've arrived. */
 const ARRIVED = 25;
 /** m: how far a car can be held at gunpoint. */
@@ -531,6 +536,23 @@ async function start(): Promise<void> {
   const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(10);
   const smashFrame = new Float64Array(16);
   let playerModel = PLAYER_MODEL;
+  // How wanted they are; a crime at `at` (view frame) reported by whoever saw it (or heard it, within `heard` m: a
+  // gunshot), through 911, if anyone did.
+  const wanted = createWanted();
+  const crime = (what: Crime, at: Vec3, heard = 0, victim = false) => {
+    const local = (drive ?? foot)?.local, vf = viewFrame(camera);
+    const toLocal = local && frameToFrame(vf, local.anchorFrame, witnessFrame);
+    const blocked = (eye: Vec3, to: Vec3) => {
+      if (!local || !toLocal) return false;
+      const m = toLocal, p = (v: Vec3, w: number): Vec3 =>
+        [0, 1, 2].map((k) => m[k]! * v[0] + m[4 + k]! * v[1] + m[8 + k]! * v[2] + w * m[12 + k]!) as Vec3;
+      const [a, b] = [p(eye, 1), p(to, 1)], d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d);
+      return local.raycast(a, [d[0] / len, d[1] / len, d[2] / len], len).t < len - 1;
+    };
+    const delay = peopleView.witness(at, SEEN, heard, blocked);
+    if (delay >= 0) report(wanted, what, delay, victim);
+  };
+  const witnessFrame = new Float64Array(16);
   /**
    * A stopped car (as traffic writes it, view frame): its driver bolts onto the sidewalk beside it, running from them;
    * everyone near runs too.
@@ -806,8 +828,10 @@ async function start(): Promise<void> {
         const speed = drive.kmh / 3.6, fl = Math.hypot(me.fwd[0], me.fwd[1]) || 1;
         if (Math.abs(speed) > RUN_OVER.slowest) {
           const energy = 0.5 * SCATTER.mass * (RUN_OVER.thrown * speed) ** 2;
-          if (peopleView.runOver(me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy) > 0) {
+          const hits = peopleView.runOver(me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy);
+          if (hits > 0) {
             thwack();
+            for (let k = 0; k < hits; k++) crime("hitAndRun", me.pos, 0, true);
             peopleView.scare(me.pos, SCARED.near, SCARED.seconds);
           }
         }
@@ -847,10 +871,12 @@ async function start(): Promise<void> {
           if (peopleView.strike(signPoints, SIGN_BLOW.reach, SIGN_BLOW.energy, pos, smashed)) {
             foot.swingLanded = true;
             thwack();
+            crime("assault", [smashed[0]!, smashed[1]!, smashed[2]!], 0, true);
             peopleView.scare([smashed[0]!, smashed[1]!, smashed[2]!], SCARED.near, SCARED.seconds);
           } else if (traffic.smash(signPoints, 0.1, smashed)) {
             foot.swingLanded = true;
             glassBreak();
+            crime("carjack", [smashed[0]!, smashed[1]!, smashed[2]!]);
             bail(foot, vf, smashed);
           }
         }
@@ -860,7 +886,10 @@ async function start(): Promise<void> {
         const { from, d } = foot.crosshairRay(), m = frameToFrame(foot.local.anchorFrame, vf, smashFrame);
         const range = foot.local.raycast(from, d, GUNPOINT_RANGE).t;
         const at = (p: number[], w: number) => [0, 1, 2].map((k) => m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + w * m[12 + k]!);
-        if (traffic.aim(at(from, 1), at(d, 0), range, dt, smashed)) bail(foot, vf, smashed);
+        if (traffic.aim(at(from, 1), at(d, 0), range, dt, smashed)) {
+          crime("armedCarjack", [smashed[0]!, smashed[1]!, smashed[2]!]);
+          bail(foot, vf, smashed);
+        }
       } else {
         traffic.gunpoint = 0;
       }
@@ -970,7 +999,10 @@ async function start(): Promise<void> {
         destination = dest = line = route = undefined;
       }
     }
+    // Wanted: reports getting through, stars cooling off (no police yet to see them).
+    stepWanted(wanted, dt, false);
     phone.draw({
+      wanted: { stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0 },
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells, dest, route: line,
     });
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
@@ -1122,16 +1154,21 @@ async function start(): Promise<void> {
       // The first one standing along its line breaks apart, and the shot stops there.
       const vf = viewFrame(camera), [a, b] = [ecefToLocal(vf, muzzle), ecefToLocal(vf, end)];
       const t = peopleView.shoot(a, b, ITEMS[gun].gun!.energy);
+      // How far it's heard: suppressed, less far; a suppressed 300blk (subsonic: a whoosh) not at all, only seen.
+      const can = inventory.suppressors[ITEMS[gun].gun!.caliber], whoosh = can && gun === "rifle";
+      const heard = whoosh ? 0 : can ? SCARED.suppressed : SCARED.shot;
       if (t >= 0) {
         end = [0, 1, 2].map((k) => muzzle[k]! + (end[k]! - muzzle[k]!) * t) as Vec3;
         hit = true;
         thwack();
+        crime("shooting", ecefToLocal(vf, end), heard, true);
+      } else {
+        crime("gunfire", a, heard);
       }
-      // Suppressed, it's quieter: only those nearer hear it and run.
-      const quiet = inventory.suppressors[ITEMS[gun].gun!.caliber];
       effects.shot(muzzle, end, hit, performance.now() / 1000);
-      peopleView.scare(a, quiet ? SCARED.suppressed : SCARED.shot, SCARED.seconds);
-      gunshot(quiet ? "suppressed" : gun === "rifle" ? "rifle" : "pistol");
+      peopleView.scare(a, heard, SCARED.seconds);
+      if (t >= 0) peopleView.scare(ecefToLocal(vf, end), SCARED.near, SCARED.seconds);
+      gunshot(whoosh ? "whoosh" : can ? "suppressed" : gun === "rifle" ? "rifle" : "pistol");
     };
     return o;
   };

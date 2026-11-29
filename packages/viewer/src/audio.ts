@@ -14,6 +14,8 @@ const SHOT = {
   pistol: { gain: 0.9, bright: 9000, ring: 0.45, thump: 140 },
   rifle: { gain: 1.0, bright: 14000, ring: 0.7, thump: 110 },
   suppressed: { gain: 0.35, bright: 2200, ring: 0.16, thump: 90 },
+  // Subsonic .300 Blackout through a can: hardly more than the action cycling, a soft whoosh.
+  whoosh: { gain: 0.16, bright: 1200, ring: 0.12, thump: 60 },
 } as const;
 
 /** The audio context, and the shared buffer of white noise. */
@@ -28,7 +30,7 @@ function audio(): { c: AudioContext; noise: AudioBuffer } {
 }
 
 /** A shot from a gun, now. */
-export function gunshot(gun: "pistol" | "rifle" | "suppressed" = "pistol"): void {
+export function gunshot(gun: keyof typeof SHOT = "pistol"): void {
   const s = SHOT[gun];
   const { c, noise } = audio(), t = c.currentTime;
   // The crack: noise through a low-pass that closes, fading fast.
