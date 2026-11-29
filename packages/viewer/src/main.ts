@@ -32,7 +32,7 @@
 // what was drawn without decoding screenshots.
 
 import {
-  AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
+  AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
@@ -46,7 +46,7 @@ import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { say } from "./speech.ts";
 import { Menu } from "./menu.ts";
-import { GUN_KINDS, placeAround, searchBusinesses } from "./business-search.ts";
+import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
@@ -192,7 +192,7 @@ const ARRIVED = 25;
  * and waits `wait` s for them; talked to (within `reach` m), they name a business `meet` m off to bring it to. A cash
  * job's deal is done `payBack` s after it's handed over.
  */
-const JOB = { every: [40, 90], near: 4, far: 25, wait: 40, reach: 1.8, meet: [250, 900], payBack: 20, at: 45 } as const;
+const JOB = { every: [40, 90], near: 4, far: 25, wait: 40, reach: 1.8, meet: [250, 900], payBack: 20, at: 45, startMeet: 5000 } as const;
 /** What each kind of job asks for, as the phone puts it. */
 const JOB_WANTS: Record<JobKind, (j: Job) => string> = {
   cash: (j) => `$${j.ask}`, boost: () => "a stolen car", piece: () => "a pistol", heist: (j) => `$${j.ask.toLocaleString()} (the cut)`,
@@ -200,9 +200,14 @@ const JOB_WANTS: Record<JobKind, (j: Job) => string> = {
 };
 /** The ways-in table's version (cellgen's gateways.rs VERSION). */
 const GATEWAYS_VERSION = 1;
-/** A pickup: at a way in (GATEWAY kinds: small airfields, seaplane bases, ports) `around` m off, any; within `reach` m of
- * its point, the package is theirs. */
-const PICKUP_AT = { around: [3000, 60_000], reach: 400, kinds: [GATEWAY.small, GATEWAY.seaplane, GATEWAY.port] } as const;
+/**
+ * A pickup: at a way in (GATEWAY kinds: small airfields and seaplane bases; ports once there's something to unload
+ * there) `around` m off, any (none, as far as the last). There a plane is parked (a light one), its pilot `side` m off its right wing, facing it;
+ * they call out within `hail` m.
+ */
+const PICKUP_AT = { around: [3000, 60_000, 250_000], kinds: [GATEWAY.small, GATEWAY.seaplane], side: 7, hail: 40 } as const;
+/** The parked plane's model: a light one (aircraftMeshes' order: kinds, then tails). */
+const PARKED_PLANE = AIRCRAFT_KINDS.indexOf("light") * TAIL_COLORS;
 /**
  * Holding a place up: within `reach` m of it; the kinds held up (banks first: the first kind with one `target` m off);
  * s till the alarm's call gets through; m around that everyone runs.
@@ -524,7 +529,7 @@ async function start(): Promise<void> {
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
-  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number } | undefined;
+  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
   /** Puts down the sign they carry, at their feet, lying the way they face. */
@@ -555,7 +560,8 @@ async function start(): Promise<void> {
   let jobStart = JOB_START, jobStartIn = 0;  // job=: straight into one, once they're on foot (looked for each s)
   // The menu (Esc; M at its search): it finds businesses near them, in the loaded cells; one picked, the phone takes
   // them there.
-  let destination: { name: string; lat: number; lon: number } | undefined;
+  // `job`: a job's (kept till the job moves on, rather than done with on arrival).
+  let destination: { name: string; lat: number; lon: number; job?: boolean } | undefined;
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
   let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
   const menu = new Menu(canvas, {
@@ -573,7 +579,7 @@ async function start(): Promise<void> {
     stats: (on) => document.body.classList.toggle("stats", on),
     job: () => errand && `“${errand.job.line}”${errand.said ? ` “${errand.said}”` : ""}`,
     dropJob: () => {
-      if (errand?.meet && destination?.name === errand.meet.name) destination = route = undefined;
+      if (destination?.job) destination = route = undefined;
       errand = undefined;
       peopleView.releaseAll();
       showJob();
@@ -650,8 +656,10 @@ async function start(): Promise<void> {
       if (!m) todo = "Walk up to them and click to talk";
       else if (!vf || !me) todo = `${JOB_WANTS[j.kind](j)} to ${m.name}`;
       else if (t && !errand.got && j.kind === "pickup") {
-        const { km } = away(vf, me, t);
-        todo = `Pick up the package at ${t.name} · ${km}`;
+        const { far, km } = away(vf, me, t), scene = far < 2000 && pickupScene(vf);
+        const pilot = scene && Math.round(Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!));
+        todo = !scene ? `Meet the pilot at ${t.name} · ${km}`
+          : !foot ? `The plane's ${pilot} m off (the pin): go up to the pilot on foot (F)` : `Walk up to the pilot and click to talk · ${pilot} m`;
       } else if (t && !errand.got) {
         // A heist, to do.
         const { far, km } = away(vf, me, t);
@@ -682,7 +690,11 @@ async function start(): Promise<void> {
     fetch(`/world/gateways-v${GATEWAYS_VERSION}.arrow`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${r.status}`))))
       .then((b) => (gateways = gatewaysFromArrow(new Uint8Array(b))))
-      .catch((e) => console.warn("gateways:", e));
+      .catch((e) => {
+        console.warn("gateways:", e);
+        const line = document.querySelector<HTMLElement>("#error")!;
+        [line.textContent, line.hidden] = [`the ways in (airfields, ports) didn't load: ${e}`, false];
+      });
   };
   /**
    * The big job after `done` (a heist, or a pickup: BIG's odds), from its contact at `meet`: somewhere to hold up near,
@@ -690,12 +702,13 @@ async function start(): Promise<void> {
    */
   const bigJob = (vf: CellFrame, me: readonly number[], done: Job, meet: Place, kind = nextBig(jobRng, done.kind)): boolean => {
     if (kind === "pickup" && gateways) {
-      const g = gateways, here = geo(vf, me), [lo, hi] = PICKUP_AT.around;
-      const i = gatewayAround(g, here.lat, here.lon, lo, hi, PICKUP_AT.kinds, jobRng.next());
+      const g = gateways, here = geo(vf, me), [lo, hi, farthest] = PICKUP_AT.around, r = jobRng.next();
+      let i = gatewayAround(g, here.lat, here.lon, lo, hi, PICKUP_AT.kinds, r);
+      if (i < 0) i = gatewayAround(g, here.lat, here.lon, lo, farthest, PICKUP_AT.kinds, r);  // the back of beyond
       if (i >= 0) {
         const next = pickupJob(jobRng, done, g.name[i]!, g.kind[i] === GATEWAY.port);
         errand = { job: next, meet, target: { name: g.name[i]!, lat: g.lat[i]!, lon: g.lon[i]! }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
-        destination = { ...errand.target! };
+        destination = { ...errand.target!, job: true };
         route = undefined;
         say(next.contact, next.line);
         phone.notify("job", `pick up at ${g.name[i]}`);
@@ -706,17 +719,42 @@ async function start(): Promise<void> {
     if (!b) return false;
     const [lon, lat] = enuUnprojection(vf)(b.x, b.y), next = heistJob(jobRng, done, b.name);
     errand = { job: next, meet, target: { name: b.name, lat, lon }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
-    destination = { ...errand.target! };
+    destination = { ...errand.target!, job: true };
     route = undefined;
     say(next.contact, next.line);
     phone.notify("job", `hold up ${b.name}`);
     return true;
+  };
+  /**
+   * A pickup's scene, while it's waiting (in the view frame): the plane, parked at the way in's point facing a way of
+   * its own (by its name), on the ground once the cell under it is loaded; its pilot off its right wing, facing it.
+   */
+  const pickupScene = (vf: CellFrame) => {
+    const t = errand?.target;
+    if (!t || errand?.job.kind !== "pickup" || errand.got || !streamer.get(cellFromLatLon(t.lat, t.lon, CELL_LEVEL))) return undefined;
+    const h = groundAt(t.lat, t.lon), plane = ecefToLocal(vf, geodeticToEcef({ lat: t.lat, lon: t.lon, h }));
+    let hash = 0;
+    for (const ch of t.name) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) >>> 0;
+    const heading = (hash / 2 ** 32) * 2 * Math.PI, fwd: Vec3 = [Math.cos(heading), Math.sin(heading), 0];
+    const [rx, ry] = [fwd[1], -fwd[0]], side = PICKUP_AT.side;
+    const pilot: Vec3 = [plane[0] + rx * side, plane[1] + ry * side, plane[2]];
+    return { plane: plane as Vec3, fwd, pilot, pilotFwd: [-rx, -ry, 0] as Vec3 };
+  };
+  /** Talking to the pilot: the package handed over; back to the meet. */
+  const takePackage = () => {
+    if (!errand?.meet) return;
+    errand.got = true;
+    say("Pilot", "here. don't open it, don't lose it");
+    phone.notify("job", `the package · back to ${errand.meet.name}`);
+    destination = { ...errand.meet, job: true };
+    route = undefined;
   };
   /** A pickup's package lost (busted, dead): the job with it. */
   const losePackage = () => {
     if (errand?.job.kind !== "pickup" || !errand.got) return;
     phone.notify("text", `${errand.job.contact}: you lost my package?? we're done`);
     errand = undefined;
+    if (destination?.job) destination = route = undefined;
   };
   const jobStep = (dt: number, vf: CellFrame, me: readonly number[]) => {
     if (payBack && (payBack.in -= dt) <= 0) {
@@ -735,10 +773,11 @@ async function start(): Promise<void> {
       // Straight into a job (job=): hailed with it, or (a big one) given one, its meet the nearest place, once there's
       // somewhere to do it (and, for a pickup, the ways in are here).
       if (jobStart === "heist" || jobStart === "pickup") {
-        const near = placeAround(mapCells, [me[0]!, me[1]!], 0, 400, 0);
-        if (!near || (jobStart === "pickup" && !gateways)) return;
-        const [lon, lat] = enuUnprojection(vf)(near.x, near.y);
-        if (!bigJob(vf, me, offerJob(jobRng), { name: near.name, lat, lon }, jobStart)) return;
+        // The meet: the nearest named place (none near, right here).
+        if (jobStart === "pickup" && !gateways) return;
+        const near = nearestPlace(mapCells, [me[0]!, me[1]!], JOB.startMeet), here = geo(vf, me);
+        const [lon, lat] = near ? enuUnprojection(vf)(near.x, near.y) : [here.lon, here.lat];
+        if (!bigJob(vf, me, offerJob(jobRng), { name: near?.name ?? "where you started", lat, lon }, jobStart)) return;
       } else {
         if (!peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], 0, 60, JOB.wait, hailAt)) return;
         errand = { job: offerJob(jobRng, undefined, jobStart), got: false, holding: 0 };
@@ -762,14 +801,9 @@ async function start(): Promise<void> {
     }
     const job = errand.job, t = errand.target;
     if (t && !errand.got && job.kind === "pickup") {
-      // A pickup: there (anyhow), the package is handed over.
-      if (away(vf, me, t).far > PICKUP_AT.reach) return;
-      const boat = t.name.startsWith("Port of");
-      errand.got = true;
-      say(boat ? "Skipper" : "Pilot", "here. don't open it, don't lose it");
-      phone.notify("job", `the package · back to ${errand.meet.name}`);
-      destination = { ...errand.meet };
-      route = undefined;
+      // A pickup: the pilot waits by their plane; on foot, they call out (the package is theirs once they talk).
+      const scene = pickupScene(vf);
+      if (scene && foot && Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!) < PICKUP_AT.hail) say("Pilot", `you ${job.who}'s guy? over here`);
       return;
     }
     if (t && !errand.got) {
@@ -788,7 +822,7 @@ async function start(): Promise<void> {
       say("Teller", "that's all of it, just go!");
       report(wanted, "robbery", HOLDUP.alarm);
       peopleView.scare([me[0]!, me[1]!, me[2] ?? 0], HOLDUP.scare, SCARED.seconds);
-      destination = { ...errand.meet };
+      destination = { ...errand.meet, job: true };
       route = undefined;
       return;
     }
@@ -822,7 +856,7 @@ async function start(): Promise<void> {
       inventory.money += job.pay;
       phone.notify("vonmo", `+$${job.pay.toLocaleString()} · for ${JOB_WANTS[job.kind](job)}`);
     }
-    if (destination?.name === errand.meet.name) destination = route = undefined;
+    if (destination?.job) destination = route = undefined;
     lastJob = job.kind;
     rep++;
     // Done well: the next one, bigger, from them; none to be had near, they'll be in touch.
@@ -1240,6 +1274,11 @@ async function start(): Promise<void> {
         }
       }
     }
+    // The pilot, at a pickup.
+    const scene = walker && foot && !foot.aiming && !within ? pickupScene(vf) : undefined;
+    if (scene && Math.hypot(scene.pilot[0] - walker![0], scene.pilot[1] - walker![1], scene.pilot[2] - walker![2]) < JOB.reach) {
+      within = { sign: -1, action: ACTIONS.stranger[0], pilot: true };
+    }
     // Someone with a job for them, waiting.
     if (walker && foot && !foot.aiming && !within && errand && !errand.meet) {
       const i = peopleView.waiting(walker, JOB.reach);
@@ -1416,6 +1455,9 @@ async function start(): Promise<void> {
       peopleView.instances(personInstances, womanInstances);
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
+      // A pickup's pilot, by their plane.
+      const scene = pickupScene(vf);
+      if (scene) addPerson(personInstances, scene.pilot, scene.pilotFwd);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
       // The broken, in pieces.
       peopleView.parts(manParts, womanParts, PART_MIDS);
@@ -1446,6 +1488,8 @@ async function start(): Promise<void> {
       const now = performance.now() / 1000;
       air.refresh(camera.lat, camera.lon, now);
       air.instances(vf, now, planeInstances);
+      const scene = pickupScene(vf);
+      if (scene) addCar(planeInstances, PARKED_PLANE, { pos: scene.plane, fwd: scene.fwd });
       planeRenderer.draw(f, sun, ROAD_BIAS, planeInstances);
     }
     const cars = traffic.cars.count;
@@ -1511,7 +1555,7 @@ async function start(): Promise<void> {
       route.off = along?.off ?? 0;
       line = along?.ahead;  // only what's still ahead
       dest = { at: [x, y], name: destination.name, left: along ? along.off + along.left : Math.hypot(x - player[0], y - player[1]) };
-      if (Math.hypot(x - player[0], y - player[1]) < ARRIVED) {
+      if (!destination.job && Math.hypot(x - player[0], y - player[1]) < ARRIVED) {
         phone.notify("flooble maps", `you've arrived at ${destination.name}`);
         destination = dest = line = route = undefined;
       }
@@ -1603,6 +1647,11 @@ async function start(): Promise<void> {
         shop.open(within.store.name, within.store.goods);
         input.fire = 0;
       }
+      if (input.fire && within?.pilot) {
+        takePackage();
+        within = undefined;
+        input.fire = 0;
+      }
       if (input.fire && within?.stranger !== undefined && errand) {
         // Talking to them: the job taken, and where to bring it.
         const me = foot.pose(viewFrame(camera)).pos, [lo, hi] = JOB.meet;
@@ -1610,7 +1659,7 @@ async function start(): Promise<void> {
         if (b) {
           const [lon, lat] = enuUnprojection(viewFrame(camera))(b.x, b.y);
           errand.meet = { name: b.name, lat, lon };
-          destination = { ...errand.meet };
+          destination = { ...errand.meet, job: true };
           route = undefined;
           errand.said = meetLine(jobRng, errand.job, b.name);
           say("Stranger", errand.said);
@@ -1623,7 +1672,7 @@ async function start(): Promise<void> {
         within = undefined;
         input.fire = 0;
       }
-      if (input.fire && within && !within.store && within.stranger === undefined && foot.holding === "hands" && !foot.carrying) {
+      if (input.fire && within && !within.store && within.stranger === undefined && !within.pilot && foot.holding === "hands" && !foot.carrying) {
         const { g, sign } = within;
         if (g) {
           const s = g.streetSigns!;
@@ -1929,6 +1978,16 @@ function stationRoad(cells: readonly CellGpu[], me: readonly number[]): [number,
 const goodsFor = (kind: string): Good[] | undefined => (GUN_KINDS.has(kind) ? GUN_GOODS : undefined);
 
 /** A shop's staff, standing still, as men or women by their body, in the view frame. */
+/** Someone standing at `at` facing `fwd` (view frame). */
+function addPerson(out: PersonInstances, at: Vec3, fwd: Vec3): void {
+  if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
+    const grown = new Float32Array(out.data.length * 2);
+    grown.set(out.data);
+    out.data = grown;
+  }
+  out.data.set([...at, ...fwd, 0, 0, POSE.upright, 0], PERSON_STRIDE * out.count++);
+}
+
 function addStaff(men: PersonInstances, women: PersonInstances, s: Staff, model: Float32Array): void {
   for (let k = 0; k < s.count; k++) {
     const out = s.body[k] === BODY.woman ? women : men;

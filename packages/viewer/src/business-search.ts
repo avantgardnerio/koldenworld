@@ -77,3 +77,19 @@ function pickPlace(cells: Iterable<SearchCell>, at: readonly [number, number], n
   }
   return found[Math.floor(r * found.length)];
 }
+
+/** The nearest named business within `far` m (level) of `at` (view frame); none, undefined. */
+export function nearestPlace(cells: Iterable<SearchCell>, at: readonly [number, number], far: number): Business | undefined {
+  let best: Business | undefined;
+  for (const { pois: p, model: m } of cells) {
+    if (!p) continue;
+    for (let i = 0; i < p.count; i++) {
+      const name = p.names[p.name[i]!] ?? "";
+      if (!name) continue;
+      const [x, y] = [m[0]! * p.x[i]! + m[4]! * p.y[i]! + m[12]!, m[1]! * p.x[i]! + m[5]! * p.y[i]! + m[13]!];
+      const distance = Math.hypot(x - at[0], y - at[1]);
+      if (distance < far && distance < (best?.distance ?? Infinity)) best = { name, kind: (p.kinds[p.kind[i]!] ?? "").replace(/_/g, " "), distance, x, y };
+    }
+  }
+  return best;
+}
