@@ -33,6 +33,7 @@ export interface WalkInput {
   dy: number;
   run: boolean;
   jump: boolean;
+  pace?: number;    // m/s running, if not WALKER.run (someone faster, or slower)
 }
 
 export const WALKER = {
@@ -56,7 +57,7 @@ export function placeWalker(x: number, y: number, heading: number, world: Vehicl
 export function stepWalker(w: Walker, input: WalkInput, dt: number, world: VehicleWorld): void {
   const C = WALKER;
   // Toward the wanted velocity.
-  const pace = input.run ? C.run : C.walk, len = Math.hypot(input.dx, input.dy), k = len > 1 ? 1 / len : 1;
+  const pace = input.run ? (input.pace ?? C.run) : C.walk, len = Math.hypot(input.dx, input.dy), k = len > 1 ? 1 / len : 1;
   const [tx, ty] = [input.dx * k * pace, input.dy * k * pace];
   const [ex, ey] = [tx - w.vx, ty - w.vy], el = Math.hypot(ex, ey), step = Math.min(el, C.accel * dt);
   if (el > 0) [w.vx, w.vy] = [w.vx + (ex / el) * step, w.vy + (ey / el) * step];

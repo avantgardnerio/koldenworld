@@ -33,14 +33,15 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, SCATTER, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
-import { Pursuit } from "./pursuit.ts";
+import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
+import { say } from "./speech.ts";
 import { Menu } from "./menu.ts";
 import { GUN_KINDS, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
@@ -52,11 +53,11 @@ import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
-  BODY, buy, calling, COOL, createInventory, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
+  BODY, buy, calling, COOL, createInventory, CRIMES, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
   type Crime, type Good,
 } from "@game/sim";
 import { glassBreak, gunshot, sirens, thwack } from "./audio.ts";
-import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
+import { createPartsRenderer, emptyParts, PART_COUNT, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
@@ -168,6 +169,14 @@ const CLERK_REACH = 2.4;
  * are gone that they're called off; s in jail a star; m a cell's walls are from its middle.
  */
 const UNITS = [0, 1, 2, 3, 4, 6], DISPATCH_EVERY = 3, PATROL_REACH = 1000, CALL_OFF = 8, SENTENCE = 30, CELL = 2;
+/** s since they last fired that it's still a gunfight (the police hit less). */
+const GUNFIGHT = 5;
+/** Dead: s the camera stays over them; the blow that did it (a 9mm round's, J). */
+const DEATH = 5, DEATH_BLOW = 500;
+/** s a heart takes to heal, while no one's after them. */
+const HEAL = 60;
+/** Where the hurt wake up: hospitals' OSM kinds. */
+const HOSPITALS = new Set(["hospital", "clinic"]);
 /** m: how far a witness sees a crime (a clear line between). */
 const SEEN = 40;
 /** m from a destination they've arrived. */
@@ -557,7 +566,9 @@ async function start(): Promise<void> {
     };
     // The police see it: on the radio at once. Else whoever saw (or heard) it calls it in.
     const delay = pursuit?.sees(vf, at) ? 0 : peopleView.witness(at, SEEN, heard, blocked);
-    if (delay >= 0) report(wanted, what, delay, victim);
+    if (delay < 0) return;
+    report(wanted, what, delay, victim);
+    if (what === "hitAndRun") hitAndRun = true;
   };
 
   // The police: units after them while they're wanted (more, the more stars), from the patrols near, else the nearest
@@ -567,6 +578,7 @@ async function start(): Promise<void> {
   let pursuit: Pursuit | undefined;
   let lastKnown: { lat: number; lon: number } | undefined;
   let policeSeen = false, nearCount = 0, dispatchIn = 0, calledOff = 0, lastStars = 0;
+  let hitAndRun = false;  // a hit-and-run of theirs has been reported (till their stars are gone)
   let jail: { until: number; lat: number; lon: number } | undefined;
   const taken = new Float64Array(5), policeNear = new Float64Array(5 * 260);
   const geo = (vf: CellFrame, p: readonly number[]) => {
@@ -578,6 +590,7 @@ async function start(): Promise<void> {
     if (wanted.stars > lastStars) lastKnown = geo(vf, me);  // a report got through: where they are
     lastStars = wanted.stars;
     if (wanted.stars === 0) {
+      hitAndRun = false;
       calledOff += dt;
       if (calledOff > CALL_OFF) pursuit.clear();
       return false;
@@ -607,20 +620,96 @@ async function start(): Promise<void> {
     }
     const goal = lastKnown ? ecefToLocal(vf, geodeticToEcef({ ...lastKnown, h: 0 })) : me;
     const speed = drive ? Math.abs(drive.kmh / 3.6) : 0;
-    const { seen, busted } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, mapCells, policeNear, k);
+    // A threat to them: a gun aimed at them, armed and on the run (three stars or more), a hit-and-run driver.
+    let aimed = false;
+    if (foot?.aiming) {
+      const { from, d } = foot.crosshairRay(), m = frameToFrame(foot.local.anchorFrame, vf, smashFrame);
+      const at = (p: number[], w: number) => [0, 1, 2].map((k) => m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + w * m[12 + k]!) as Vec3;
+      aimed = pursuit.hits(vf, at(from, 1), at(d, 0), SIGHT);
+    }
+    if (aimed && wanted.stars < CRIMES.menacing && !calling(wanted)) crime("menacing", me);
+    const running = !!foot && Math.hypot(foot.walker.vx, foot.walker.vy) > 1;
+    const threat = aimed || (wanted.stars >= 3 && !!foot && !!heldGun(inventory) && running) || (!!drive && hitAndRun);
+    const { seen, busted } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, threat, mapCells, policeNear, k);
     if (seen) lastKnown = geo(vf, me);
-    if (busted) bust(vf, me);
+    if (busted) {
+      bust(vf, me);
+      return false;
+    }
+    // A threat, the officers out shoot (at them, or their car).
+    if (threat) {
+      if (seen) say("Police", aimed ? "Drop the weapon!" : drive ? "Stop the car!" : "Stop! Drop the gun!");
+      pursuit.shoot(dt, vf, me, performance.now() - lastShot < GUNFIGHT * 1000, (from, hit) => {
+        const miss = () => (Math.random() - 0.5) * 3, to: Vec3 = hit ? [me[0], me[1], me[2] + 1.2] : [me[0] + miss(), me[1] + miss(), me[2] + 2 * Math.random()];
+        effects.shot(toEcef(vf, from), toEcef(vf, to), hit, performance.now() / 1000);
+        gunshot("pistol");
+        if (hit) hurt(vf, me, from);
+      });
+    }
     return seen;
   };
+  /** A point in the view frame, in ECEF. */
+  const toEcef = (vf: CellFrame, p: Vec3): Vec3 =>
+    [0, 1, 2].map((k) => vf.origin[k]! + vf.east[k]! * p[0] + vf.north[k]! * p[1] + vf.up[k]! * p[2]) as Vec3;
+  /** Their guns, ammo and suppressors taken (busted, or dead). */
+  const disarm = () => Object.assign(inventory, {
+    items: ["hands"], rounds: [0], selected: 0, reloading: 0, ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false },
+  });
+  // Their health, in hearts (the Flipbit's), healing a heart every HEAL s while no one's after them.
+  let hearts = HEARTS, healIn = HEAL, lastShot = -Infinity;  // performance.now() ms of their last shot
+  /** Hit by a shot from `from` (view frame): a heart gone (the screen flashes red); none left, they fall. */
+  const hurt = (vf: CellFrame, me: Vec3, from: Vec3) => {
+    hearts--;
+    healIn = HEAL;
+    hurtFlash.classList.add("hit");
+    requestAnimationFrame(() => requestAnimationFrame(() => hurtFlash.classList.remove("hit")));
+    if (hearts > 0) phone.notify("flipbit", "heart rate spiking: you're hit");
+    else fall(vf, me, from);
+  };
+  // Dead: their parts where they fell, flying as anyone's do (from the shot that did it); the camera rising over them,
+  // "busted", for DEATH s; then they wake up at the nearest hospital.
+  let dead: { lat: number; lon: number; h: number; heading: number; bx: number; by: number; seed: number; since: number } | undefined;
+  const busted = document.querySelector<HTMLElement>("#busted")!;
+  /** Down, in pieces: their stars, the units and their guns gone. */
+  const fall = (vf: CellFrame, me: Vec3, from: Vec3) => {
+    const heading = foot ? yawPitch(camera.rot)[0] + Math.PI / 2 : drive?.car.heading ?? 0;
+    // The blow, from the shot's way, in their frame (right, ahead).
+    const [dx, dy] = [me[0] - from[0], me[1] - from[1]], dl = Math.hypot(dx, dy) || 1, [fx, fy] = [Math.cos(heading), Math.sin(heading)];
+    const [wx, wy] = [dx / dl, dy / dl];
+    dead = { ...geo(vf, me), h: me[2], heading, bx: wx * fy - wy * fx, by: wx * fx + wy * fy, seed: (Math.random() * 2 ** 32) >>> 0, since: 0 };
+    Object.assign(wanted, createWanted());
+    pursuit?.clear();
+    lastKnown = undefined;
+    disarm();
+    drive = foot = undefined;
+    busted.hidden = false;
+  };
+  /** The camera over where they fell, `t` s on: rising and circling, looking down at them. */
+  const deathCamera = (d: NonNullable<typeof dead>): GlobeCamera => {
+    const t = d.since, yaw = d.heading + 0.35 * t, pitch = -(0.55 + 0.45 * Math.min(1, t / 3)), dist = Math.min(16, 3 + 4 * t);
+    const [ex, ey] = [-Math.cos(yaw) * Math.cos(pitch) * dist, -Math.sin(yaw) * Math.cos(pitch) * dist];
+    const [lon, lat] = enuUnprojection(enuFrame({ lat: d.lat, lon: d.lon, h: 0 }))(ex, ey);
+    return { lat, lon, h: d.h + 0.5 - Math.sin(pitch) * dist, rot: fromYawPitch(yaw - Math.PI / 2, pitch) };
+  };
+  /** Up again: at the nearest hospital, healed. */
+  const wakeUp = () => {
+    if (!dead) return;
+    const vf = viewFrame(camera), me = ecefToLocal(vf, geodeticToEcef({ lat: dead.lat, lon: dead.lon, h: dead.h }));
+    const at = nearestPoi(mapCells, me, HOSPITALS) ?? nearestStation(mapCells, me) ?? me, road = nearestRoad(mapCells, at, 0) ?? at, g = geo(vf, road);
+    dead = undefined;
+    busted.hidden = true;
+    foot = onFoot(new OnFoot(g.lat, g.lon, 0, loaded));
+    hearts = HEARTS;
+    phone.notify("flipbit", "you woke up at the hospital");
+  };
+  const hurtFlash = document.querySelector<HTMLElement>("#hurt")!;
   /** Busted: their stars and the units gone, their guns taken; into a cell at the nearest station. */
   const bust = (vf: CellFrame, me: Vec3) => {
     const stars = wanted.stars;
     Object.assign(wanted, createWanted());
     pursuit?.clear();
     lastKnown = undefined;
-    Object.assign(inventory, {
-      items: ["hands"], rounds: [0], selected: 0, reloading: 0, ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false },
-    });
+    disarm();
     const at = nearestStation(mapCells, me) ?? me, g = geo(vf, at);
     drive = undefined;
     foot = onFoot(new OnFoot(g.lat, g.lon, 0, loaded));
@@ -657,6 +746,12 @@ async function start(): Promise<void> {
   const manPartsRenderer = createPartsRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const womanPartsRenderer = createPartsRenderer(gl, womanMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const manParts = emptyParts(), womanParts = emptyParts(), PART_MIDS = [partMids(personMesh()), partMids(womanMesh())] as const;
+  // Their own, and the officers' figures.
+  const playerPartsRenderer = createPartsRenderer(gl, playerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const playerParts = emptyParts(), PLAYER_MIDS = partMids(playerMesh()), deadPart = new Float64Array(12);
+  const officerRenderer = createPersonRenderer(gl, officerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const officersPlain: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+  const officersArmed: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
   const womanInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // Vagrants: around the places that draw them, roaming anywhere.
   const vagrantRenderer = createPersonRenderer(gl, vagrantMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
@@ -935,6 +1030,13 @@ async function start(): Promise<void> {
       policeSeen = !!me && police(dt, vf, me);
       const flash = Math.floor(performance.now() / 250) % 2 ? LIGHTS.blue : LIGHTS.red;
       pursuit?.instances(vf, flash, (model, pose) => addCar(carInstances, model, pose));
+      // Their officers out of the cars: walking, or standing with their pistols up.
+      if (pursuit) {
+        pursuit.officerInstances(vf, officersPlain, officersArmed);
+        officerRenderer.draw(f, sun, ROAD_BIAS, officersPlain);
+        officerRenderer.draw(f, sun, ROAD_BIAS, officersArmed);
+        pistolRenderer.draw(f, sun, ROAD_BIAS, officersArmed);
+      }
       const parked = foot?.carPose(vf);
       if (parked) addCar(carInstances, playerModel, parked);
       if (promo) {
@@ -1019,6 +1121,23 @@ async function start(): Promise<void> {
       // The broken, in pieces.
       peopleView.parts(manParts, womanParts, PART_MIDS);
       personTriangles += manPartsRenderer.draw(f, sun, ROAD_BIAS, manParts) + womanPartsRenderer.draw(f, sun, ROAD_BIAS, womanParts);
+      // Their own parts, dead.
+      if (dead) {
+        const at = ecefToLocal(vf, geodeticToEcef({ lat: dead.lat, lon: dead.lon, h: dead.h })), o = deadPart;
+        const [fx, fy] = [Math.cos(dead.heading), Math.sin(dead.heading)], [rx, ry] = [fy, -fx];
+        playerParts.count.fill(0);
+        for (let k = 0; k < PART_COUNT; k++) {
+          scatterPart(k, PLAYER_MIDS.subarray(3 * k, 3 * k + 3), dead.seed, DEATH_BLOW, dead.bx, dead.by, dead.since, o);
+          const d = playerParts.data[k]!;
+          d.set([at[0] + rx * o[0]! + fx * o[1]!, at[1] + ry * o[0]! + fy * o[1]!, at[2] + o[2]!]);
+          for (let col = 0; col < 3; col++) {
+            const [a, b, z] = [o[3 + 3 * col]!, o[4 + 3 * col]!, o[5 + 3 * col]!];
+            d.set([rx * a + fx * b, ry * a + fy * b, z], 3 + 3 * col);
+          }
+          playerParts.count[k] = 1;
+        }
+        personTriangles += playerPartsRenderer.draw(f, sun, ROAD_BIAS, playerParts);
+      }
       personTriangles += womanRenderer.draw(f, sun, ROAD_BIAS, womanInstances);
       vagrantView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
       vagrantView.instances(vagrantInstances);
@@ -1101,13 +1220,14 @@ async function start(): Promise<void> {
     // Wanted: reports getting through; the stars cooling off, unless the police see them. The units after them wail,
     // each its own siren.
     stepWanted(wanted, dt, policeSeen);
+    if (wanted.stars === 0 && hearts < HEARTS && (healIn -= dt) <= 0) [hearts, healIn] = [hearts + 1, HEAL];
     sirens(pursuit?.distances(vf, [player[0], player[1], 0]) ?? []);
     phone.draw({
       wanted: {
         stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
         units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
       },
-      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells, dest, route: line,
+      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
@@ -1143,6 +1263,15 @@ async function start(): Promise<void> {
       pedal = clamp(pedal - input.look[1] * MOUSE_PEDAL);
       drive.step({ throttle: clamp(pedal + input.move[1]), steer: clamp(wheel + input.move[0]), handbrake: input.move[2] > 0 }, dt);
       camera = drive.camera();
+      render(dt);
+      requestAnimationFrame(frame);
+      return;
+    }
+    if (dead) {
+      // Dead: the camera over them, a while; then the hospital.
+      dead.since += dt;
+      camera = deathCamera(dead);
+      if (dead.since > DEATH) wakeUp();
       render(dt);
       requestAnimationFrame(frame);
       return;
@@ -1256,9 +1385,13 @@ async function start(): Promise<void> {
   const onFoot = (o: OnFoot): OnFoot => {
     o.inventory = inventory;
     o.onShot = (muzzle, end, hit, gun) => {
+      lastShot = performance.now();
       // The first one standing along its line breaks apart, and the shot stops there.
       const vf = viewFrame(camera), [a, b] = [ecefToLocal(vf, muzzle), ecefToLocal(vf, end)];
       const t = peopleView.shoot(a, b, ITEMS[gun].gun!.energy);
+      // Shooting at the police: they see that.
+      const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dl = Math.hypot(dx, dy, dz) || 1;
+      if (pursuit?.hits(vf, a, [dx / dl, dy / dl, dz / dl], dl * (t >= 0 ? t : 1))) crime("copAttack", a);
       // How far it's heard: suppressed, less far; a suppressed 300blk (subsonic: a whoosh) not at all, only seen.
       const can = inventory.suppressors[ITEMS[gun].gun!.caliber], whoosh = can && gun === "rifle";
       const heard = whoosh ? 0 : can ? SCARED.suppressed : SCARED.shot;
@@ -1392,12 +1525,16 @@ function addFurniture(out: CarInstances, fu: Furniture, model: Float32Array): vo
 }
 
 /** The police station (OSM amenity=police) in the loaded cells nearest `me` (view frame), if there's one. */
-function nearestStation(cells: readonly CellGpu[], me: readonly number[]): [number, number] | undefined {
+const nearestStation = (cells: readonly CellGpu[], me: readonly number[]) => nearestPoi(cells, me, POLICE);
+const POLICE = new Set(["police"]);
+
+/** The point of interest of one of `kinds` in the loaded cells nearest `me` (view frame), if there's one. */
+function nearestPoi(cells: readonly CellGpu[], me: readonly number[], kinds: ReadonlySet<string>): [number, number] | undefined {
   let best: [number, number] | undefined, bd = Infinity;
   for (const g of cells) {
     const p = g.pois, m = g.model;
     for (let i = 0; p && i < p.count; i++) {
-      if (p.kinds[p.kind[i]!] !== "police") continue;
+      if (!kinds.has(p.kinds[p.kind[i]!]!)) continue;
       const [x, y] = [m[0]! * p.x[i]! + m[4]! * p.y[i]! + m[12]!, m[1]! * p.x[i]! + m[5]! * p.y[i]! + m[13]!];
       const d = Math.hypot(x - me[0]!, y - me[1]!);
       if (d < bd) [best, bd] = [[x, y], d];

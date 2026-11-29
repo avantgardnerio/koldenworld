@@ -52,7 +52,7 @@ export {
   type AircraftKind, type AircraftReport,
 } from "./aircraft.ts";
 export {
-  ARM_X, CLING, ELBOW, HAND, HIP, KNEE, MUZZLE, PART, PATROL, PEOPLE_PALETTE, PERSON_HEIGHT, PORT, personMesh, pistolMesh, placePeople,
+  ARM_X, CLING, ELBOW, HAND, HIP, KNEE, MUZZLE, PART, PATROL, PEOPLE_PALETTE, PERSON_HEIGHT, PORT, officerMesh, personMesh, pistolMesh, placePeople,
   placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, SHOULDER, vagrantMesh, VAGRANTS, womanMesh,
   type PeoplePlacements, type PersonMesh, type VagrantPlacements,
 } from "./people.ts";

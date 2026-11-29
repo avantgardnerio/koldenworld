@@ -40,6 +40,17 @@
     #phone .route { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 5px 8px; border-radius: 9px;
       background: rgb(47 140 255 / 0.92); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden;
       text-overflow: ellipsis; }
+    #subtitle { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px;
+      background: rgb(10 16 24 / 0.75); color: #fff; font: 600 16px system-ui, sans-serif; pointer-events: none; }
+    #subtitle[hidden] { display: none; }
+    #subtitle b { color: #7fb8ff; }
+    #busted { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+      font: 900 clamp(48px, 12vw, 140px) system-ui, sans-serif; letter-spacing: 0.08em; color: #ff3b30;
+      text-shadow: 0 4px 24px rgb(0 0 0 / 0.7), 0 0 2px #000; }
+    #busted[hidden] { display: none; }
+    #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.6s ease-out;
+      background: radial-gradient(ellipse at center, rgb(200 0 0 / 0) 40%, rgb(200 0 0 / 0.55) 100%); }
+    #hurt.hit { opacity: 1; transition: none; }
     #menu { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding-top: 6vh;
       background: rgb(10 16 24 / 0.55); font: 14px system-ui, sans-serif; color: #eef2f6; z-index: 10; }
     #menu[hidden] { display: none; }
@@ -118,6 +129,8 @@
   <div id="help">Esc: menu · M: find a place</div>
   <div id="hud"></div>
   <div id="fps"></div>
+  <div id="hurt"></div>
+  <div id="busted" hidden>BUSTED</div>
   <footer>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · aircraft <a href="https://adsb.fi/">adsb.fi</a> · weather <a href="https://open-meteo.com/">Open-Meteo</a></footer>
   <script type="module" src="/src/main.ts"></script>
 </body>

@@ -37,22 +37,23 @@ export const PART = {
 
 const SWATCH = {
   skin: 0, shirt: 1, pants: 2, shoes: 3, hair: 4, coat: 5, worn: 6, beanie: 7, bundle: 8, jacket: 9, blouse: 10, skirt: 11,
-  pack: 12, strap: 13,
+  pack: 12, strap: 13, navy: 14, gold: 15,
 } as const;
 const PALETTE = [
   "#e8b98f", "#2f6fd6", "#3a3f4a", "#26282c", "#5a3a22", "#5b5a3c", "#4a4038", "#33343a", "#7a6a4f", "#d2402f",
-  "#c2557f", "#2c3447", "#4a5a3c", "#23282c",
+  "#c2557f", "#2c3447", "#4a5a3c", "#23282c", "#1d2a46", "#d6aa35",
 ];
 const PALETTE_SIZE = 16;
 
 /**
  * What a figure wears: swatches for its top, legs and head, whether it carries a bundle or a backpack on its back,
- * and whether it's a woman's (a skirt over bare legs, long hair, a bust, a narrower waist and shoulders).
+ * whether it's a uniform (an officer's: cap, duty belt, badge), and whether it's a woman's (a skirt over bare legs, long hair, a bust, a narrower waist and shoulders).
  */
-interface Outfit { top: number; legs: number; head: number; bundle: boolean; woman?: boolean; backpack?: boolean }
+interface Outfit { top: number; legs: number; head: number; bundle: boolean; woman?: boolean; backpack?: boolean; uniform?: boolean }
 const PEDESTRIAN: Outfit = { top: SWATCH.shirt, legs: SWATCH.pants, head: SWATCH.hair, bundle: false };
 const WOMAN: Outfit = { top: SWATCH.blouse, legs: SWATCH.skirt, head: SWATCH.hair, bundle: false, woman: true };
 const VAGRANT: Outfit = { top: SWATCH.coat, legs: SWATCH.worn, head: SWATCH.beanie, bundle: true };
+const OFFICER: Outfit = { top: SWATCH.navy, legs: SWATCH.navy, head: SWATCH.hair, bundle: false, uniform: true };
 const PLAYER: Outfit = { top: SWATCH.jacket, legs: SWATCH.pants, head: SWATCH.hair, bundle: false, backpack: true };
 
 /** RGBA, 16 × 1: the texture the figure's uvs point at. */
@@ -157,6 +158,9 @@ export const womanMesh = (): PersonMesh => figure(WOMAN);
 
 /** A vagrant, standing: a drab coat and trousers, a beanie, a bundle on the back. */
 export const vagrantMesh = (): PersonMesh => figure(VAGRANT);
+
+/** A police officer: a navy uniform, a peaked cap, a duty belt, a gold badge. */
+export const officerMesh = (): PersonMesh => figure(OFFICER);
 
 /** The player on foot: a pedestrian in a red jacket, to stand out, a backpack on (what they carry is in it). */
 export const playerMesh = (): PersonMesh => figure(PLAYER);
@@ -379,6 +383,13 @@ function figure(o: Outfit): PersonMesh {
   const cap = o.head === SWATCH.beanie;
   column(b, 0.12, 1.51, cap ? 1.71 : 1.75, SWATCH.skin);
   column(b, cap ? 0.13 : 0.125, cap ? 1.71 : 1.75, PERSON_HEIGHT, o.head);
+  if (o.uniform) {
+    // A peaked cap over the hair, its brim out front; a duty belt round the waist; a badge on the left breast.
+    column(b, 0.135, PERSON_HEIGHT - 0.06, PERSON_HEIGHT + 0.03, SWATCH.navy);
+    b.box(-0.11, 0.11, 0.08, 0.2, PERSON_HEIGHT - 0.06, PERSON_HEIGHT - 0.04, SWATCH.shoes);
+    b.box(-0.2, 0.2, -0.11, 0.11, 0.9, 0.98, SWATCH.shoes);
+    b.box(-0.12, -0.07, 0.1, 0.11, 1.28, 1.34, SWATCH.gold);
+  }
   mark(PART.body);
   return { ...b.mesh(), parts: Uint8Array.from(parts) };
 }
