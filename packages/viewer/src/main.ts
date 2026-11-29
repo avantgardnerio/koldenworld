@@ -33,12 +33,13 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, CAR_MODEL_COUNT, enuFrame, SCATTER, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, SCATTER, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
+import { Pursuit } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { Menu } from "./menu.ts";
 import { GUN_KINDS, searchBusinesses } from "./business-search.ts";
@@ -54,7 +55,7 @@ import {
   BODY, buy, calling, COOL, createInventory, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
   type Crime, type Good,
 } from "@game/sim";
-import { glassBreak, gunshot, sirenAt, thwack } from "./audio.ts";
+import { glassBreak, gunshot, sirens, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -162,6 +163,11 @@ const MAX_DROPPED = 8;
 const REROUTE = { off: 40, every: 2000 };
 /** m: how near someone behind a counter they can talk to them (across it). */
 const CLERK_REACH = 2.4;
+/**
+ * The police: how many units the stars call for; s between units joining; m a patrol answers from; s after the stars
+ * are gone that they're called off; s in jail a star; m a cell's walls are from its middle.
+ */
+const UNITS = [0, 1, 2, 3, 4, 6], DISPATCH_EVERY = 3, PATROL_REACH = 1000, CALL_OFF = 8, SENTENCE = 30, CELL = 2;
 /** m: how far a witness sees a crime (a clear line between). */
 const SEEN = 40;
 /** m from a destination they've arrived. */
@@ -549,8 +555,89 @@ async function start(): Promise<void> {
       const [a, b] = [p(eye, 1), p(to, 1)], d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d);
       return local.raycast(a, [d[0] / len, d[1] / len, d[2] / len], len).t < len - 1;
     };
-    const delay = peopleView.witness(at, SEEN, heard, blocked);
+    // The police see it: on the radio at once. Else whoever saw (or heard) it calls it in.
+    const delay = pursuit?.sees(vf, at) ? 0 : peopleView.witness(at, SEEN, heard, blocked);
     if (delay >= 0) report(wanted, what, delay, victim);
+  };
+
+  // The police: units after them while they're wanted (more, the more stars), from the patrols near, else the nearest
+  // station; where they were last known (where a report put them, or a unit saw them) is where they make for. Seeing
+  // them stops the stars cooling off. Stopped by them, seen, they're busted: to jail at the nearest station, their guns
+  // taken, for SENTENCE s a star; then out onto the street outside.
+  let pursuit: Pursuit | undefined;
+  let lastKnown: { lat: number; lon: number } | undefined;
+  let policeSeen = false, nearCount = 0, dispatchIn = 0, calledOff = 0, lastStars = 0;
+  let jail: { until: number; lat: number; lon: number } | undefined;
+  const taken = new Float64Array(5), policeNear = new Float64Array(5 * 260);
+  const geo = (vf: CellFrame, p: readonly number[]) => {
+    const [lon, lat] = enuUnprojection(vf)(p[0]!, p[1]!);
+    return { lat, lon };
+  };
+  const police = (dt: number, vf: CellFrame, me: Vec3): boolean => {
+    pursuit ??= new Pursuit(loaded);
+    if (wanted.stars > lastStars) lastKnown = geo(vf, me);  // a report got through: where they are
+    lastStars = wanted.stars;
+    if (wanted.stars === 0) {
+      calledOff += dt;
+      if (calledOff > CALL_OFF) pursuit.clear();
+      return false;
+    }
+    calledOff = 0;
+    // More units, as many as the stars call for: the nearest patrol first, else from the nearest station.
+    dispatchIn -= dt;
+    if (pursuit.count < UNITS[wanted.stars]! && dispatchIn <= 0) {
+      dispatchIn = DISPATCH_EVERY;
+      if (traffic.takePolice(me, PATROL_REACH, taken)) {
+        const [x, y, z, fx, fy] = taken, g = geo(vf, [x!, y!]);
+        pursuit.add(vf, [x!, y!, z!], fx!, fy!, g.lat, g.lon);
+      } else {
+        const from = stationRoad(mapCells, me);
+        if (from) {
+          const g = geo(vf, from), [dx, dy] = [me[0] - from[0], me[1] - from[1]], dl = Math.hypot(dx, dy) || 1;
+          pursuit.add(vf, [from[0], from[1], me[2]], dx / dl, dy / dl, g.lat, g.lon);
+        }
+      }
+    }
+    // Them, and what they bump into: the traffic near, the player's car.
+    policeNear.set(nearCars.subarray(0, 5 * nearCount));
+    let k = nearCount;
+    if (drive) {
+      const p = drive.pose(vf), fl = Math.hypot(p.fwd[0], p.fwd[1]) || 1;
+      policeNear.set([p.pos[0], p.pos[1], p.pos[2], p.fwd[0] / fl, p.fwd[1] / fl], 5 * k++);
+    }
+    const goal = lastKnown ? ecefToLocal(vf, geodeticToEcef({ ...lastKnown, h: 0 })) : me;
+    const speed = drive ? Math.abs(drive.kmh / 3.6) : 0;
+    const { seen, busted } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, mapCells, policeNear, k);
+    if (seen) lastKnown = geo(vf, me);
+    if (busted) bust(vf, me);
+    return seen;
+  };
+  /** Busted: their stars and the units gone, their guns taken; into a cell at the nearest station. */
+  const bust = (vf: CellFrame, me: Vec3) => {
+    const stars = wanted.stars;
+    Object.assign(wanted, createWanted());
+    pursuit?.clear();
+    lastKnown = undefined;
+    Object.assign(inventory, {
+      items: ["hands"], rounds: [0], selected: 0, reloading: 0, ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false },
+    });
+    const at = nearestStation(mapCells, me) ?? me, g = geo(vf, at);
+    drive = undefined;
+    foot = onFoot(new OnFoot(g.lat, g.lon, 0, loaded));
+    jail = { until: performance.now() + SENTENCE * stars * 1000, ...g };
+    phone.notify("scanner", `busted: ${SENTENCE * stars} s in jail`);
+  };
+  /** In jail: kept in a cell; their time served, out onto the street outside. */
+  const serve = () => {
+    if (!jail || !foot) return;
+    const w = foot.walker, r = Math.hypot(w.x, w.y);
+    if (r > CELL) [w.x, w.y] = [(w.x * CELL) / r, (w.y * CELL) / r];
+    if (performance.now() < jail.until) return;
+    const vf = viewFrame(camera), here = ecefToLocal(vf, geodeticToEcef({ lat: jail.lat, lon: jail.lon, h: 0 }));
+    const out = nearestRoad(mapCells, here, 0), g = out ? geo(vf, out) : jail;
+    foot = onFoot(new OnFoot(g.lat, g.lon, 0, loaded));
+    jail = undefined;
+    phone.notify("scanner", "released");
   };
   const witnessFrame = new Float64Array(16);
   /**
@@ -815,7 +902,14 @@ async function start(): Promise<void> {
         const near = (tc: TrafficCell) => Math.hypot(tc.model[12]!, tc.model[13]!);
         // The traffic notices the player, in their car or on foot: slows behind them, and is solid to them.
         const n = traffic.yieldTo((drive ?? foot)?.pose(vf).pos, nearCars);
-        (drive ?? foot)?.setObstacles(nearCars, n, vf, CAR_HALF);
+        nearCount = n;
+        // The police units after them are solid to them too.
+        let m = n;
+        pursuit?.each(vf, (pos, fwd) => {
+          const fl = Math.hypot(fwd[0], fwd[1]) || 1;
+          if (5 * m + 5 <= nearCars.length) nearCars.set([pos[0], pos[1], pos[2], fwd[0] / fl, fwd[1] / fl], 5 * m++);
+        });
+        (drive ?? foot)?.setObstacles(nearCars, m, vf, CAR_HALF);
         traffic.update(dt, near, CAR_DISTANCE, 1.3 * CAR_DISTANCE, moving);
         traffic.instances(carInstances);
       } else {
@@ -836,6 +930,11 @@ async function start(): Promise<void> {
           }
         }
       }
+      // The police after them (lights flashing, each side in turn).
+      const me = (drive ?? foot)?.pose(vf).pos;
+      policeSeen = !!me && police(dt, vf, me);
+      const flash = Math.floor(performance.now() / 250) % 2 ? LIGHTS.blue : LIGHTS.red;
+      pursuit?.instances(vf, flash, (model, pose) => addCar(carInstances, model, pose));
       const parked = foot?.carPose(vf);
       if (parked) addCar(carInstances, playerModel, parked);
       if (promo) {
@@ -999,13 +1098,15 @@ async function start(): Promise<void> {
         destination = dest = line = route = undefined;
       }
     }
-    // Wanted: reports getting through, stars cooling off (no police yet to see them). Wanted, every police car runs its
-    // lights and siren (till they're dispatched to them).
-    stepWanted(wanted, dt, false);
-    traffic.lights = wanted.stars > 0;
-    sirenAt(traffic.lights ? traffic.nearestPolice(player) : Infinity);
+    // Wanted: reports getting through; the stars cooling off, unless the police see them. The units after them wail,
+    // each its own siren.
+    stepWanted(wanted, dt, policeSeen);
+    sirens(pursuit?.distances(vf, [player[0], player[1], 0]) ?? []);
     phone.draw({
-      wanted: { stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0 },
+      wanted: {
+        stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
+        units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
+      },
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts: HEARTS, money: inventory.money, cells: mapCells, dest, route: line,
     });
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
@@ -1074,6 +1175,7 @@ async function start(): Promise<void> {
         input.fire = 0;  // the click that yanked it doesn't swing it too
       }
       foot.step(input, dt);
+      serve();
       camera = foot.camera();
       render(dt);
       requestAnimationFrame(frame);
@@ -1113,7 +1215,7 @@ async function start(): Promise<void> {
   let wheel = 0, pedal = 0;  // the mouse's steering wheel and pedal, −1..1
   const loaded: LoadedWorld = { groundAt, walls: (cell) => streamer.get(cell)?.walls };
   addEventListener("keydown", (e) => {
-    if (e.code !== "KeyV" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== "KeyV" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || jail) return;
     wheel = pedal = 0;
     if (drive || foot) {
       drive = foot = undefined;
@@ -1124,7 +1226,7 @@ async function start(): Promise<void> {
     }
   });
   addEventListener("keydown", (e) => {
-    if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || jail) return;
     wheel = pedal = 0;
     if (drive) {
       const car = drive.parked();
@@ -1287,6 +1389,41 @@ function addFurniture(out: CarInstances, fu: Furniture, model: Float32Array): vo
   for (let k = 0; k < fu.count; k++) {
     addCar(out, fu.prop[k]!, { pos: toView(model, fu.x[k]!, fu.y[k]!, fu.z[k]!), fwd: dirToView(model, fu.fx[k]!, fu.fy[k]!) });
   }
+}
+
+/** The police station (OSM amenity=police) in the loaded cells nearest `me` (view frame), if there's one. */
+function nearestStation(cells: readonly CellGpu[], me: readonly number[]): [number, number] | undefined {
+  let best: [number, number] | undefined, bd = Infinity;
+  for (const g of cells) {
+    const p = g.pois, m = g.model;
+    for (let i = 0; p && i < p.count; i++) {
+      if (p.kinds[p.kind[i]!] !== "police") continue;
+      const [x, y] = [m[0]! * p.x[i]! + m[4]! * p.y[i]! + m[12]!, m[1]! * p.x[i]! + m[5]! * p.y[i]! + m[13]!];
+      const d = Math.hypot(x - me[0]!, y - me[1]!);
+      if (d < bd) [best, bd] = [[x, y], d];
+    }
+  }
+  return best;
+}
+
+/** The road node in the loaded cells nearest `at` (view frame), at least `beyond` m from it. */
+function nearestRoad(cells: readonly CellGpu[], at: readonly number[], beyond: number): [number, number] | undefined {
+  let best: [number, number] | undefined, bd = Infinity;
+  for (const g of cells) {
+    const r = g.roads, m = g.model;
+    for (let n = 0; r && n < r.nodes.count; n++) {
+      const [x, y] = [m[0]! * r.nodes.x[n]! + m[4]! * r.nodes.y[n]! + m[12]!, m[1]! * r.nodes.x[n]! + m[5]! * r.nodes.y[n]! + m[13]!];
+      const d = Math.hypot(x - at[0]!, y - at[1]!);
+      if (d >= beyond && d < bd) [best, bd] = [[x, y], d];
+    }
+  }
+  return best;
+}
+
+/** Where a unit sets out from to reach `me`: the street by the nearest station; with none loaded, a street out of sight. */
+function stationRoad(cells: readonly CellGpu[], me: readonly number[]): [number, number] | undefined {
+  const station = nearestStation(cells, me);
+  return station ? nearestRoad(cells, station, 0) : nearestRoad(cells, me, 400);
 }
 
 /** What a store of an OSM kind sells across its counter, if anything (the game's: everywhere selling guns sells them). */

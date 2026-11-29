@@ -4,8 +4,9 @@
 // the middle so more of what's ahead shows), and, above their balance in their bank app (Vonmo), their health as their
 // Flipbit watch (paired over Bluetooth) reports it: hearts. Notifications
 // (notify) drop over the top of the map for a few seconds. Above the map,
-// the police scanner: how many stars they're wanted at, and whether a 911
-// call's going through, or how long till they cool off. A DOM element over the canvas; the map is a 2D canvas, redrawn
+// the police scanner: how many stars they're wanted at; whether a 911 call's
+// going through, how many units are after them and whether they're seen, or
+// how long till they cool off; in jail, how long left. A DOM element over the canvas; the map is a 2D canvas, redrawn
 // every frame from the loaded fine cells' road graphs and building footprints.
 
 import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
@@ -86,7 +87,7 @@ export class Phone {
   draw(o: {
     at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell>;
     dest?: { at: readonly [number, number]; name: string; left: number }; route?: Float64Array;
-    wanted: { stars: number; calling: boolean; cool: number };
+    wanted: { stars: number; calling: boolean; cool: number; units: number; seen: boolean; jail: number };
   }): void {
     // The text only when it changes; the map only once they've moved or turned (and not too often).
     const l = this.last, clock = CLOCK.format(o.time), bank = `$${o.money.toLocaleString()}`;
@@ -96,7 +97,10 @@ export class Phone {
     if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
     if (!this.notice.hidden && performance.now() > this.noticeUntil) this.notice.hidden = true;
     const w = o.wanted, stars = "★".repeat(w.stars) + "☆".repeat(5 - w.stars);
-    const status = w.calling ? "911 call in progress…" : w.stars ? `cooling off · ${Math.ceil(w.cool)} s` : "all quiet";
+    const units = `${w.units} unit${w.units === 1 ? "" : "s"}`;
+    const status = w.jail ? `in jail · ${Math.ceil(w.jail)} s` : w.calling ? "911 call in progress…"
+      : w.stars && w.seen ? `suspect in sight · ${units}` : w.stars && w.units ? `${units} responding · cooling ${Math.ceil(w.cool)} s`
+      : w.stars ? `cooling off · ${Math.ceil(w.cool)} s` : "all quiet";
     if (stars !== l.stars || status !== l.status) {
       [l.stars, l.status] = [stars, status];
       this.stars.textContent = stars;

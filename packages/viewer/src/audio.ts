@@ -1,10 +1,12 @@
 // Sounds, made on the spot with Web Audio (no files): a gunshot is a burst of
 // noise, bright at first and darkening as it dies away, over a low thump; a
 // rifle's is sharper, louder and rings on longer; suppressed, either is a
-// short muffled thump. Glass breaking is a thud,
-// a bright crash of noise and a scatter of tinkles; a blow on someone, a
-// dull thwack. The audio context starts on
-// the first sound (after a click, so the browser allows it).
+// short muffled thump, a subsonic 300blk's a whoosh. Glass breaking is a
+// thud, a bright crash of noise and a scatter of tinkles; a blow on someone,
+// a dull thwack. Sirens wail, one for each car: a tone sweeping up and down,
+// each at its own pace (so they drift in and out of step), louder the nearer
+// its car (sirens). The audio context starts on the first sound (after a
+// click, so the browser allows it).
 
 let ctx: AudioContext | undefined;
 let noise: AudioBuffer | undefined;
@@ -108,21 +110,24 @@ export function thwack(): void {
   hit.stop(t + 0.12);
 }
 
-/** The siren: its tone's lowest and highest pitch (Hz), how long a sweep up and back takes (s), its loudest. */
-const SIREN = { low: 650, high: 1450, sweep: 4, loudest: 0.25 };
-let siren: { gain: GainNode } | undefined;
+/**
+ * A siren: its tone's lowest and highest pitch (Hz), how long a sweep up and back takes (s, give or take `spread` of
+ * it, siren by siren), its loudest; m off at which it's down to half.
+ */
+const SIREN = { low: 650, high: 1450, sweep: 4, spread: 0.15, loudest: 0.2, half: 40 };
+const sirenVoices: GainNode[] = [];
 
-/** The nearest siren `distance` m off (Infinity: none): wailing, quieter the farther it is. */
-export function sirenAt(distance: number): void {
-  if (!ctx && !Number.isFinite(distance)) return;
+/** A siren for each car `distances` m off: wailing, each quieter the farther it is; the rest fall silent. */
+export function sirens(distances: readonly number[]): void {
+  if (!ctx && distances.length === 0) return;
   const { c } = audio();
-  if (!siren) {
-    // A sawtooth, softened, whose pitch a triangle LFO sweeps between low and high.
+  while (sirenVoices.length < distances.length) {
+    // A sawtooth, softened, whose pitch a triangle LFO sweeps between low and high, at its own pace, from its own start.
     const tone = c.createOscillator(), lfo = c.createOscillator(), depth = c.createGain(), gain = c.createGain();
     tone.type = "sawtooth";
     tone.frequency.value = (SIREN.low + SIREN.high) / 2;
     lfo.type = "triangle";
-    lfo.frequency.value = 1 / SIREN.sweep;
+    lfo.frequency.value = 1 / (SIREN.sweep * (1 + SIREN.spread * (2 * Math.random() - 1)));
     depth.gain.value = (SIREN.high - SIREN.low) / 2;
     lfo.connect(depth).connect(tone.frequency);
     const soft = c.createBiquadFilter();
@@ -131,9 +136,11 @@ export function sirenAt(distance: number): void {
     gain.gain.value = 0;
     tone.connect(soft).connect(gain).connect(c.destination);
     tone.start();
-    lfo.start();
-    siren = { gain };
+    lfo.start(c.currentTime + Math.random() * SIREN.sweep);
+    sirenVoices.push(gain);
   }
-  const level = Number.isFinite(distance) ? SIREN.loudest / (1 + (distance / 40) ** 2) : 0;
-  siren.gain.gain.setTargetAtTime(level, c.currentTime, 0.1);
+  sirenVoices.forEach((gain, k) => {
+    const d = distances[k], level = d === undefined ? 0 : SIREN.loudest / (1 + (d / SIREN.half) ** 2);
+    gain.gain.setTargetAtTime(level, c.currentTime, 0.1);
+  });
 }
