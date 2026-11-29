@@ -83,6 +83,7 @@ Resources:
                   - !Sub arn:aws:s3:::${Bucket}/osm/*
                   - !Sub arn:aws:s3:::${Bucket}/dem/*
                   - !Sub arn:aws:s3:::${Bucket}/sea/*
+                  - !Sub arn:aws:s3:::${Bucket}/demographics/*
               # Built cells: read, and written on a miss.
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject]
