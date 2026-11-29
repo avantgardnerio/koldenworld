@@ -166,4 +166,16 @@ describe("people view", () => {
     expect(c.energy[c.broken.indexOf(1)]).toBe(500);
     expect(v.shoot([x! + 50, y! - 20, z! + 4], [x! + 50, y! + 10, z! + 4], 500)).toBe(-1);
   });
+
+  it("run over, everyone the car reaches breaks apart, thrown the way it goes", () => {
+    const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    v.instances(men, women);
+    const [x, y, z] = men.count ? men.data : women.data;
+    expect(v.runOver([x! + 10, y!, z!], 1, 0, 2.4, 0.9, 10, 4000)).toBe(0);  // 10 m off
+    expect(v.runOver([x! - 1, y!, z!], 1, 0, 2.4, 0.9, -5, 1000)).toBeGreaterThan(0);  // backing over them, westward
+    const i = c.broken.indexOf(1);
+    expect(c.energy[i]).toBe(1000);
+    expect(c.blowX[i]).toBeCloseTo(-1, 6);
+  });
 });

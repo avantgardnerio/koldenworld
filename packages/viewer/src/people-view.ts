@@ -33,7 +33,8 @@
 //   way for the one taking them farthest from what they run from (away).
 // - Struck (strike: a swung sign), a person breaks apart where they stand;
 //   their parts (parts) fly, land and lie as world's scatterPart has them;
-//   shot (shoot), the first one along the shot's line does.
+//   shot (shoot), the first one along the shot's line does; run over (runOver),
+//   whoever the car's front reaches does.
 
 import {
   AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
@@ -216,6 +217,26 @@ export class PeopleView implements SidewalkNet {
     const [bx, by] = [(m[0]! * dx + m[1]! * dy) / dl, (m[4]! * dx + m[5]! * dy) / dl], bl = Math.hypot(bx, by) || 1;
     breakPerson(this.people, first, energy, bx / bl, by / bl, (this.rng.next() * 2 ** 32) >>> 0);
     return hitT;
+  }
+
+  /**
+   * A car (its middle on the ground at `at`, facing (fx, fy) level and unit, half `hl` long and `hw` wide, view frame)
+   * going `speed` m/s (negative: backing up): everyone standing it reaches breaks apart, thrown the way it goes by a
+   * blow of `energy` J. How many it hit.
+   */
+  runOver(at: Vec3, fx: number, fy: number, hl: number, hw: number, speed: number, energy: number): number {
+    const c = this.people.c, { p } = this, [gx, gy] = [fx * Math.sign(speed), fy * Math.sign(speed)];
+    let hits = 0;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i]) continue;
+      this.place(i, p);
+      const [dx, dy, dz] = [p[0]! - at[0], p[1]! - at[1], p[2]! - at[2]];
+      if (Math.abs(dx * fx + dy * fy) > hl + RADIUS || Math.abs(-dx * fy + dy * fx) > hw + RADIUS || Math.abs(dz) > 1) continue;
+      const m = this.slots.get(c.cell[i]!)!.model, [bx, by] = [m[0]! * gx + m[1]! * gy, m[4]! * gx + m[5]! * gy], bl = Math.hypot(bx, by) || 1;
+      breakPerson(this.people, i, energy, bx / bl, by / bl, (this.rng.next() * 2 ** 32) >>> 0);
+      hits++;
+    }
+    return hits;
   }
 
   /**

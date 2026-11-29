@@ -33,7 +33,7 @@ import {
   AIRCRAFT_PALETTE, aircraftMeshes, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, CAR_MODEL_COUNT, enuFrame, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, SCATTER, type Buildings, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
 } from "@game/world";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
@@ -142,6 +142,11 @@ const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
  * run about `seconds` s.
  */
 const SCARED = { bolt: 25, near: 25, shot: 40, seconds: 12 };
+/**
+ * Running someone over: not under `slowest` m/s; they're thrown at `thrown` times the car's speed, so the blow is
+ * ½ · their mass · (thrown · speed)² (most of the car's own energy stays with it, driving on).
+ */
+const RUN_OVER = { slowest: 1.5, thrown: 1.2 };
 /** A swung sign's blow: ½ m v² of a 10 kg steel sign at 15 m/s (J); how near a person (m) it must come. */
 const SIGN_BLOW = { energy: 0.5 * 10 * 15 ** 2, reach: 0.35 };
 /** How many dropped signs lie about at most (the oldest goes). */
@@ -732,7 +737,19 @@ async function start(): Promise<void> {
       } else {
         carInstances.count.fill(0);
       }
-      if (drive) addCar(carInstances, playerModel, drive.pose(vf));
+      if (drive) {
+        const me = drive.pose(vf);
+        addCar(carInstances, playerModel, me);
+        // Running people over: whoever the car reaches, at more than a crawl, is thrown the way it goes.
+        const speed = drive.kmh / 3.6, fl = Math.hypot(me.fwd[0], me.fwd[1]) || 1;
+        if (Math.abs(speed) > RUN_OVER.slowest) {
+          const energy = 0.5 * SCATTER.mass * (RUN_OVER.thrown * speed) ** 2;
+          if (peopleView.runOver(me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy) > 0) {
+            thwack();
+            peopleView.scare(me.pos, SCARED.near, SCARED.seconds);
+          }
+        }
+      }
       const parked = foot?.carPose(vf);
       if (parked) addCar(carInstances, playerModel, parked);
       if (promo) {
