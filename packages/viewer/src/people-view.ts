@@ -302,14 +302,15 @@ export class PeopleView implements SidewalkNet {
   }
 
   /**
-   * Someone calm, standing and in sight, between `near` and `far` m from `at` (view frame), the nearest: they stop and
-   * wait `seconds` s. Their row; −1 if there's no one.
+   * Someone calm, standing and in sight, between `near` and `far` m from `at` (view frame), the nearest (a woman or a
+   * man, `woman`, if it's given): they stop and wait `seconds` s. Their row; −1 if there's no one.
    */
-  hail(at: Vec3, near: number, far: number, seconds: number): number {
+  hail(at: Vec3, near: number, far: number, seconds: number, woman?: boolean): number {
     const c = this.people.c, { p } = this;
     let best = -1, bd = far;
     for (let i = 0; i < this.people.count; i++) {
       if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i] || c.fear[i]! > 0) continue;
+      if (woman !== undefined && (c.body[i] === BODY.woman) !== woman) continue;
       this.place(i, p);
       const d = Math.hypot(p[0]! - at[0], p[1]! - at[1]);
       if (d > near && d < bd) [best, bd] = [i, d];

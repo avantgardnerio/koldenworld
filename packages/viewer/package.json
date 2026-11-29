@@ -6,8 +6,10 @@
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json"
   },
   "dependencies": {
+    "@game/sim": "*",
     "@game/world": "*",
-    "@game/sim": "*"
+    "@huggingface/transformers": "3.8.1",
+    "kokoro-js": "1.2.1"
   },
   "devDependencies": {
     "playwright": "^1.65.1",

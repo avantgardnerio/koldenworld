@@ -39,13 +39,14 @@ import {
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
 import { cratePose, doorway, yardContainers, type Yard } from "./yard.ts";
-import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
+import { forward, fromYawPitch, MIN_ALTITUDE, NEAR, up, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
-import { placeBubbles, say, type Anchor } from "./speech.ts";
+import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
+import { hear, warm } from "./voice.ts";
 import { Menu } from "./menu.ts";
 import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
@@ -194,6 +195,9 @@ const ARRIVED = 25;
  * job's deal is done `payBack` s after it's handed over.
  */
 const JOB = { every: [40, 90], near: 4, far: 25, wait: 40, reach: 1.8, meet: [250, 900], payBack: 20, at: 45, startMeet: 5000 } as const;
+/** What the pilot says (walked up to; handing it over), and the teller (held up; handing it over). */
+const PILOT = (j: Job) => [`you ${j.who}'s guy? over here`, "here. don't open it, don't lose it"] as const;
+const TELLER = ["okay! okay! don't shoot!", "that's all of it, just go!"] as const;
 /** What each kind of job asks for, as the phone puts it. */
 const JOB_WANTS: Record<JobKind, (j: Job) => string> = {
   cash: (j) => `$${j.ask}`, boost: () => "a stolen car", piece: () => "a pistol", heist: (j) => `$${j.ask.toLocaleString()} (the cut)`,
@@ -569,7 +573,12 @@ async function start(): Promise<void> {
   type YardAt = { lat: number; lon: number; h: number; u: [number, number]; seed: number };
   let errand: {
     job: Job; meet?: Place; said?: string; target?: Place; got: boolean; holding: number; yard?: YardAt; opened?: boolean; inBox?: number;
+    voice?: Voice; offer?: { meet: Place; said: string };  // a stranger's: their voice, and where they'll say to bring it
   } | undefined;
+  // A stranger's job, before they hail them: its lines being made (in their voice: a woman's or a man's, so they hail
+  // someone who is one), and where to bring it (picked now, so its line is made too); hailed once they're made, from
+  // between `near` and `far` m off.
+  let hailing: { job: Job; voice: Voice; offer: { meet: Place; said: string }; near: number; far: number; ready: boolean } | undefined;
   // A crate in their arms; crates in the vehicle they drive (or left parked).
   let crateInArms = false, cargo = 0;
   let lastJob: JobKind | undefined, rep = 0, hailIn = JOB.every[0], payBack: { in: number; job: Job } | undefined;
@@ -736,6 +745,7 @@ async function start(): Promise<void> {
         const next = port ? unloadJob(jobRng, done, name) : pickupJob(jobRng, done, name, false);
         errand = { job: next, meet, target: { name, lat: g.lat[i]!, lon: g.lon[i]! }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
         if (port) [errand.opened, errand.inBox] = [false, next.ask];
+        else for (const line of PILOT(next)) void prepare(line, { seed: seedOf(name) });  // the pilot's lines, made ahead
         destination = { ...errand.target!, job: true };
         route = undefined;
         say(next.contact, next.line);
@@ -747,6 +757,7 @@ async function start(): Promise<void> {
     if (!b) return false;
     const [lon, lat] = enuUnprojection(vf)(b.x, b.y), next = heistJob(jobRng, done, b.name);
     errand = { job: next, meet, target: { name: b.name, lat, lon }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
+    for (const line of TELLER) void prepare(line, { seed: seedOf("Teller") });  // made ahead
     destination = { ...errand.target!, job: true };
     route = undefined;
     say(next.contact, next.line);
@@ -809,7 +820,7 @@ async function start(): Promise<void> {
     if (!errand?.meet) return;
     const scene = pickupScene(viewFrame(camera));
     errand.got = true;
-    say("Pilot", "here. don't open it, don't lose it", scene && standing(scene.pilot));
+    say("Pilot", PILOT(errand.job)[1], scene && standing(scene.pilot), { seed: seedOf(errand.target?.name ?? "") });
     phone.notify("job", `the package · back to ${errand.meet.name}`);
     destination = { ...errand.meet, job: true };
     route = undefined;
@@ -846,22 +857,26 @@ async function start(): Promise<void> {
         const near = nearestPlace(mapCells, [me[0]!, me[1]!], JOB.startMeet), here = geo(vf, me);
         const [lon, lat] = near ? enuUnprojection(vf)(near.x, near.y) : [here.lon, here.lat];
         if (!bigJob(vf, me, offerJob(jobRng), { name: near?.name ?? "where you started", lat, lon }, jobStart)) return;
-      } else {
-        const i = peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], 0, 60, JOB.wait);
-        if (i < 0) return;
-        errand = { job: offerJob(jobRng, undefined, jobStart), got: false, holding: 0 };
-        say("Stranger", errand.job.line, person(i));
+      } else if (!offer(vf, me, offerJob(jobRng, undefined, jobStart), 0, 60)) {
+        return;
       }
       jobStart = undefined;
+      return;
+    }
+    if (!errand && hailing) {
+      // Their lines made: someone near hails them (none, the job's gone).
+      if (!hailing.ready || !foot) return;
+      const h = hailing, i = peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], h.near, h.far, JOB.wait, h.voice.woman);
+      hailing = undefined;
+      if (i < 0) return;
+      errand = { job: h.job, got: false, holding: 0, voice: h.voice, offer: h.offer };
+      say("Stranger", h.job.line, person(i), h.voice);
       return;
     }
     if (!errand) {
       if (!foot || jail || wanted.stars > 0 || !showPeople || (hailIn -= dt) > 0) return;
       hailIn = JOB.every[0] + (JOB.every[1] - JOB.every[0]) * jobRng.next();
-      const i = peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], JOB.near, JOB.far, JOB.wait);
-      if (i < 0) return;
-      errand = { job: offerJob(jobRng, lastJob), got: false, holding: 0 };
-      say("Stranger", errand.job.line, person(i));
+      offer(vf, me, offerJob(jobRng, lastJob), JOB.near, JOB.far);
       loadGateways();
       return;
     }
@@ -882,7 +897,7 @@ async function start(): Promise<void> {
     if (t && !errand.got && job.kind === "pickup") {
       // A pickup: the pilot waits by their plane; on foot, they call out (the package is theirs once they talk).
       const scene = pickupScene(vf);
-      if (scene && foot && Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!) < PICKUP_AT.hail) say("Pilot", `you ${job.who}'s guy? over here`, standing(scene.pilot));
+      if (scene && foot && Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!) < PICKUP_AT.hail) say("Pilot", PILOT(job)[0], standing(scene.pilot), { seed: seedOf(t.name) });
       return;
     }
     if (t && !errand.got) {
@@ -892,13 +907,13 @@ async function start(): Promise<void> {
         return;
       }
       errand.holding += dt;
-      say("Teller", "okay! okay! don't shoot!");
+      say("Teller", TELLER[0]);
       if (errand.holding < HEIST.seconds) return;
       const take = heistTake(jobRng, job);
       [errand.got, job.ask] = [true, heistCut(take)];
       inventory.money += take;
       phone.notify("vonmo", `+$${take.toLocaleString()} · the take`);
-      say("Teller", "that's all of it, just go!");
+      say("Teller", TELLER[1]);
       report(wanted, "robbery", HOLDUP.alarm);
       peopleView.scare([me[0]!, me[1]!, me[2] ?? 0], HOLDUP.scare, SCARED.seconds);
       destination = { ...errand.meet, job: true };
@@ -947,6 +962,20 @@ async function start(): Promise<void> {
     const meet = errand.meet;
     errand = undefined;
     if (!bigJob(vf, me, job, meet)) say(job.contact, job.kind === "cash" ? "good. you'll get it back when it's done" : "nice. pleasure doing business");
+  };
+  /**
+   * A stranger's job, to be offered (hailing): where they'll say to bring it (a business near; none, no job), their
+   * voice, and their lines being made. Whether there's one.
+   */
+  const offer = (vf: CellFrame, me: readonly number[], job: Job, near: number, far: number): boolean => {
+    const [lo, hi] = JOB.meet, b = placeAround(mapCells, [me[0]!, me[1]!], lo, hi, jobRng.next());
+    if (!b) return false;
+    const [lon, lat] = enuUnprojection(vf)(b.x, b.y), said = meetLine(jobRng, job, b.name);
+    const voice: Voice = { seed: (jobRng.next() * 2 ** 32) >>> 0, woman: jobRng.next() < 0.5 };
+    const h = { job, voice, offer: { meet: { name: b.name, lat, lon }, said }, near, far, ready: false };
+    hailing = h;
+    void Promise.all([prepare(job.line, voice), prepare(said, voice)]).then(() => (h.ready = true));
+    return true;
   };
   const speakerAt = new Float64Array(3);
   /** Where a speaker is, for their bubble: person i (followed as they walk on), or someone standing still at p (view frame). */
@@ -1698,6 +1727,7 @@ async function start(): Promise<void> {
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
+    hear(local.pos, forward(local), up(local));
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
@@ -1784,18 +1814,15 @@ async function start(): Promise<void> {
       }
       if (input.fire && within?.stranger !== undefined && errand) {
         // Talking to them: the job taken, and where to bring it.
-        const me = foot.pose(viewFrame(camera)).pos, [lo, hi] = JOB.meet;
-        const b = placeAround(mapCells, [me[0], me[1]], lo, hi, jobRng.next());
-        if (b) {
-          const [lon, lat] = enuUnprojection(viewFrame(camera))(b.x, b.y);
-          errand.meet = { name: b.name, lat, lon };
+        const o = errand.offer;
+        if (o) {
+          errand.meet = o.meet;
           destination = { ...errand.meet, job: true };
           route = undefined;
-          errand.said = meetLine(jobRng, errand.job, b.name);
-          say("Stranger", errand.said, person(within.stranger));
-          phone.notify("job", `${JOB_WANTS[errand.job.kind](errand.job)} to ${b.name}`);
+          errand.said = o.said;
+          say("Stranger", o.said, person(within.stranger), errand.voice);
+          phone.notify("job", `${JOB_WANTS[errand.job.kind](errand.job)} to ${o.meet.name}`);
         } else {
-          say("Stranger", "never mind, forget it", person(within.stranger));
           errand = undefined;
         }
         peopleView.release(within.stranger);
@@ -1994,6 +2021,7 @@ async function start(): Promise<void> {
 
   render();
   if (gl.getError() !== gl.NO_ERROR) throw new Error("WebGL error during the first frame");
+  warm();  // the voices' model, downloading (or from the browser's cache) while the world loads
 
   status.pixel = (x: number, y: number) => {
     render();  // read before the browser clears the drawing buffer

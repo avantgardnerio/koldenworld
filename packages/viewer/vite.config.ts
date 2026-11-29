@@ -13,6 +13,7 @@ const cellgenServer = process.env.CELLGEN_SERVER ?? "http://127.0.0.1:5175";
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: process.env.VIEWER_DATA ?? false,
+  worker: { format: "es" },  // the voices' worker (voice-worker.ts) imports, and splits into chunks
   server: {
     port: 5173,
     proxy: cellgenServer ? {

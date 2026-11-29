@@ -20,6 +20,15 @@ const SHOT = {
   whoosh: { gain: 0.16, bright: 1200, ring: 0.12, thump: 60 },
 } as const;
 
+// Sounds that don't follow a click (a voice, made in a worker) play only once the context is running: so it's started,
+// or resumed, on their first key or click.
+for (const event of ["pointerdown", "keydown"]) {
+  window.addEventListener(event, () => void audio().c.resume(), { capture: true });
+}
+
+/** The audio context (started on first use), for sounds made elsewhere (voice.ts). */
+export const audioContext = (): AudioContext => audio().c;
+
 /** The audio context, and the shared buffer of white noise. */
 function audio(): { c: AudioContext; noise: AudioBuffer } {
   ctx ??= new AudioContext();

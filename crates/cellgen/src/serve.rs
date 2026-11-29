@@ -76,7 +76,7 @@ pub fn serve(
         let mut router = Router::new()
             .route("/ground/{token}/{table}", get(table))
             .route("/aircraft", get(air_traffic))
-            .route("/world/{file}", get(world))
+            .route("/world/{*file}", get(world))
             .route("/auth/{step}", get(sign_in))
             .route("/auth/google/callback", get(callback))
             .with_state(app);
@@ -87,7 +87,7 @@ pub fn serve(
         let router = router.layer(axum::middleware::from_fn(log));
         let listener = tokio::net::TcpListener::bind((host, port)).await?;
         println!(
-            "on http://{host}:{port}/: /ground/<token>/{{{}}}, /aircraft, /world/<table>",
+            "on http://{host}:{port}/: /ground/<token>/{{{}}}, /aircraft, /world/<table>, /world/kokoro/…",
             TABLES.join(",")
         );
         axum::serve(listener, router).await
@@ -203,7 +203,8 @@ async fn air_traffic(
     }
 }
 
-/// A world table (gateways.rs), from S3 as stored (gzipped): in prod CloudFront reads it from the bucket itself.
+/// A world table (gateways.rs), from S3 as stored (gzipped), or a voice file (the speech model, deploy/voices.sh) as
+/// it is: in prod CloudFront reads them from the bucket itself.
 async fn world(
     State(app): State<Arc<App>>,
     Path(file): Path<String>,
@@ -212,10 +213,19 @@ async fn world(
     if let Some(refusal) = refused(&app, &headers) {
         return refusal;
     }
-    if file != crate::gateways::file_name() {
+    let voice = file.starts_with("kokoro/") && !file.split('/').any(|p| p.is_empty() || p == "..");
+    if file != crate::gateways::file_name() && !voice {
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
     }
     match s3::get(&format!("{}/{file}", crate::gateways::world())).await {
+        Ok(Some(bytes)) if voice => (
+            [
+                (header::CONTENT_TYPE, voice_type(&file)),
+                (header::CACHE_CONTROL, CACHE_CONTROL),
+            ],
+            bytes,
+        )
+            .into_response(),
         Ok(Some(bytes)) => (
             [
                 (header::CONTENT_TYPE, ARROW),
@@ -232,6 +242,16 @@ async fn world(
         )
             .into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, format!("{e}\n")).into_response(),
+    }
+}
+
+/// A voice file's media type, by its extension (as deploy/voices.sh stores them).
+fn voice_type(file: &str) -> &'static str {
+    match file.rsplit('.').next() {
+        Some("json") => "application/json",
+        Some("wasm") => "application/wasm",
+        Some("mjs") => "text/javascript",
+        _ => "application/octet-stream",
     }
 }
 

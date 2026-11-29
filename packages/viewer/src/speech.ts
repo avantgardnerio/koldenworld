@@ -4,28 +4,43 @@
 // bubble over their head, facing the camera and over everything (an HTML
 // overlay, placed each frame by placeBubbles); off behind the camera, or
 // said by no one there (a teller, a contact, the police), it's a subtitle.
-// Speech synthesis will voice them here too: the line, and who says it
-// (their voice), are all it needs. The same line from the same voice isn't
-// said again within REPEAT s.
+// Each is spoken too (voice.ts), in the speaker's voice (`voice`: a seed,
+// and their gender if it's known; else by who they are), from where they
+// stand. The same line from the same voice isn't said again within REPEAT s.
 
-/** s a line shows; s before the same line is said again. */
+import { prepare as make, speak, voiceFor, type Anchor } from "./voice.ts";
+
+export type { Anchor };
+
+/** s a line shows at least (spoken, as long as its voice and a beat); s before the same line is said again. */
 const SHOW = 3, REPEAT = 6;
 /** m above their feet the bubble's tail points at (over their head); px kept clear of the window's edges; px its tail. */
 const OVER = 2.15, MARGIN = 12, TAIL = 16;
-
-/** Where the speaker stands now (their feet, view frame), or undefined: gone. */
-export type Anchor = () => ArrayLike<number> | undefined;
 
 const said = new Map<string, number>();  // who + line → when (performance.now() ms)
 const bubbles = new Map<string, { el: HTMLElement; at: Anchor; hide: number }>();  // by who
 let el: HTMLElement | undefined, hide = 0;
 
-/** `who` says `line`; standing at `at` (a bubble over them), or not there (a subtitle). */
-export function say(who: string, line: string, at?: Anchor): void {
+/** Who's speaking, for their voice: a seed, and whether they're a woman (undefined: either). */
+export interface Voice { seed: number; woman?: boolean }
+
+/**
+ * `who` says `line` in `voice`; standing at `at` (a bubble over them), or not there (a subtitle): its words shown as its
+ * voice starts.
+ */
+export function say(who: string, line: string, at?: Anchor, voice: Voice = { seed: seedOf(who) }): void {
   const key = `${who}\n${line}`, now = performance.now();
   if (now - (said.get(key) ?? -Infinity) < REPEAT * 1000) return;
   said.set(key, now);
-  if (at) return bubble(who, line, at);
+  speak(who, line, voiceFor(voice.seed, voice.woman), at, (seconds = 0) => show(who, line, at, Math.max(SHOW, seconds + 0.5)));
+}
+
+/** `line` in `voice`, made ahead (so it's said at once), and when it's made. */
+export const prepare = (line: string, voice: Voice): Promise<void> => make(line, voiceFor(voice.seed, voice.woman));
+
+/** A line's words, for `seconds` s: a bubble over `at`, or a subtitle. */
+function show(who: string, line: string, at: Anchor | undefined, seconds: number): void {
+  if (at) return bubble(who, line, at, seconds);
   if (!el) {
     el = document.createElement("div");
     el.id = "subtitle";
@@ -36,7 +51,7 @@ export function say(who: string, line: string, at?: Anchor): void {
   el.append(line);
   el.hidden = false;
   clearTimeout(hide);
-  hide = window.setTimeout(() => (el!.hidden = true), SHOW * 1000);
+  hide = window.setTimeout(() => (el!.hidden = true), seconds * 1000);
 }
 
 /**
@@ -63,8 +78,8 @@ export function placeBubbles(view: ArrayLike<number>, width: number, height: num
   }
 }
 
-/** A bubble for `who` (theirs replaced, if they're still talking), for SHOW s. */
-function bubble(who: string, line: string, at: Anchor): void {
+/** A bubble for `who` (theirs replaced, if they're still talking), for `seconds` s. */
+function bubble(who: string, line: string, at: Anchor, seconds: number): void {
   let b = bubbles.get(who);
   if (!b) {
     const el = document.createElement("div");
@@ -80,5 +95,12 @@ function bubble(who: string, line: string, at: Anchor): void {
   b.hide = window.setTimeout(() => {
     b.el.remove();
     bubbles.delete(who);
-  }, SHOW * 1000);
+  }, seconds * 1000);
+}
+
+/** A seed from a name (a voice for whoever has it). */
+export function seedOf(name: string): number {
+  let h = 0;
+  for (const ch of name) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+  return h;
 }
