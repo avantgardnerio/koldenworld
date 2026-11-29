@@ -7,6 +7,10 @@ export {
   suppressed,
   type Caliber, type Good, type Gun, type Inventory, type ItemKind,
 } from "./inventory.ts";
+export {
+  BAD, BARKS, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, offerJob, PAY, payout, RANK,
+  type Have, type Job, type JobKind,
+} from "./missions.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";
 export {

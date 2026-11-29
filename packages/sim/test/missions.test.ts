@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { canDeliver, expand, HEIST, heistCut, heistJob, heistTake, JOB_KINDS, meetLine, NEXT, offerJob, PAY, payout, Rng, type JobKind } from "../src/index.ts";
+
+describe("missions", () => {
+  it("barks every slot filled, the amount in a cash job's", () => {
+    const rng = new Rng(1);
+    for (let k = 0; k < 200; k++) {
+      const job = offerJob(rng);
+      expect(job.line).not.toMatch(/[{}]/);
+      if (job.kind === "cash") {
+        expect(job.line).toContain(`$${job.ask}`);
+        expect(job.pay).toBeGreaterThanOrEqual(PAY.cash[0] * job.ask - 10);
+      } else {
+        expect(job.pay).toBeGreaterThanOrEqual(PAY[job.kind][0]);
+      }
+    }
+    expect(meetLine(rng, offerJob(rng), "Loo's Fine Fish")).toContain("Loo's Fine Fish");
+    expect(expand(rng, "{nope} {when}")).toMatch(/^\{nope\} \w/);
+  });
+
+  it("draws the next kind by the Markov odds on the last", () => {
+    const rng = new Rng(2), n = 20_000, after: Record<JobKind, number> = { cash: 0, boost: 0, piece: 0, heist: 0 };
+    for (let k = 0; k < n; k++) after[offerJob(rng, "boost").kind]++;
+    for (const kind of JOB_KINDS) expect(after[kind] / n).toBeCloseTo(NEXT.boost[kind], 1);
+  });
+
+  it("takes only what was asked; a cash job's deal sometimes goes bad", () => {
+    const none = { money: 0, pistol: false, stolenCar: false };
+    const cash = { kind: "cash" as const, tier: 1, who: "Lou", contact: "Silva", line: "", ask: 200, pay: 400 };
+    expect(canDeliver(cash, none)).toBe(false);
+    expect(canDeliver(cash, { ...none, money: 200 })).toBe(true);
+    expect(canDeliver({ ...cash, kind: "boost" }, { ...none, money: 1e6 })).toBe(false);
+    expect(canDeliver({ ...cash, kind: "boost" }, { ...none, stolenCar: true })).toBe(true);
+    expect(canDeliver({ ...cash, kind: "piece" }, { ...none, pistol: true })).toBe(true);
+    const rng = new Rng(3), paid = Array.from({ length: 1000 }, () => payout(rng, cash));
+    const bad = paid.filter((p) => p === 0).length;
+    expect(bad).toBeGreaterThan(100);
+    expect(bad).toBeLessThan(300);
+    expect(payout(rng, { ...cash, kind: "piece" })).toBe(400);
+  });
+
+  it("done, the contact passes them on to a heist, a tier up, bigger each time; the cut owed once held up", () => {
+    const rng = new Rng(4), done = offerJob(rng), heist = heistJob(rng, done, "First Bank");
+    expect(heist).toMatchObject({ kind: "heist", tier: 2, who: done.contact, contact: done.contact });
+    expect(heist.line).toContain(done.who);
+    expect(heist.line).toContain("First Bank");
+    expect(heist.pay).toBeGreaterThanOrEqual(HEIST.take[0]);
+    const next = heistJob(rng, heist, "Second Bank");
+    expect(next.tier).toBe(3);
+    expect(heistJob(new Rng(5), next, "x").pay).toBeGreaterThan(heistJob(new Rng(5), heist, "x").pay);
+    const take = heistTake(rng, heist);
+    expect(take).toBeGreaterThanOrEqual(heist.pay);
+    heist.ask = heistCut(take);
+    expect(heist.ask).toBeCloseTo(HEIST.cut * take, -2);
+    const none = { money: 1e6, pistol: true, stolenCar: true };
+    expect(canDeliver(heist, none)).toBe(false);  // not held up yet
+    expect(canDeliver(heist, { ...none, robbed: true })).toBe(true);
+    expect(canDeliver(heist, { ...none, money: 0, robbed: true })).toBe(false);
+    expect(payout(rng, heist)).toBe(0);
+  });
+});

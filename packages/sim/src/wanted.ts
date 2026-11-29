@@ -16,6 +16,7 @@ export const CRIMES = {
   armedCarjack: 3,  // a car taken at gunpoint
   assault: 3,       // someone struck with a sign
   hitAndRun: 3,     // someone run over
+  robbery: 4,       // a bank (or a store) held up at gunpoint
   shooting: 4,      // someone shot
   menacing: 4,      // a gun aimed at the police
   copAttack: 5,     // a police officer attacked

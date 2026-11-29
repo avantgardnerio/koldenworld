@@ -96,6 +96,7 @@ export function placeVehicle(x: number, y: number, heading: number, world: Vehic
 
 /** Advances a car by dt seconds (in substeps of at most MAX_STEP). */
 export function stepVehicle(v: Vehicle, input: DriveInput, dt: number, world: VehicleWorld): void {
+  if (!(dt > 0)) return;  // no time, no step (a redraw while paused: its speeds are per second, over dt)
   const n = Math.max(1, Math.ceil(dt / MAX_STEP));
   for (let k = 0; k < n; k++) substep(v, input, dt / n, world);
 }

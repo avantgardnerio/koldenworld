@@ -23,6 +23,9 @@
 // weigh more (the net's away), and once the fear is spent they walk at their
 // own pace again.
 //
+// Someone waiting (for the player: they've a job for them) stands still for
+// `wait` s.
+//
 // Someone broken by a blow (breakPerson) lies in pieces where they stood:
 // they don't walk; `since` counts the s since. The blow is kept (its energy,
 // its direction in their cell's frame, a seed): enough for the viewer to work
@@ -80,6 +83,7 @@ export const PERSON = {
   blowX: Float32Array,
   blowY: Float32Array,
   seed: Uint32Array,
+  wait: Float32Array,   // s left standing still (waiting for the player); 0: walking
 } as const;
 export type People = Table<typeof PERSON>;
 export const createPeople = (capacity = 1024): People => new Table(PERSON, capacity);
@@ -134,7 +138,7 @@ export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rn
 /** Breaks person i apart by a blow of `energy` J along (bx, by) (unit, their cell's frame); `seed` draws the pieces. */
 export function breakPerson(people: People, i: number, energy: number, bx: number, by: number, seed: number): void {
   const c = people.c;
-  [c.broken[i], c.since[i], c.energy[i], c.blowX[i], c.blowY[i], c.seed[i], c.fear[i]] = [1, 0, energy, bx, by, seed, 0];
+  [c.broken[i], c.since[i], c.energy[i], c.blowX[i], c.blowY[i], c.seed[i], c.fear[i], c.wait[i]] = [1, 0, energy, bx, by, seed, 0, 0];
 }
 
 /** Removes everyone on, crossing or heading for a cell that fails the test (cells left behind). */
@@ -151,11 +155,12 @@ const ways: number[] = [];
 
 export function stepPeople(people: People, net: SidewalkNet, dt: number, rng: Rng): void {
   // Batch: distance, and the phase with it.
-  const { s, end, speed, phase, fear, broken, since } = people.c;
+  const { s, end, speed, phase, fear, broken, since, wait } = people.c;
   const n = people.count, turn = (2 * Math.PI) / WALK.stride;
   for (let i = 0; i < n; i++) {
     since[i]! += dt;
-    const d = broken[i] ? 0 : (fear[i]! > 0 ? FLEE.speed : speed[i]!) * dt;
+    const d = broken[i] || wait[i]! > 0 ? 0 : (fear[i]! > 0 ? FLEE.speed : speed[i]!) * dt;
+    wait[i] = Math.max(0, wait[i]! - dt);
     s[i]! += d;
     phase[i] = (phase[i]! + d * turn) % (2 * Math.PI);
     fear[i] = Math.max(0, fear[i]! - dt);

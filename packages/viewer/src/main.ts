@@ -6,7 +6,9 @@
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
-//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo.
+//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
+//   job=cash|boost|piece: someone near hails them with that job at once (on foot); job=heist: a heist from the start (its
+//   meet the nearest place, its target a bank near).
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -43,7 +45,7 @@ import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { say } from "./speech.ts";
 import { Menu } from "./menu.ts";
-import { GUN_KINDS, searchBusinesses } from "./business-search.ts";
+import { GUN_KINDS, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
@@ -53,8 +55,9 @@ import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
-  BODY, buy, calling, COOL, createInventory, CRIMES, createWanted, give, GUN_GOODS, heldGun, ITEMS, lootCar, owned, report, SEDAN, stepWanted, suppressed,
-  type Crime, type Good,
+  BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
+  heldGun, ITEMS, lootCar, meetLine, offerJob, owned, payout, report, Rng, SEDAN, stepWanted, suppressed,
+  type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
 import { glassBreak, gunshot, sirens, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, PART_COUNT, partMids } from "./parts-layer.ts";
@@ -183,6 +186,24 @@ const HOSPITALS = new Set(["hospital", "clinic"]);
 const SEEN = 40;
 /** m from a destination they've arrived. */
 const ARRIVED = 25;
+/**
+ * Jobs (tier 1): someone hails them every `every` s or so (on foot, not wanted), from between `near` and `far` m off,
+ * and waits `wait` s for them; talked to (within `reach` m), they name a business `meet` m off to bring it to. A cash
+ * job's deal is done `payBack` s after it's handed over.
+ */
+const JOB = { every: [40, 90], near: 4, far: 25, wait: 40, reach: 1.8, meet: [250, 900], payBack: 20, at: 45 } as const;
+/** What each kind of job asks for, as the phone puts it. */
+const JOB_WANTS: Record<JobKind, (j: Job) => string> = {
+  cash: (j) => `$${j.ask}`, boost: () => "a stolen car", piece: () => "a pistol", heist: (j) => `$${j.ask.toLocaleString()} (the cut)`,
+};
+/**
+ * Holding a place up: within `reach` m of it; the kinds held up (banks first: the first kind with one `target` m off);
+ * s till the alarm's call gets through; m around that everyone runs.
+ */
+const HOLDUP = {
+  reach: 35, target: [300, 3000], alarm: 8, scare: 40,
+  kinds: [new Set(["bank"]), new Set(["jewelry", "pawnbroker", "bureau_de_change", "money_transfer"]), new Set(["convenience", "supermarket"])],
+} as const;
 /** m: how far a car can be held at gunpoint. */
 const GUNPOINT_RANGE = 25;
 /** m from their feet to a thing's foot within which they can do something to it (a click). */
@@ -210,6 +231,7 @@ const showPeople = params.get("people") !== "0";
 const armed = params.get("armed") === "1";
 /** cash=<n>: they start with $n on Vonmo (testing what stores sell). */
 const cash = Math.max(0, Math.round(Number(params.get("cash") ?? 0)) || 0);
+const jobParam = params.get("job"), JOB_START = (["cash", "boost", "piece", "heist"] as const).find((k) => k === jobParam);
 const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
@@ -495,7 +517,7 @@ async function start(): Promise<void> {
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
-  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] } } | undefined;
+  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
   /** Puts down the sign they carry, at their feet, lying the way they face. */
@@ -513,6 +535,15 @@ async function start(): Promise<void> {
   const inventory = createInventory();
   if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, 3 * ITEMS[k].gun!.magazine);
   inventory.money = cash;
+  // Jobs: the one offered or taken (where to meet, once they've talked), the last kind done, their rep; a cash job's
+  // pay-back on its way (s till it comes). Whether the car they drive is a stolen one.
+  const jobRng = new Rng((Math.random() * 2 ** 32) >>> 0);
+  // A heist's place to hold up, whether it's done, and s held up so far.
+  type Place = { name: string; lat: number; lon: number };
+  let errand: { job: Job; meet?: Place; said?: string; target?: Place; robbed: boolean; holding: number } | undefined;
+  let lastJob: JobKind | undefined, rep = 0, hailIn = JOB.every[0], payBack: { in: number; job: Job } | undefined;
+  let stolen = false;
+  let jobStart = JOB_START, jobStartIn = 0;  // job=: straight into one, once they're on foot (looked for each s)
   // The menu (Esc; M at its search): it finds businesses near them, in the loaded cells; one picked, the phone takes
   // them there.
   let destination: { name: string; lat: number; lon: number } | undefined;
@@ -531,6 +562,14 @@ async function start(): Promise<void> {
     },
     address: () => openAddress(),
     stats: (on) => document.body.classList.toggle("stats", on),
+    job: () => errand && `“${errand.job.line}”${errand.said ? ` “${errand.said}”` : ""}`,
+    dropJob: () => {
+      if (errand?.meet && destination?.name === errand.meet.name) destination = route = undefined;
+      errand = undefined;
+      peopleView.releaseAll();
+      showJob();
+    },
+    closed: () => wake(),
   });
   // A store's counter: buying, from their Vonmo balance, into their backpack.
   const shop = new Shop({
@@ -541,7 +580,10 @@ async function start(): Promise<void> {
       phone.notify("vonmo", `−$${good.price.toLocaleString()} · ${good.name}`);
       return true;
     },
-    done: () => canvas.requestPointerLock?.()?.catch?.(() => {}),
+    done: () => {
+      wake();
+      canvas.requestPointerLock?.()?.catch?.(() => {});
+    },
   });
   // The phone (always), and the cells its map draws from (those ready, each frame).
   const phone = new Phone(document.body);
@@ -572,6 +614,167 @@ async function start(): Promise<void> {
     report(wanted, what, delay, victim);
     if (what === "hitAndRun") hitAndRun = true;
   };
+
+  /**
+   * Jobs, each frame: someone hailing them with one, now and then (on foot, not wanted, none on); the offer gone once
+   * they've walked off; at the meet, with what was asked, it's handed over and they're paid (a cash job, later).
+   */
+  const jobs = (dt: number, vf: CellFrame, me: readonly number[]) => {
+    jobStep(dt, vf, me);
+    showJob(vf, me);
+  };
+  /** m (level) from them to a place, and that as the card says it. */
+  const away = (vf: CellFrame, me: readonly number[], p: { lat: number; lon: number }) => {
+    const at = ecefToLocal(vf, geodeticToEcef({ lat: p.lat, lon: p.lon, h: 0 })), far = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
+    return { far, km: far < 1000 ? `${Math.round(far / 10) * 10} m` : `${(far / 1000).toFixed(1)} km` };
+  };
+  const have = (): Have => ({ money: inventory.money, pistol: inventory.items.includes("pistol"), stolenCar: !!drive && stolen, robbed: errand?.robbed });
+  // The job card, top middle, while there's a job: what they said, and what's left to do.
+  const jobCard = document.querySelector<HTMLElement>("#job")!, jobSaid = jobCard.querySelector<HTMLElement>(".said")!;
+  const jobTodo = jobCard.querySelector<HTMLElement>(".todo")!;
+  let jobShown = "";
+  const showJob = (vf?: CellFrame, me?: readonly number[]) => {
+    let said = "", todo = "";
+    if (errand) {
+      const j = errand.job, m = errand.meet, t = errand.target;
+      said = `“${j.line}”${errand.said ? ` “${errand.said}”` : ""}`;
+      if (!m) todo = "Walk up to them and click to talk";
+      else if (!vf || !me) todo = `${JOB_WANTS[j.kind](j)} to ${m.name}`;
+      else if (t && !errand.robbed) {
+        // A heist, to do.
+        const { far, km } = away(vf, me, t);
+        todo = far > HOLDUP.reach ? `Hold up ${t.name} at gunpoint · ${km}`
+          : !foot || !heldGun(inventory) ? "Go in on foot, gun in hand"
+          : errand.holding > 0 ? `Holding them up… ${Math.ceil(HEIST.seconds - errand.holding)} s` : "Aim your gun to hold them up";
+      } else if (t && wanted.stars > 0) {
+        todo = `Lose the police (${"★".repeat(wanted.stars)}), then back to ${m.name}`;
+      } else {
+        const { far, km } = away(vf, me, m);
+        todo = far < JOB.at
+          ? (canDeliver(j, have()) ? "Handing it over…" : `You're here, but without ${JOB_WANTS[j.kind](j)}${j.kind === "boost" ? " (a carjacked one, and in it)" : ""}`)
+          : `Bring ${JOB_WANTS[j.kind](j)} to ${m.name} · ${km}`;
+      }
+    }
+    const shown = `${said}\n${todo}`;
+    if (shown === jobShown) return;
+    jobShown = shown;
+    jobCard.hidden = !errand;
+    jobSaid.textContent = said;
+    jobTodo.textContent = todo;
+  };
+  const jobStep = (dt: number, vf: CellFrame, me: readonly number[]) => {
+    if (payBack && (payBack.in -= dt) <= 0) {
+      const paid = payout(jobRng, payBack.job);
+      if (paid > 0) {
+        inventory.money += paid;
+        phone.notify("vonmo", `+$${paid.toLocaleString()} · the deal went down`);
+      } else {
+        phone.notify("text", "deal went bad. your money's gone, sorry");
+      }
+      payBack = undefined;
+    }
+    if (!errand && jobStart && foot && (jobStartIn -= dt) <= 0) {
+      jobStartIn = 1;
+      // Straight into a job (job=): hailed with it, or (a heist) given one, once there's somewhere to do it.
+      if (jobStart === "heist") {
+        const near = placeAround(mapCells, [me[0]!, me[1]!], 0, 400, 0), [lo, hi] = HOLDUP.target;
+        const b = near && placeAround(mapCells, [me[0]!, me[1]!], lo, hi, jobRng.next(), HOLDUP.kinds);
+        if (!near || !b) return;
+        const meetAt = enuUnprojection(vf)(near.x, near.y), at = enuUnprojection(vf)(b.x, b.y), job = heistJob(jobRng, offerJob(jobRng), b.name);
+        const meet = { name: near.name, lat: meetAt[1], lon: meetAt[0] };
+        errand = { job, meet, target: { name: b.name, lat: at[1], lon: at[0] }, said: meetLine(jobRng, job, meet.name), robbed: false, holding: 0 };
+        destination = { ...errand.target! };
+        say(job.contact, job.line);
+      } else {
+        if (!peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], 0, 60, JOB.wait, hailAt)) return;
+        errand = { job: offerJob(jobRng, undefined, jobStart), robbed: false, holding: 0 };
+        say("Stranger", errand.job.line);
+      }
+      jobStart = undefined;
+      return;
+    }
+    if (!errand) {
+      if (!foot || jail || wanted.stars > 0 || !showPeople || (hailIn -= dt) > 0) return;
+      hailIn = JOB.every[0] + (JOB.every[1] - JOB.every[0]) * jobRng.next();
+      if (!peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], JOB.near, JOB.far, JOB.wait, hailAt)) return;
+      errand = { job: offerJob(jobRng, lastJob), robbed: false, holding: 0 };
+      say("Stranger", errand.job.line);
+      return;
+    }
+    if (!errand.meet) {
+      if (!peopleView.anyWaiting) errand = undefined;  // they gave up on them, walked on (or were hurt)
+      return;
+    }
+    const job = errand.job, t = errand.target;
+    if (t && !errand.robbed) {
+      // A heist: on foot there, a gun aimed, held a few seconds; the take is theirs, the alarm goes off, everyone runs.
+      if (away(vf, me, t).far > HOLDUP.reach || !foot?.aiming || !heldGun(inventory)) {
+        errand.holding = 0;
+        return;
+      }
+      errand.holding += dt;
+      say("Teller", "okay! okay! don't shoot!");
+      if (errand.holding < HEIST.seconds) return;
+      const take = heistTake(jobRng, job);
+      [errand.robbed, job.ask] = [true, heistCut(take)];
+      inventory.money += take;
+      phone.notify("vonmo", `+$${take.toLocaleString()} · the take`);
+      say("Teller", "that's all of it, just go!");
+      report(wanted, "robbery", HOLDUP.alarm);
+      peopleView.scare([me[0]!, me[1]!, me[2] ?? 0], HOLDUP.scare, SCARED.seconds);
+      destination = { ...errand.meet };
+      route = undefined;
+      return;
+    }
+    if (away(vf, me, errand.meet).far > JOB.at) return;
+    if (t && wanted.stars > 0) {
+      say(job.contact, "you brought the cops here? lose them first");
+      return;
+    }
+    if (!canDeliver(job, have())) {
+      say(job.contact, job.kind === "boost" ? "where's the car?" : job.kind === "piece" ? "you got the piece?" : `you got the $${job.ask}?`);
+      return;
+    }
+    // Handed over.
+    if (job.kind === "cash") {
+      inventory.money -= job.ask;
+      payBack = { in: JOB.payBack, job };
+      phone.notify("vonmo", `−$${job.ask} · for the deal`);
+    } else if (job.kind === "heist") {
+      inventory.money -= job.ask;
+      phone.notify("vonmo", `−$${job.ask.toLocaleString()} · ${job.contact}'s cut`);
+    } else {
+      if (job.kind === "boost" && drive) {
+        // Out of the car, on foot beside it; it's theirs now (gone).
+        const car = drive.parked();
+        foot = onFoot(new OnFoot(car.lat, car.lon, car.heading, loaded));
+        drive = undefined;
+        stolen = false;
+      } else {
+        drop(inventory, inventory.items.indexOf("pistol"));
+      }
+      inventory.money += job.pay;
+      phone.notify("vonmo", `+$${job.pay.toLocaleString()} · for ${JOB_WANTS[job.kind](job)}`);
+    }
+    if (destination?.name === errand.meet.name) destination = route = undefined;
+    lastJob = job.kind;
+    rep++;
+    // Done well: the next one, bigger, from them (a place to hold up, near); none near, they'll be in touch.
+    const meet = errand.meet, [lo, hi] = HOLDUP.target;
+    const b = placeAround(mapCells, [me[0]!, me[1]!], lo, hi, jobRng.next(), HOLDUP.kinds);
+    errand = undefined;
+    if (!b) {
+      say(job.contact, job.kind === "cash" ? "good. you'll get it back when it's done" : "nice. pleasure doing business");
+      return;
+    }
+    const [lon, lat] = enuUnprojection(vf)(b.x, b.y), next = heistJob(jobRng, job, b.name);
+    errand = { job: next, meet, target: { name: b.name, lat, lon }, said: meetLine(jobRng, next, meet.name), robbed: false, holding: 0 };
+    destination = { ...errand.target! };
+    route = undefined;
+    say(job.contact, next.line);
+    phone.notify("job", `hold up ${b.name}`);
+  };
+  const hailAt = new Float64Array(3);
 
   // The police: units after them while they're wanted (more, the more stars), from the patrols near, else the nearest
   // station; where they were last known (where a report put them, or a unit saw them) is where they make for. Seeing
@@ -979,6 +1182,11 @@ async function start(): Promise<void> {
         }
       }
     }
+    // Someone with a job for them, waiting.
+    if (walker && foot && !foot.aiming && !within && errand && !errand.meet) {
+      const i = peopleView.waiting(walker, JOB.reach);
+      if (i >= 0) within = { sign: -1, action: ACTIONS.stranger[0], stranger: i };
+    }
     if (walker && foot?.holding === "hands" && !foot.carrying && !within) {
       for (const g of visible) {
         const s = g.streetSigns;
@@ -1250,6 +1458,7 @@ async function start(): Promise<void> {
         destination = dest = line = route = undefined;
       }
     }
+    jobs(dt, vf, player);
     // Wanted: reports getting through; the stars cooling off, unless the police see them. The units after them wail,
     // each its own siren.
     stepWanted(wanted, dt, policeSeen);
@@ -1277,7 +1486,25 @@ async function start(): Promise<void> {
   let last = 0;
   let fps = 0;    // smoothed while running; kept when idle
   let cpuMs = 0;  // last frame's CPU time: culling, matrices and draw submission (not GPU time)
+  // A frame, kept going: an error in one is shown (top left, and in the console) and the next comes anyway, rather than
+  // the game freezing (with `running` left on, nothing would wake it).
+  const errorLine = document.querySelector<HTMLElement>("#error")!;
+  let lastError = "";
   const frame = (now: number) => {
+    try {
+      step(now);
+    } catch (err) {
+      const text = err instanceof Error ? `${err.message} · ${err.stack?.split("\n")[1]?.trim() ?? ""}` : String(err);
+      if (text !== lastError) {
+        console.error("frame:", err);
+        errorLine.textContent = lastError = text;
+        errorLine.hidden = false;
+      }
+      nextFrame();
+    }
+  };
+  const step = (now: number) => {
+    frameAt = performance.now();
     const raw = (now - last) / 1000;
     const dt = Math.min(MAX_DT, raw);
     last = now;
@@ -1297,7 +1524,7 @@ async function start(): Promise<void> {
       drive.step({ throttle: clamp(pedal + input.move[1]), steer: clamp(wheel + input.move[0]), handbrake: input.move[2] > 0 }, dt);
       camera = drive.camera();
       render(dt);
-      requestAnimationFrame(frame);
+      nextFrame();
       return;
     }
     if (dead) {
@@ -1306,7 +1533,7 @@ async function start(): Promise<void> {
       camera = deathCamera(dead);
       if (dead.since > DEATH) wakeUp();
       render(dt);
-      requestAnimationFrame(frame);
+      nextFrame();
       return;
     }
     if (foot) {
@@ -1318,7 +1545,27 @@ async function start(): Promise<void> {
         shop.open(within.store.name, within.store.goods);
         input.fire = 0;
       }
-      if (input.fire && within && !within.store && foot.holding === "hands" && !foot.carrying) {
+      if (input.fire && within?.stranger !== undefined && errand) {
+        // Talking to them: the job taken, and where to bring it.
+        const me = foot.pose(viewFrame(camera)).pos, [lo, hi] = JOB.meet;
+        const b = placeAround(mapCells, [me[0], me[1]], lo, hi, jobRng.next());
+        if (b) {
+          const [lon, lat] = enuUnprojection(viewFrame(camera))(b.x, b.y);
+          errand.meet = { name: b.name, lat, lon };
+          destination = { ...errand.meet };
+          route = undefined;
+          errand.said = meetLine(jobRng, errand.job, b.name);
+          say("Stranger", errand.said);
+          phone.notify("job", `${JOB_WANTS[errand.job.kind](errand.job)} to ${b.name}`);
+        } else {
+          say("Stranger", "never mind, forget it");
+          errand = undefined;
+        }
+        peopleView.release(within.stranger);
+        within = undefined;
+        input.fire = 0;
+      }
+      if (input.fire && within && !within.store && within.stranger === undefined && foot.holding === "hands" && !foot.carrying) {
         const { g, sign } = within;
         if (g) {
           const s = g.streetSigns!;
@@ -1340,7 +1587,7 @@ async function start(): Promise<void> {
       serve();
       camera = foot.camera();
       render(dt);
-      requestAnimationFrame(frame);
+      nextFrame();
       return;
     }
     if (isIdle(input)) {
@@ -1356,13 +1603,30 @@ async function start(): Promise<void> {
       camera = stepGlobe(camera, input, dt, groundAt);
     }
     render(dt);
-    requestAnimationFrame(frame);
+    nextFrame();
   };
+  // A watchdog: playing (on foot, driving, dead), no menu or counter up, yet no frame for a second: the loop has stopped
+  // somehow; it's started again, and what it found is shown.
+  let frameAt = 0, frameId = 0;
+  /** The next frame, asked for (one at a time). */
+  const nextFrame = () => {
+    cancelAnimationFrame(frameId);
+    frameId = requestAnimationFrame(frame);
+  };
+  setInterval(() => {
+    const playing = !!(foot || drive || dead), paused = menu.isOpen || shop.isOpen;
+    if (!playing || paused || performance.now() - frameAt < 1000 || document.hidden) return;
+    errorLine.textContent = `loop restarted (it had stopped: running=${running}, ${((performance.now() - frameAt) / 1000).toFixed(1)} s since a frame)`;
+    errorLine.hidden = false;
+    running = true;
+    last = performance.now();
+    nextFrame();
+  }, 1000);
   const wake = () => {
     if (running) return;
     running = true;
     last = performance.now();
-    requestAnimationFrame(frame);
+    nextFrame();
   };
   const keys = attachInput(canvas, wake);
   document.addEventListener("pointerlockchange", () => { if (!menu.isOpen) wake(); });  // back from the menu
@@ -1384,6 +1648,8 @@ async function start(): Promise<void> {
       history.replaceState(null, "", formatGlobeHash(camera));
     } else {
       drive = new Drive(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded);
+      playerModel = PLAYER_MODEL;
+      stolen = false;
       wake();
     }
   });
@@ -1404,6 +1670,7 @@ async function start(): Promise<void> {
       const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
       drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded);
       playerModel = model!;
+      stolen = true;
       foot = undefined;
       // What the driver left behind.
       const found = lootCar(inventory);

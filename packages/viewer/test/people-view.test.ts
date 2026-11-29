@@ -188,4 +188,19 @@ describe("people view", () => {
     expect(v.witness([0, 0, 0], 40, 40, walled)).toBeGreaterThan(0);  // but a gunshot's heard through them
     expect(v.witness([5000, 0, 0], 40, 40, open)).toBe(-1);  // no one there
   });
+
+  it("hailing: the nearest one far enough off stops and waits, then walks on", () => {
+    const v = crossroads(), at = new Float64Array(3);
+    expect(v.hail([0, 0, 0], 0, 1000, 5, at)).toBe(true);
+    expect(v.anyWaiting).toBe(true);
+    const i = v.waiting([at[0]!, at[1]!, at[2]!], 0.5);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const s = v.people.c.s[i]!;
+    step(v, 2);
+    expect(v.people.c.s[i]).toBe(s);  // stood still
+    v.release(i);
+    step(v, 1);
+    expect([v.anyWaiting, v.people.c.s[i]! > s]).toEqual([false, true]);
+    expect(v.hail([5000, 0, 0], 0, 25, 5, at)).toBe(false);  // no one there
+  });
 });

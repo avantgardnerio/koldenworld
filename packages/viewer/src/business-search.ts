@@ -45,3 +45,35 @@ export function searchBusinesses(cells: Iterable<SearchCell>, at: readonly [numb
   }
   return found.sort((a, b) => a.distance - b.distance).slice(0, limit);
 }
+
+/**
+ * A named business between `near` and `far` m (level) from `at` (view frame), drawn by `r` (0..1); none, undefined.
+ * Of `kinds` (OSM's), if given: of the first set of them with one there.
+ */
+export function placeAround(
+  cells: Iterable<SearchCell>, at: readonly [number, number], near: number, far: number, r: number, kinds?: readonly ReadonlySet<string>[],
+): Business | undefined {
+  if (kinds) {
+    for (const k of kinds) {
+      const b = pickPlace(cells, at, near, far, r, k);
+      if (b) return b;
+    }
+    return undefined;
+  }
+  return pickPlace(cells, at, near, far, r);
+}
+
+function pickPlace(cells: Iterable<SearchCell>, at: readonly [number, number], near: number, far: number, r: number, kinds?: ReadonlySet<string>): Business | undefined {
+  const found: Business[] = [];
+  for (const { pois: p, model: m } of cells) {
+    if (!p) continue;
+    for (let i = 0; i < p.count; i++) {
+      const name = p.names[p.name[i]!] ?? "";
+      if (!name || (kinds && !kinds.has(p.kinds[p.kind[i]!] ?? ""))) continue;
+      const [x, y] = [m[0]! * p.x[i]! + m[4]! * p.y[i]! + m[12]!, m[1]! * p.x[i]! + m[5]! * p.y[i]! + m[13]!];
+      const distance = Math.hypot(x - at[0], y - at[1]);
+      if (distance > near && distance < far) found.push({ name, kind: (p.kinds[p.kind[i]!] ?? "").replace(/_/g, " "), distance, x, y });
+    }
+  }
+  return found[Math.floor(r * found.length)];
+}

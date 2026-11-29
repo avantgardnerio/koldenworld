@@ -301,6 +301,54 @@ export class PeopleView implements SidewalkNet {
     return quickest;
   }
 
+  /**
+   * Someone calm, standing and in sight, between `near` and `far` m from `at` (view frame), the nearest: they stop and
+   * wait `seconds` s. Where they stand (view frame) into `out`; false if there's no one.
+   */
+  hail(at: Vec3, near: number, far: number, seconds: number, out: Float64Array): boolean {
+    const c = this.people.c, { p } = this;
+    let best = -1, bd = far;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i] || c.fear[i]! > 0) continue;
+      this.place(i, p);
+      const d = Math.hypot(p[0]! - at[0], p[1]! - at[1]);
+      if (d > near && d < bd) [best, bd] = [i, d];
+    }
+    if (best < 0) return false;
+    c.wait[best] = seconds;
+    this.place(best, p);
+    out.set(p.subarray(0, 3));
+    return true;
+  }
+
+  /** Whoever's waiting (and standing), within `reach` m of `at` (view frame): their row, or −1. */
+  waiting(at: Vec3, reach: number): number {
+    const c = this.people.c, { p } = this;
+    for (let i = 0; i < this.people.count; i++) {
+      if (c.wait[i]! <= 0 || c.broken[i] || !this.slots.has(c.cell[i]!)) continue;
+      this.place(i, p);
+      if (Math.hypot(p[0]! - at[0], p[1]! - at[1], p[2]! - at[2]) < reach) return i;
+    }
+    return -1;
+  }
+
+  /** Whether anyone's waiting (and standing). */
+  get anyWaiting(): boolean {
+    const c = this.people.c;
+    for (let i = 0; i < this.people.count; i++) if (c.wait[i]! > 0 && !c.broken[i]) return true;
+    return false;
+  }
+
+  /** Everyone waiting walks on. */
+  releaseAll(): void {
+    this.people.c.wait.fill(0);
+  }
+
+  /** Person i walks on (waiting no longer). */
+  release(i: number): void {
+    this.people.c.wait[i] = 0;
+  }
+
   /** Person i's fear: about `seconds` s of it, from `at` (view frame, kept in their cell's frame). */
   private frighten(i: number, at: Vec3, seconds: number): void {
     const c = this.people.c, m = this.slots.get(c.cell[i]!)!.model, [x, y, z] = [at[0] - m[12]!, at[1] - m[13]!, at[2] - m[14]!];

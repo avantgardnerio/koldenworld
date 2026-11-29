@@ -141,6 +141,6 @@ export function sirens(distances: readonly number[]): void {
   }
   sirenVoices.forEach((gain, k) => {
     const d = distances[k], level = d === undefined ? 0 : SIREN.loudest / (1 + (d / SIREN.half) ** 2);
-    gain.gain.setTargetAtTime(level, c.currentTime, 0.1);
+    gain.gain.setTargetAtTime(Number.isFinite(level) ? level : 0, c.currentTime, 0.1);
   });
 }

@@ -2,7 +2,7 @@
 // mouse, as browsers do: whenever the mouse is let go mid-game), M opens it
 // at its search. In it: Resume (taking the mouse back), Find (businesses
 // near the player: pick one and the phone navigates there), Go to an address
-// (the place search), the controls, and the stats line. Keys typed in it stay
+// (the place search), the job they're on (and dropping it), the controls, and the stats line. Keys typed in it stay
 // out of the game's own key handling (which listens on the window).
 
 import type { Business } from "./business-search.ts";
@@ -36,6 +36,12 @@ export interface MenuHooks {
   address(): void;
   /** The stats line on or off. */
   stats(on: boolean): void;
+  /** The job they're on, as the card says it (none: undefined). */
+  job(): string | undefined;
+  /** Drops it. */
+  dropJob(): void;
+  /** It's closed: the game goes on. */
+  closed(): void;
 }
 
 export class Menu {
@@ -43,12 +49,14 @@ export class Menu {
   private input: HTMLInputElement;
   private results: HTMLOListElement;
   private canvas: HTMLCanvasElement;
+  private hooks: MenuHooks;
   private captured = false;  // had the mouse: letting it go means the menu
   private quiet = false;     // letting go of the mouse on purpose (the place search)
   isOpen = false;
 
   constructor(canvas: HTMLCanvasElement, hooks: MenuHooks) {
     this.canvas = canvas;
+    this.hooks = hooks;
     this.el = document.createElement("div");
     this.el.id = "menu";
     this.el.hidden = true;
@@ -56,6 +64,7 @@ export class Menu {
       <h1>Paused</h1>
       <div class="buttons"><button class="resume">Resume</button><button class="address">Go to an address…</button>
         <label><input type="checkbox" class="stats"> Stats</label></div>
+      <div class="job" hidden><h2>Job</h2><p></p><button class="drop">Drop the job</button></div>
       <h2>Find a place to go</h2>
       <input class="find" type="search" placeholder="Nearby: gun store, bagels, REI, coffee…" autocomplete="off">
       <ol class="results"></ol>
@@ -74,6 +83,10 @@ export class Menu {
       hooks.address();
     });
     stats.addEventListener("change", () => hooks.stats(stats.checked));
+    this.el.querySelector(".drop")!.addEventListener("click", () => {
+      hooks.dropJob();
+      this.showJob();
+    });
     // Searching as they type; Enter takes the nearest.
     let found: Business[] = [];
     const show = () => {
@@ -119,6 +132,7 @@ export class Menu {
   open(find = false): void {
     this.isOpen = true;
     this.el.hidden = false;
+    this.showJob();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
     if (find) {
       this.input.focus();
@@ -129,6 +143,14 @@ export class Menu {
   close(): void {
     this.isOpen = false;
     this.el.hidden = true;
+    this.hooks.closed();
+  }
+
+  /** The job they're on, if any, with its Drop button. */
+  private showJob(): void {
+    const text = this.hooks.job(), box = this.el.querySelector<HTMLElement>(".job")!;
+    box.hidden = !text;
+    box.querySelector("p")!.textContent = text ?? "";
   }
 
   /** Lets the mouse go without opening the menu (for the place search). */

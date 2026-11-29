@@ -18,6 +18,16 @@ describe("vehicle", () => {
     expect(forwardSpeed(v)).toBeGreaterThanOrEqual(-SEDAN.reverseMax);
   });
 
+  it("stays put, nothing NaN, over no time (a redraw while paused)", () => {
+    const v = placeVehicle(0, 0, 0, flat);
+    stepVehicle(v, go, 1 / 60, flat);
+    const before = { ...v };
+    stepVehicle(v, go, 0, flat);
+    expect(v).toEqual(before);
+    stepVehicle(v, go, 1 / 60, flat);
+    expect(Number.isFinite(v.x + v.y + v.z + v.vz)).toBe(true);
+  });
+
   it("jumps off a ramp, can't steer in the air, and lands", () => {
     // Flat to x = 10, a 20% ramp up to x = 20 (2 m high), then a 2 m drop back to flat.
     const ramp: VehicleWorld = { height: (x) => 1600 + (x > 10 && x < 20 ? (x - 10) * 0.2 : 0), walls: () => {} };

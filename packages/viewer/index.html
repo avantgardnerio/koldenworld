@@ -43,6 +43,15 @@
     #subtitle { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px;
       background: rgb(10 16 24 / 0.75); color: #fff; font: 600 16px system-ui, sans-serif; pointer-events: none; }
     #subtitle[hidden] { display: none; }
+    #job { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px));
+      padding: 7px 14px; border-radius: 10px; background: rgb(10 16 24 / 0.72); color: #fff; font: 13px system-ui, sans-serif;
+      pointer-events: none; text-align: center; }
+    #job[hidden] { display: none; }
+    #error { position: fixed; left: 8px; top: 30px; max-width: calc(100vw - 32px); padding: 4px 8px; border-radius: 4px;
+      background: rgb(180 20 20 / 0.9); color: #fff; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+    #error[hidden] { display: none; }
+    #job .said { font-style: italic; color: #dfe7ef; }
+    #job .todo { margin-top: 3px; font-weight: 600; color: #ffd36b; }
     #subtitle b { color: #7fb8ff; }
     #busted { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
       font: 900 clamp(48px, 12vw, 140px) system-ui, sans-serif; letter-spacing: 0.08em; color: #ff3b30;
@@ -131,6 +140,8 @@
   <div id="fps"></div>
   <div id="hurt"></div>
   <div id="busted" hidden>BUSTED</div>
+  <div id="error" hidden></div>
+  <div id="job" hidden><div class="said"></div><div class="todo"></div></div>
   <footer>© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · aircraft <a href="https://adsb.fi/">adsb.fi</a> · weather <a href="https://open-meteo.com/">Open-Meteo</a></footer>
   <script type="module" src="/src/main.ts"></script>
 </body>
