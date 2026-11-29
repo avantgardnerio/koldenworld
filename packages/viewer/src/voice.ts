@@ -55,22 +55,10 @@ export function speak(who: string, text: string, voice: string, at: Anchor | und
   void make(text, voice).then((m) => start(m && play(who, m.samples, m.rate, at)));
 }
 
-/**
- * Each frame: the listener at the camera (`eye`, looking along `fwd` with `up` up, view frame), and each voice where its
- * speaker is now.
- */
-export function hear(eye: ArrayLike<number>, fwd: ArrayLike<number>, up: ArrayLike<number>): void {
+/** Each frame: each voice where its speaker is now (the listener: audio.ts' listen). */
+export function hear(): void {
   if (playing.size === 0) return;
-  const c = audioContext(), l = c.listener, t = c.currentTime;
-  l.positionX.setValueAtTime(eye[0]!, t);
-  l.positionY.setValueAtTime(eye[1]!, t);
-  l.positionZ.setValueAtTime(eye[2]!, t);
-  l.forwardX.setValueAtTime(fwd[0]!, t);
-  l.forwardY.setValueAtTime(fwd[1]!, t);
-  l.forwardZ.setValueAtTime(fwd[2]!, t);
-  l.upX.setValueAtTime(up[0]!, t);
-  l.upY.setValueAtTime(up[1]!, t);
-  l.upZ.setValueAtTime(up[2]!, t);
+  const t = audioContext().currentTime;
   for (const v of playing.values()) {
     const p = v.at?.();
     if (!v.panner || !p) continue;

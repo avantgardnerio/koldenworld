@@ -39,6 +39,8 @@ export const YIELD = { gap: 4, half: 2.2, near: 80, cells: 1500 };
 const GUNPOINT = 0.8;
 /** A traffic car's rectangle for collisions: half length, half width (m). */
 export const CAR_HALF = [SEDAN.length / 2, SEDAN.width / 2] as const;
+/** Numbers per car nearest() writes: row, model, speed, x, y, z, distance. */
+export const NEAR_STRIDE = 7;
 
 export interface TrafficCell {
   slot: number;
@@ -314,6 +316,27 @@ export class TrafficView implements RoadNet {
       if (pose && Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) <= within) return true;
     }
     return false;
+  }
+
+  /**
+   * The (up to) `n` cars nearest `me` (view frame), nearest first, into `out`, NEAR_STRIDE apiece: its row (as the
+   * traffic keeps it, so the same car the next frame unless one left), model, speed (m/s), middle (x, y, z); how many.
+   */
+  nearest(me: ArrayLike<number>, n: number, out: Float64Array): number {
+    const { model, speed, cell } = this.cars.c, mid = this.mid;
+    let k = 0;
+    for (let i = 0; i < this.cars.count; i++) {
+      if (!this.slots[cell[i]!]?.model) continue;
+      this.pathPoint(i, 0, mid);
+      const d = Math.hypot(mid[0]! - me[0]!, mid[1]! - me[1]!, mid[2]! - me[2]!);
+      // Into the sorted list (by distance, kept in slot 6), dropping the farthest past n.
+      let j = Math.min(k, n - 1);
+      if (k === n && d >= out[NEAR_STRIDE * j + 6]!) continue;
+      for (; j > 0 && out[NEAR_STRIDE * (j - 1) + 6]! > d; j--) out.copyWithin(NEAR_STRIDE * j, NEAR_STRIDE * (j - 1), NEAR_STRIDE * j);
+      out.set([i, model[i]!, speed[i]!, mid[0]!, mid[1]!, mid[2]!, d], NEAR_STRIDE * j);
+      if (k < n) k++;
+    }
+    return k;
   }
 
   /** Where car i is on the roads: cell, edge, dir, s. */

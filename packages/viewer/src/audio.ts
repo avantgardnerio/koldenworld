@@ -29,6 +29,21 @@ for (const event of ["pointerdown", "keydown"]) {
 /** The audio context (started on first use), for sounds made elsewhere (voice.ts). */
 export const audioContext = (): AudioContext => audio().c;
 
+/** Each frame: the listener at the camera (`eye`, looking along `fwd` with `up` up, view frame). */
+export function listen(eye: ArrayLike<number>, fwd: ArrayLike<number>, up: ArrayLike<number>): void {
+  if (!ctx) return;
+  const l = ctx.listener, t = ctx.currentTime;
+  l.positionX.setValueAtTime(eye[0]!, t);
+  l.positionY.setValueAtTime(eye[1]!, t);
+  l.positionZ.setValueAtTime(eye[2]!, t);
+  l.forwardX.setValueAtTime(fwd[0]!, t);
+  l.forwardY.setValueAtTime(fwd[1]!, t);
+  l.forwardZ.setValueAtTime(fwd[2]!, t);
+  l.upX.setValueAtTime(up[0]!, t);
+  l.upY.setValueAtTime(up[1]!, t);
+  l.upZ.setValueAtTime(up[2]!, t);
+}
+
 /** The audio context, and the shared buffer of white noise. */
 function audio(): { c: AudioContext; noise: AudioBuffer } {
   ctx ??= new AudioContext();

@@ -48,6 +48,7 @@ import { HEARTS, Phone } from "./phone.ts";
 import { tooWeak, tooWeakNote } from "./device-check.ts";
 import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
+import { engineSounds } from "./engines.ts";
 import { Menu } from "./menu.ts";
 import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
@@ -63,7 +64,7 @@ import {
   heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, SEDAN, stepWanted, suppressed,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
-import { glassBreak, gunshot, sirens, thwack } from "./audio.ts";
+import { glassBreak, gunshot, listen, sirens, thwack } from "./audio.ts";
 import { createPartsRenderer, emptyParts, PART_COUNT, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -80,7 +81,7 @@ import { businessSignBoxes, carriedSignBoxes, carriedSignPoints, createSignLayer
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
-import { CAR_HALF, emptyInstances, TrafficView, type TrafficCell } from "./traffic-view.ts";
+import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } from "./traffic-view.ts";
 import { signedIn } from "./sign-in.ts";
 import {
   BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SKY, SUN, UNIT_COLOR,
@@ -147,6 +148,8 @@ const PLAYER_MODEL = VEHICLE_MODELS.indexOf("sedan-red");
 const MOUSE_WHEEL = 1 / 400, MOUSE_PEDAL = 1 / 300;
 /** Cars farther than this (m) from the camera are drawn as simple stand-ins (~20 px long there). */
 const CAR_LOD_DISTANCE = 250;
+/** Engines heard at once (the cars nearest the camera). */
+const ENGINES = 6;
 /** Cells within this distance (m) get traffic (cars are ~2,100 triangles each); beyond 1.3× it they lose it. */
 const CAR_DISTANCE = 1500;
 /** A shop's inside is built once the camera is this close to its door, m. */
@@ -377,6 +380,8 @@ async function start(): Promise<void> {
   const peopleView = new PeopleView(1);
   const vagrantView = new VagrantView(2);
   const nearCars = new Float64Array(5 * 256);  // the traffic cars near the player's car, for its collisions
+  const heard = new Float64Array(NEAR_STRIDE * ENGINES);  // the cars nearest the camera, for their engines
+  let heardCount = 0;
 
   async function loadCell(cell: CellId): Promise<CellGpu> {
     const token = cellToken(cell);
@@ -1473,6 +1478,7 @@ async function start(): Promise<void> {
     }
     propRenderer.draw(f, sun, 0, propInstances);
     let carTriangles = 0;
+    heardCount = 0;
     if (carRenderer && (showCars || drive || foot || promo)) {
       if (showCars) {
         // Horizontal distance to the cell's anchor (which sits at the ellipsoid, not at the ground or the camera).
@@ -1492,6 +1498,13 @@ async function start(): Promise<void> {
       } else {
         carInstances.count.fill(0);
       }
+      // Engines heard: theirs, the nearest the camera (after the player's own, driving).
+      if (drive) {
+        const me = drive.pose(vf).pos;
+        heard.set([-2, playerModel, Math.abs(drive.kmh / 3.6), me[0], me[1], me[2], Math.hypot(me[0], me[1], me[2] - local.pos[2]!)]);
+        heardCount = 1;
+      }
+      if (showCars) heardCount += traffic.nearest(local.pos, ENGINES - heardCount, heard.subarray(NEAR_STRIDE * heardCount));
       if (drive) {
         const me = drive.pose(vf);
         addCar(carInstances, playerModel, me);
@@ -1728,7 +1741,9 @@ async function start(): Promise<void> {
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
-    hear(local.pos, forward(local), up(local));
+    listen(local.pos, forward(local), up(local));
+    hear();
+    engineSounds(dt, heard, heardCount);
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
