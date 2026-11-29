@@ -19,10 +19,16 @@
 // the caller picks it) at gunpoint for HEIST.seconds s; the take
 // (HEIST.take, more each tier) is theirs, less the cut (HEIST.cut) they bring
 // back to whoever gave them the job, once the police have lost them.
+//
+// Tier 3 and up, a pickup (pickupJob): a plane coming into an airfield, or a
+// boat into a port (the caller picks one, from the world's: a random way in
+// near, as anywhere), with a package to bring back; paid (PICKUP.pay, more
+// each tier) on delivery. Losing it (busted, dead) loses the job. Which big
+// job comes next is drawn from BIG on the last.
 
 import type { Rng } from "./rng.ts";
 
-export type JobKind = "cash" | "boost" | "piece" | "heist";
+export type JobKind = "cash" | "boost" | "piece" | "heist" | "pickup";
 /** The street's jobs (tier 1). */
 export const JOB_KINDS: readonly JobKind[] = ["cash", "boost", "piece"];
 
@@ -36,8 +42,17 @@ export const RANK = 3;
 /** A heist: $ the take (low, high, at tier 2; ×`grow` each tier up), the cut owed, s held up at gunpoint. */
 export const HEIST = { take: [8000, 25000], grow: 1.6, cut: 0.4, seconds: 4 } as const;
 
+/** A pickup: $ paid (low, high, at tier 3; ×`grow` each tier up). */
+export const PICKUP = { pay: [15000, 40000], grow: 1.6 } as const;
+/** The odds of the next big job's kind, by the last done. */
+export const BIG: Record<JobKind, Record<"heist" | "pickup", number>> = {
+  cash: { heist: 1, pickup: 0 }, boost: { heist: 1, pickup: 0 }, piece: { heist: 1, pickup: 0 },
+  heist: { heist: 0.2, pickup: 0.8 },
+  pickup: { heist: 0.5, pickup: 0.5 },
+};
+
 type StreetKind = "cash" | "boost" | "piece";
-/** The odds of the next street job's kind, by the last (none yet, or a heist: `start`). */
+/** The odds of the next street job's kind, by the last (none yet, or a big one: `start`). */
 export const NEXT: Record<StreetKind | "start", Record<StreetKind, number>> = {
   start: { cash: 0.5, boost: 0.3, piece: 0.2 },
   cash: { cash: 0.2, boost: 0.5, piece: 0.3 },   // the deal's on: now they need a ride, or protection
@@ -71,12 +86,20 @@ export const BARKS: Record<StreetKind, readonly string[]> = {
   ],
 };
 
+/** A pickup, from whoever they did the last for: {who}, {place} (where), {craft} (a plane or a boat), {when}. */
+export const PICKUPS: readonly string[] = [
+  "{who} says you can handle yourself. {craft} is coming into {place} {when}. pick up the package, bring it here. don't open it",
+  "I got {craft} landing at {place} {when}. there's a package on it. bring it to me, nobody else",
+  "you did good. now the real work: {craft} into {place}. collect, come straight back. {promise}",
+];
+
 /** What a job's meet says, by kind: {place}. */
 export const MEETS: Record<JobKind, string> = {
   cash: "bring it to {place}. ask for {who}",
   boost: "bring the car to {place}",
   piece: "meet me at {place} with it",
   heist: "then come back here, once it's quiet",
+  pickup: "straight back here with it",
 };
 
 export const GRAMMAR: Record<string, readonly string[]> = {
@@ -104,7 +127,7 @@ export interface Job {
 }
 
 /** The next job: its kind by NEXT's odds on the last (`last`), or `kind` if given; its bark and its numbers. */
-export function offerJob(rng: Rng, last?: JobKind, kind: StreetKind = pick(rng, NEXT[last === undefined || last === "heist" ? "start" : last])): Job {
+export function offerJob(rng: Rng, last?: JobKind, kind: StreetKind = pick(rng, NEXT[last === "cash" || last === "boost" || last === "piece" ? last : "start"])): Job {
   const ask = kind === "cash" ? 10 * Math.round(between(rng, PAY.ask) / 10) : 0;
   const pay = kind === "cash" ? 10 * Math.round((ask * between(rng, PAY.cash)) / 10) : 10 * Math.round(between(rng, PAY[kind]) / 10);
   const who = choose(rng, GRAMMAR.name!), contact = otherName(rng, who);
@@ -122,6 +145,17 @@ export function heistJob(rng: Rng, done: Job, target: string): Job {
   return { kind: "heist", tier, who: done.contact, contact: done.contact, ask: 0, pay: take, line };
 }
 
+/** The next big job's kind, after `done`, by BIG's odds. */
+export const nextBig = (rng: Rng, done: JobKind): "heist" | "pickup" => (rng.next() < BIG[done].heist ? "heist" : "pickup");
+
+/** The job after `done`, from its contact, at `place` (a way in: by plane, or by boat): a pickup, at tier 3 or up. */
+export function pickupJob(rng: Rng, done: Job, place: string, boat: boolean): Job {
+  const tier = Math.max(3, done.tier + 1), grow = PICKUP.grow ** (tier - 3);
+  const pay = 100 * Math.round((between(rng, PICKUP.pay) * grow) / 100);
+  const line = expand(rng, choose(rng, PICKUPS), { who: done.who, place, craft: boat ? "a boat" : "a plane" });
+  return { kind: "pickup", tier, who: done.contact, contact: done.contact, ask: 0, pay, line };
+}
+
 /** A heist's take, held up ($): at least the job's, up to twice it. */
 export const heistTake = (rng: Rng, job: Job): number => 100 * Math.round((job.pay * (1 + rng.next())) / 100);
 /** What's owed of a take. */
@@ -132,14 +166,15 @@ export interface Have {
   money: number;
   pistol: boolean;
   stolenCar: boolean;  // driving a car that isn't their own
-  robbed?: boolean;    // a heist: held up
+  got?: boolean;       // a heist: held up; a pickup: the package in hand
 }
 
 /** At the meet: whether they've what the job asked. */
 export function canDeliver(job: Job, have: Have): boolean {
   if (job.kind === "cash") return have.money >= job.ask;
   if (job.kind === "boost") return have.stolenCar;
-  if (job.kind === "heist") return !!have.robbed && have.money >= job.ask;
+  if (job.kind === "heist") return !!have.got && have.money >= job.ask;
+  if (job.kind === "pickup") return !!have.got;
   return have.pistol;
 }
 

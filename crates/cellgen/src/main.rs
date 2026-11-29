@@ -14,6 +14,7 @@ mod elevation;
 mod extract;
 mod faces;
 mod fetch;
+mod gateways;
 mod geodesy;
 mod geofabrik;
 mod geom;
@@ -56,6 +57,8 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
+  cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
+                                                fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
   cellgen cells                                 where the server keeps built cells (S3 URL; CELLGEN_OSM_S3 and
                                                 CELLGEN_CELLS_S3 as for serve): deploy.sh points CloudFront there
   cellgen players [<address>]                players, most recent first, with where they've been seen (only those
@@ -397,6 +400,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     runtime.block_on(db::ban(&endpoint, email, command == "ban"))?
                 }
             }
+            Ok(())
+        }
+        Some("gateways") => {
+            tokio::runtime::Runtime::new()?.block_on(gateways::import(|m| println!("{m}")))?;
             Ok(())
         }
         Some("migrate") => {

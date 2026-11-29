@@ -8,7 +8,7 @@ export {
   type Caliber, type Good, type Gun, type Inventory, type ItemKind,
 } from "./inventory.ts";
 export {
-  BAD, BARKS, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, offerJob, PAY, payout, RANK,
+  BAD, BARKS, BIG, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, nextBig, offerJob, PAY, payout, PICKUP, pickupJob, PICKUPS, RANK,
   type Have, type Job, type JobKind,
 } from "./missions.ts";
 export { Rng } from "./rng.ts";

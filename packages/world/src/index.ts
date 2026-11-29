@@ -37,6 +37,9 @@ export {
 } from "./building-mesh.ts";
 export type { FileMetadata } from "./arrow-util.ts";
 export {
+  GATEWAY, GATEWAY_KINDS, gatewayAround, gatewaysFromArrow, greatCircle, type GatewayKind, type Gateways,
+} from "./gateways.ts";
+export {
   carveWater, WATER_CARVE,
   type WaterAreaInput, type WaterwayInput,
 } from "./water.ts";

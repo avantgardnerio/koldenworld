@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDeliver, expand, HEIST, heistCut, heistJob, heistTake, JOB_KINDS, meetLine, NEXT, offerJob, PAY, payout, Rng, type JobKind } from "../src/index.ts";
+import { canDeliver, expand, HEIST, nextBig, PICKUP, pickupJob, heistCut, heistJob, heistTake, JOB_KINDS, meetLine, NEXT, offerJob, PAY, payout, Rng, type JobKind } from "../src/index.ts";
 
 describe("missions", () => {
   it("barks every slot filled, the amount in a cash job's", () => {
@@ -19,7 +19,7 @@ describe("missions", () => {
   });
 
   it("draws the next kind by the Markov odds on the last", () => {
-    const rng = new Rng(2), n = 20_000, after: Record<JobKind, number> = { cash: 0, boost: 0, piece: 0, heist: 0 };
+    const rng = new Rng(2), n = 20_000, after: Record<JobKind, number> = { cash: 0, boost: 0, piece: 0, heist: 0, pickup: 0 };
     for (let k = 0; k < n; k++) after[offerJob(rng, "boost").kind]++;
     for (const kind of JOB_KINDS) expect(after[kind] / n).toBeCloseTo(NEXT.boost[kind], 1);
   });
@@ -54,8 +54,25 @@ describe("missions", () => {
     expect(heist.ask).toBeCloseTo(HEIST.cut * take, -2);
     const none = { money: 1e6, pistol: true, stolenCar: true };
     expect(canDeliver(heist, none)).toBe(false);  // not held up yet
-    expect(canDeliver(heist, { ...none, robbed: true })).toBe(true);
-    expect(canDeliver(heist, { ...none, money: 0, robbed: true })).toBe(false);
+    expect(canDeliver(heist, { ...none, got: true })).toBe(true);
+    expect(canDeliver(heist, { ...none, money: 0, got: true })).toBe(false);
     expect(payout(rng, heist)).toBe(0);
+  });
+
+  it("after a heist, mostly a pickup: a plane or a boat into a way in, tier 3 up, paid on delivery", () => {
+    const rng = new Rng(6), heist = heistJob(rng, offerJob(rng), "First Bank");
+    const after = Array.from({ length: 1000 }, () => nextBig(rng, heist.kind)).filter((k) => k === "pickup").length;
+    expect(after).toBeGreaterThan(700);
+    expect(nextBig(rng, "cash")).toBe("heist");
+    const boat = pickupJob(rng, heist, "Port of Cape Town", true);
+    expect(boat).toMatchObject({ kind: "pickup", tier: 3, contact: heist.contact });
+    expect(boat.line).toMatch(/boat/);
+    expect(boat.line).toContain("Port of Cape Town");
+    expect(boat.pay).toBeGreaterThanOrEqual(PICKUP.pay[0]);
+    expect(pickupJob(rng, boat, "Morningstar Airfield", false).tier).toBe(4);
+    const none = { money: 0, pistol: false, stolenCar: false };
+    expect(canDeliver(boat, none)).toBe(false);
+    expect(canDeliver(boat, { ...none, got: true })).toBe(true);
+    expect(payout(rng, boat)).toBe(boat.pay);
   });
 });

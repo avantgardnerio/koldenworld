@@ -76,6 +76,7 @@ pub fn serve(
         let mut router = Router::new()
             .route("/ground/{token}/{table}", get(table))
             .route("/aircraft", get(air_traffic))
+            .route("/world/{file}", get(world))
             .route("/auth/{step}", get(sign_in))
             .route("/auth/google/callback", get(callback))
             .with_state(app);
@@ -86,7 +87,7 @@ pub fn serve(
         let router = router.layer(axum::middleware::from_fn(log));
         let listener = tokio::net::TcpListener::bind((host, port)).await?;
         println!(
-            "on http://{host}:{port}/: /ground/<token>/{{{}}}, /aircraft",
+            "on http://{host}:{port}/: /ground/<token>/{{{}}}, /aircraft, /world/<table>",
             TABLES.join(",")
         );
         axum::serve(listener, router).await
@@ -196,6 +197,38 @@ async fn air_traffic(
                 (header::CACHE_CONTROL, "no-store"),
             ],
             body,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("{e}\n")).into_response(),
+    }
+}
+
+/// A world table (gateways.rs), from S3 as stored (gzipped): in prod CloudFront reads it from the bucket itself.
+async fn world(
+    State(app): State<Arc<App>>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(refusal) = refused(&app, &headers) {
+        return refusal;
+    }
+    if file != crate::gateways::file_name() {
+        return (StatusCode::NOT_FOUND, "not found\n").into_response();
+    }
+    match s3::get(&format!("{}/{file}", crate::gateways::world())).await {
+        Ok(Some(bytes)) => (
+            [
+                (header::CONTENT_TYPE, ARROW),
+                (header::CONTENT_ENCODING, "gzip"),
+                (header::CACHE_CONTROL, CACHE_CONTROL),
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            "not imported yet: cellgen gateways\n",
         )
             .into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, format!("{e}\n")).into_response(),

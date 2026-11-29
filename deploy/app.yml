@@ -240,7 +240,8 @@ Resources:
           - Effect: Allow
             Principal: { Service: cloudfront.amazonaws.com }
             Action: s3:GetObject
-            Resource: !Sub arn:aws:s3:::${Bucket}/cells/*
+            # Built cells, and the world's tables (`cellgen gateways`).
+            Resource: [!Sub "arn:aws:s3:::${Bucket}/cells/*", !Sub "arn:aws:s3:::${Bucket}/world/*"]
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
@@ -312,6 +313,11 @@ Resources:
             OriginPath: !Ref CellsPath
             OriginAccessControlId: !GetAtt CellsAccess.Id
             S3OriginConfig: { OriginAccessIdentity: "" }
+          # The world's tables (the airfields and sea ports, `cellgen gateways`): /world/<table> is world/<table>.
+          - Id: world
+            DomainName: !Sub ${Bucket}.s3.${AWS::Region}.amazonaws.com
+            OriginAccessControlId: !GetAtt CellsAccess.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
         # A cell not built yet (S3 answers 403: CloudFront may not list) goes to the function, which builds it.
         OriginGroups:
           Quantity: 1
@@ -335,6 +341,14 @@ Resources:
         CacheBehaviors:
           - PathPattern: /ground/*
             TargetOriginId: cells-or-build
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: !Ref CellsCache
+            TrustedKeyGroups: !If [HasAuth, [!Ref Players], !Ref AWS::NoValue]
+            OriginRequestPolicyId: acba4595-bd28-49b8-b9fe-13317c0390fa
+          - PathPattern: /world/*
+            TargetOriginId: world
             ViewerProtocolPolicy: redirect-to-https
             AllowedMethods: [GET, HEAD]
             Compress: true
