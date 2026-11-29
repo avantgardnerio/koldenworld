@@ -39,7 +39,6 @@ import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./ca
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
-import { Runners } from "./runners.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
@@ -137,6 +136,11 @@ const CAR_DISTANCE = 1500;
 const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
 const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
+/**
+ * Scaring people: a carjacked driver runs `bolt` s; those within `near` m of a car held up (or `shot` m of a gunshot)
+ * run about `seconds` s.
+ */
+const SCARED = { bolt: 25, near: 25, shot: 40, seconds: 12 };
 /** How many dropped signs lie about at most (the oldest goes). */
 const MAX_DROPPED = 8;
 /** m: how far a car can be held at gunpoint. */
@@ -469,20 +473,19 @@ async function start(): Promise<void> {
   const mapCells: CellGpu[] = [];
   let carriedSign: SignLayer | undefined;
   const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
-  // Swinging it: where it can hit (in their frame, and in the view frame), what it hit (traffic's smash) and the
-  // view → their frame transform; those who run from it; the car they drive (a model).
-  const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(6);
+  // Swinging it: where it can hit (in their frame, and in the view frame), what it hit (traffic's smash, aim), and the
+  // view → their frame transform; the car they drive (a model).
+  const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(10);
   const smashFrame = new Float64Array(16);
-  const runners = new Runners(), runnerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 16), count: 0 };
   let playerModel = PLAYER_MODEL;
-  /** A stopped car's driver (its pose in the view frame, as traffic writes it) out the door (the left), running from them. */
+  /**
+   * A stopped car (as traffic writes it, view frame): its driver bolts onto the sidewalk beside it, running from them;
+   * everyone near runs too.
+   */
   const bail = (foot: OnFoot, vf: CellFrame, car: Float64Array) => {
-    const [x, y, z, fx, fy] = car, out = CAR_HALF[1] + 0.6, door = [x! - fy! * out, y! + fx! * out, z!];
-    const me = foot.pose(vf).pos, toLocal = frameToFrame(vf, foot.local.anchorFrame, smashFrame);
-    const lx = toLocal[0]! * door[0]! + toLocal[4]! * door[1]! + toLocal[8]! * door[2]! + toLocal[12]!;
-    const ly = toLocal[1]! * door[0]! + toLocal[5]! * door[1]! + toLocal[9]! * door[2]! + toLocal[13]!;
-    const [ax, ay] = [door[0]! - me[0], door[1]! - me[1]];
-    runners.add(foot.local, lx, ly, Math.atan2(toLocal[1]! * ax + toLocal[5]! * ay, toLocal[0]! * ax + toLocal[4]! * ay));
+    const [x, y, z, , , , cell, edge, dir, s] = car, me = foot.pose(vf).pos;
+    peopleView.bolt(cell!, edge!, dir!, s!, me, SCARED.bolt);
+    peopleView.scare([x!, y!, z!], SCARED.near, SCARED.seconds);
   };
   // People (P): rows of them walking the sidewalks.
   const personRenderer = createPersonRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
@@ -792,10 +795,6 @@ async function start(): Promise<void> {
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
-      // Carjacked drivers, running off.
-      runners.step(dt);
-      runners.instances(vf, runnerInstances);
-      personTriangles += personRenderer.draw(f, sun, ROAD_BIAS, runnerInstances);
       personTriangles += womanRenderer.draw(f, sun, ROAD_BIAS, womanInstances);
       vagrantView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
       vagrantView.instances(vagrantInstances);
@@ -991,6 +990,7 @@ async function start(): Promise<void> {
     o.inventory = inventory;
     o.onShot = (muzzle, end, hit, gun) => {
       effects.shot(muzzle, end, hit, performance.now() / 1000);
+      peopleView.scare(ecefToLocal(viewFrame(camera), muzzle), SCARED.shot, SCARED.seconds);
       gunshot(gun === "rifle" ? "rifle" : "pistol");
     };
     return o;

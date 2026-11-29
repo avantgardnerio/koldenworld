@@ -95,4 +95,35 @@ describe("people view", () => {
     expect(corners).toBeGreaterThan(5);
     expect(crossings).toBeGreaterThan(5);
   });
+
+  it("scared, those near run away from it (turned round if they were coming toward it); those far walk on", () => {
+    const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    const where = () => {
+      const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+      v.instances(men, women);
+      return [...Array(men.count).keys()].map((k) => [...men.data.subarray(PERSON_STRIDE * k, PERSON_STRIDE * k + 8)])
+        .concat([...Array(women.count).keys()].map((k) => [...women.data.subarray(PERSON_STRIDE * k, PERSON_STRIDE * k + 8)]));
+    };
+    v.scare([0, 0, 0], 40, 10);
+    const scared = where().filter(([x, y]) => Math.hypot(x!, y!) < 40);
+    expect(scared.length).toBeGreaterThan(0);
+    for (const [x, y, , fx, fy, , , gait] of scared) {
+      if (Math.hypot(x!, y!) < 6) continue;  // at the junction itself: on a passage, any way
+      expect(fx! * x! + fy! * y!, `at ${x}, ${y}`).toBeGreaterThan(0);  // heading away
+      expect(gait).toBeGreaterThan(1);  // running
+    }
+    expect([...c.fear.subarray(0, v.people.count)].filter((f) => f > 0)).toHaveLength(scared.length);  // the rest: calm
+  });
+
+  it("a driver bolts onto the sidewalk beside their car, running from what scared them", () => {
+    const v = crossroads(), n = v.people.count;
+    v.bolt(0, 0, 1, 40, [30, 0, 0], 20);  // a car eastbound 40 m out the east road; the player 10 m west of it
+    expect(v.people.count).toBe(n + 1);
+    const c = v.people.c, i = n;
+    expect(c.fear[i]).toBeGreaterThan(10);
+    expect(c.dir[i]).toBe(1);  // east, away
+    expect(c.side[i]).toBe(1);  // the car's right
+    step(v, 1);
+    expect(c.s[i]).toBeGreaterThan(44);
+  });
 });

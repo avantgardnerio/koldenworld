@@ -202,7 +202,8 @@ export class TrafficView implements RoadNet {
   /**
    * A blow at points in the view frame (x, y, z interleaved): the first car (not already stopped for good) one of them
    * is in (its rectangle, grown by `reach` m, up to its roof) has the front window on that side broken and stops for good.
-   * Its pose goes into `out` (middle x, y, z; forward x, y; the side hit, BROKEN.left or right); false if none was hit.
+   * Its pose goes into `out` (middle x, y, z; forward x, y; the side hit, BROKEN.left or right; then where it is on
+   * the roads: cell, edge, dir, s); false if none was hit.
    */
   smash(points: ArrayLike<number>, reach: number, out: Float64Array): boolean {
     const { held, model, cell } = this.cars.c;
@@ -218,7 +219,7 @@ export class TrafficView implements RoadNet {
         const side = left > 0 ? BROKEN.left : BROKEN.right;
         held[i] = 1;
         model[i] = brokenModel(model[i]!, side);
-        out.set([x, y, z, fx, fy, side]);
+        out.set([x, y, z, fx, fy, side, ...this.road(i)]);
         return true;
       }
     }
@@ -280,7 +281,7 @@ export class TrafficView implements RoadNet {
     if (this.gunpoint < 1) return false;
     this.gunpoint = 0;
     held[best] = 1;
-    out.set([...pose, BROKEN.none]);
+    out.set([...pose, BROKEN.none, ...this.road(best)]);
     return true;
   }
   /** How far along holding a car at gunpoint is, 0..1 (0: no car aimed at). */
@@ -295,6 +296,12 @@ export class TrafficView implements RoadNet {
       if (pose && Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) <= within) return true;
     }
     return false;
+  }
+
+  /** Where car i is on the roads: cell, edge, dir, s. */
+  private road(i: number): [number, number, number, number] {
+    const c = this.cars.c;
+    return [c.cell[i]!, c.edge[i]!, c.dir[i]!, c.s[i]!];
   }
 
   /** Car i's middle (x, y, z) and level forward (x, y), in the view frame; undefined if its cell isn't placed. */

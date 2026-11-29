@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
+  createPeople, FLEE, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
 } from "../src/index.ts";
 
 // A tiny net in cell 0: 50 m edges, walkable from 3 m to 47 m. From the end of edge 0, a 4 m passage round the corner
@@ -77,5 +77,33 @@ describe("people", () => {
     expect(people.count).toBe(1);
     expect(people.c.cell[0]).toBe(1);
     expect(people.c.leg[0]).toBe(SIDEWALK_LEG);
+  });
+
+  it("run scared for their fear's seconds, then walk at their own pace again", () => {
+    const people = createPeople(), n = net(), rng = new Rng(4), i = spawnPerson(people, n, start, rng);
+    const c = people.c;
+    c.fear[i] = 1;
+    stepPeople(people, n, 0.5, rng);
+    expect(c.s[i]).toBeCloseTo(start.s + 0.5 * FLEE.speed, 4);
+    expect(c.fear[i]).toBeCloseTo(0.5, 6);
+    stepPeople(people, n, 0.5, rng);
+    stepPeople(people, n, 1, rng);
+    expect(c.fear[i]).toBe(0);
+    expect(c.s[i]).toBeCloseTo(start.s + FLEE.speed + c.speed[i]!, 4);
+  });
+
+  it("running scared, take the ways leading away from what they flee", () => {
+    // Edge 1 leads away (10 m farther per AWAY_OVER), edge 3 back toward it.
+    const away = { ...net(), away: (_i: number, _cell: number, edge: number) => (edge === 1 ? 10 : -10) };
+    const people = createPeople(), rng = new Rng(5);
+    let onto1 = 0;
+    for (let k = 0; k < 200; k++) {
+      const i = spawnPerson(people, away, { ...start, s: 46.9 }, rng);
+      people.c.fear[i] = 5;
+      stepPeople(people, away, 0.1, rng);
+      if (people.c.nedge[i] === 1) onto1++;
+      people.clear();
+    }
+    expect(onto1).toBeGreaterThan(195);  // 3 : 1 by weight alone; e^(±4) more by fleeing
   });
 });

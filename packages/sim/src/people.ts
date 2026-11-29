@@ -18,6 +18,11 @@
 // The walk phase (radians; a full turn is two steps, WALK.stride m) advances
 // with distance, not time, so feet don't slide at any pace.
 //
+// Someone scared runs (FLEE.speed) for `fear` s, from a point (fleeX, fleeY
+// in cell fleeCell's frame): at each junction the ways leading away from it
+// weigh more (the net's away), and once the fear is spent they walk at their
+// own pace again.
+//
 // The step is a batch pass over the columns (distance and phase for everyone)
 // followed by a row pass for the few who reached the end of their leg.
 
@@ -38,6 +43,9 @@ export const NO_CROSSING = 0xffff;
 /** A person's figure: a man's or a woman's, half and half. */
 export const BODY = { man: 0, woman: 1 } as const;
 
+/** Fleeing: running pace, m/s; how strongly the ways on that lead away are favored (per m gained over AWAY_OVER m). */
+export const FLEE = { speed: 5.5, favor: 0.4 } as const;
+
 export const PERSON = {
   cell: Uint16Array,    // the viewer's slot for the cell the edge belongs to
   edge: Uint32Array,
@@ -57,6 +65,10 @@ export const PERSON = {
   nedge: Uint32Array,
   ndir: Int8Array,
   nside: Int8Array,
+  fear: Float32Array,   // s left running from (fleeX, fleeY) in fleeCell's frame; 0: calm
+  fleeCell: Uint16Array,
+  fleeX: Float32Array,
+  fleeY: Float32Array,
 } as const;
 export type People = Table<typeof PERSON>;
 export const createPeople = (capacity = 1024): People => new Table(PERSON, capacity);
@@ -75,7 +87,12 @@ export interface SidewalkNet {
    * they came, if nothing else.
    */
   onward(cell: number, edge: number, dir: number, side: number, across: number, out: number[]): void;
+  /** How many m farther from person i's flee point walking AWAY_OVER m along a sidewalk takes them (negative: nearer). */
+  away?(i: number, cell: number, edge: number, dir: number, side: number): number;
 }
+
+/** m along a way on that away looks. */
+export const AWAY_OVER = 10;
 
 export interface PersonStart {
   cell: number;
@@ -117,12 +134,13 @@ const ways: number[] = [];
 
 export function stepPeople(people: People, net: SidewalkNet, dt: number, rng: Rng): void {
   // Batch: distance, and the phase with it.
-  const { s, end, speed, phase } = people.c;
+  const { s, end, speed, phase, fear } = people.c;
   const n = people.count, turn = (2 * Math.PI) / WALK.stride;
   for (let i = 0; i < n; i++) {
-    const d = speed[i]! * dt;
+    const d = (fear[i]! > 0 ? FLEE.speed : speed[i]!) * dt;
     s[i]! += d;
     phase[i] = (phase[i]! + d * turn) % (2 * Math.PI);
+    fear[i] = Math.max(0, fear[i]! - dt);
   }
   // Rows: at the end of a sidewalk, into a passage; at the end of a passage, onto the next sidewalk.
   const p = people.cursor();
@@ -149,6 +167,10 @@ export function stepPeople(people: People, net: SidewalkNet, dt: number, rng: Rn
 function pickWay(p: Cursor<typeof PERSON>, net: SidewalkNet, rng: Rng): void {
   ways.length = 0;
   net.onward(p.cell, p.edge, p.dir, p.side, p.across, ways);
+  // Running scared: the ways leading away from what they run from weigh more.
+  if (p.fear > 0 && net.away) {
+    for (let k = 0; k < ways.length; k += WAY) ways[k]! *= Math.exp(FLEE.favor * net.away(p.i, ways[k + 5]!, ways[k + 6]!, ways[k + 7]!, ways[k + 8]!));
+  }
   let total = 0;
   for (let k = 0; k < ways.length; k += WAY) total += ways[k]!;
   let r = rng.next() * total, k = 0;

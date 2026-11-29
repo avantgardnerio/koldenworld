@@ -27,11 +27,16 @@
 //   (placePeople) start walking. Cells beyond a larger distance are dropped,
 //   and with them everyone on their sidewalks. Ways on lead only into
 //   populated cells, so the edge of the populated area is like a dead end.
+// - Scared (scare: a smash, a shot, a car held up), people near it turn away
+//   from it and run; a carjacked driver bolts onto the sidewalk beside their
+//   car (bolt). Where the way on forks, a runner looks AWAY_OVER m down each
+//   way for the one taking them farthest from what they run from (away).
 
 import {
-  BODY, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, spawnPerson, stepPeople, type People, type SidewalkNet,
+  AWAY_OVER, BODY, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
+  type People, type SidewalkNet,
 } from "@game/sim";
-import { offsetPoint, placePeople, SIDEWALK, sidewalkOffset, turnPoint } from "@game/world";
+import { offsetPoint, placePeople, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { TrafficCell } from "./traffic-view.ts";
 
@@ -110,32 +115,97 @@ export class PeopleView implements SidewalkNet {
 
   /** Writes everyone in visible cells into `men` or `women` by their body, in the view frame. */
   instances(men: PersonInstances, women: PersonInstances): void {
-    const c = this.people.c, { p, q } = this;
+    const c = this.people.c, { p } = this;
     men.count = women.count = 0;
     for (let i = 0; i < this.people.count; i++) {
       if (!this.slots.get(c.cell[i]!)?.visible) continue;
-      let fx: number, fy: number;
-      if (c.leg[i] === PASSAGE) {
-        this.passagePoint(i, c.s[i]! - 0.05, q);
-        this.passagePoint(i, c.s[i]!, p);
-        this.passagePoint(i, c.s[i]! + 0.05, p.subarray(3));
-        [fx, fy] = [p[3]! - q[0]!, p[4]! - q[1]!];
-      } else {
-        this.sidewalkPoint(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.side[i]!, c.across[i]!, c.s[i]!, p);
-        [fx, fy] = [p[3]!, p[4]!];
-      }
-      const fl = Math.hypot(fx, fy) || 1, out = c.body[i] === BODY.woman ? women : men;
+      this.place(i, p);
+      const [fx, fy] = [p[3]!, p[4]!], fl = Math.hypot(fx, fy) || 1, out = c.body[i] === BODY.woman ? women : men;
       if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
         const grown = new Float32Array(out.data.length * 2);
         grown.set(out.data);
         out.data = grown;
       }
       const o = PERSON_STRIDE * out.count++, d = out.data;
-      d.set([p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, 1, POSE.upright, 0], o);
+      d.set([p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, c.fear[i]! > 0 ? WALKER.runGait : 1, POSE.upright, 0], o);
+    }
+  }
+
+  /**
+   * Everyone within `radius` m of `at` (view frame) runs from it for about `seconds` s: turned away from it, if they
+   * were walking toward it along a sidewalk.
+   */
+  scare(at: Vec3, radius: number, seconds: number): void {
+    const c = this.people.c, { p } = this;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.has(c.cell[i]!)) continue;
+      this.place(i, p);
+      const [dx, dy] = [p[0]! - at[0], p[1]! - at[1]];
+      if (Math.hypot(dx, dy) > radius) continue;
+      if (c.leg[i] === SIDEWALK_LEG && p[3]! * dx + p[4]! * dy < 0) this.turnAround(i);
+      this.frighten(i, at, seconds);
+    }
+  }
+
+  /**
+   * Someone (a carjacked driver) out of a car on (cell, edge) travelling `dir`, `s` m along: onto the sidewalk on its
+   * right (or the other one, if there's none there), running from `from` (view frame) for about `seconds` s.
+   */
+  bolt(cell: number, edge: number, dir: number, s: number, from: Vec3, seconds: number): void {
+    const tc = this.slots.get(cell);
+    if (!tc) return;
+    // A sidewalk on the car's right, else on its left (sidewalks: bit 1 left of from → to, bit 2 right).
+    const walks = tc.graph.edges.sidewalks[edge]!, right = dir > 0 ? 2 : 1;
+    const side = walks & right || !walks ? dir : -dir;
+    const i = spawnPerson(this.people, this, { cell, edge, side, dir, s }, this.rng);
+    const { p } = this;
+    this.place(i, p);
+    if (p[3]! * (p[0]! - from[0]) + p[4]! * (p[1]! - from[1]) < 0) this.turnAround(i);
+    this.frighten(i, from, seconds);
+  }
+
+  /** Person i's fear: about `seconds` s of it, from `at` (view frame, kept in their cell's frame). */
+  private frighten(i: number, at: Vec3, seconds: number): void {
+    const c = this.people.c, m = this.slots.get(c.cell[i]!)!.model, [x, y, z] = [at[0] - m[12]!, at[1] - m[13]!, at[2] - m[14]!];
+    c.fear[i] = Math.max(c.fear[i]!, seconds * (0.8 + 0.4 * this.rng.next()));
+    c.fleeCell[i] = c.cell[i]!;
+    c.fleeX[i] = m[0]! * x + m[1]! * y + m[2]! * z;
+    c.fleeY[i] = m[4]! * x + m[5]! * y + m[6]! * z;
+  }
+
+  /** Person i on a sidewalk, the other way: where they stand (s counted from the other end; across, the other side). */
+  private turnAround(i: number): void {
+    const c = this.people.c, tc = this.slots.get(c.cell[i]!)!;
+    c.dir[i] = -c.dir[i]!;
+    c.s[i] = tc.lengths[c.edge[i]!]! - c.s[i]!;
+    c.across[i] = -c.across[i]!;
+    c.end[i] = this.leave(c.cell[i]!, c.edge[i]!, c.dir[i]!);
+  }
+
+  /** Where person i is (p[0..2]) and which way they're going (p[3..4], not unit), in the view frame. */
+  private place(i: number, p: Float64Array): void {
+    const c = this.people.c, q = this.q;
+    if (c.leg[i] === PASSAGE) {
+      this.passagePoint(i, c.s[i]! - 0.05, q);
+      this.passagePoint(i, c.s[i]!, p);
+      this.passagePoint(i, c.s[i]! + 0.05, p.subarray(3));
+      [p[3], p[4]] = [p[3]! - q[0]!, p[4]! - q[1]!];
+    } else {
+      this.sidewalkPoint(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.side[i]!, c.across[i]!, c.s[i]!, p);
     }
   }
 
   // --- SidewalkNet -----------------------------------------------------------------
+
+  away(i: number, cell: number, edge: number, dir: number, side: number): number {
+    const c = this.people.c, fc = this.slots.get(c.fleeCell[i]!);
+    if (!fc || !this.slots.has(cell)) return 0;
+    const m = fc.model, [x, y] = [c.fleeX[i]!, c.fleeY[i]!], [fx, fy] = [m[0]! * x + m[4]! * y + m[12]!, m[1]! * x + m[5]! * y + m[13]!];
+    const { p, q } = this, s0 = this.enter(cell, edge, dir), s1 = Math.min(this.leave(cell, edge, dir), s0 + AWAY_OVER);
+    this.sidewalkPoint(cell, edge, dir, side, c.across[i]!, s0, p);
+    this.sidewalkPoint(cell, edge, dir, side, c.across[i]!, s1, q);
+    return Math.hypot(q[0]! - fx, q[1]! - fy) - Math.hypot(p[0]! - fx, p[1]! - fy);
+  }
 
   enter(cell: number, edge: number, dir: number): number {
     return this.reach(this.slots.get(cell)!, edge, dir > 0);
