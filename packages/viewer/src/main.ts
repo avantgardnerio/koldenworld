@@ -171,7 +171,9 @@ const CLERK_REACH = 2.4;
 const UNITS = [0, 1, 2, 3, 4, 6], DISPATCH_EVERY = 3, PATROL_REACH = 1000, CALL_OFF = 8, SENTENCE = 30, CELL = 2;
 /** s since they last fired that it's still a gunfight (the police hit less). */
 const GUNFIGHT = 5;
-/** Dead: s the camera stays over them; the blow that did it (a 9mm round's, J). */
+/** Run down by a unit, on foot: over `hurts` m/s it costs a heart (at most every `again` s), over `kills` it kills them. */
+const RAMMED = { hurts: 3, kills: 8, again: 1 };
+/** Dead: s the camera stays over them; the blow that does it if a shot (a 9mm round's, J). */
 const DEATH = 5, DEATH_BLOW = 500;
 /** s a heart takes to heal, while no one's after them. */
 const HEAL = 60;
@@ -579,6 +581,16 @@ async function start(): Promise<void> {
   let lastKnown: { lat: number; lon: number } | undefined;
   let policeSeen = false, nearCount = 0, dispatchIn = 0, calledOff = 0, lastStars = 0;
   let hitAndRun = false;  // a hit-and-run of theirs has been reported (till their stars are gone)
+  let ramIn = 0;          // s till a unit running them down can hurt them again
+  /** The car of the unit nearest them (view frame), for the way a ram threw them. */
+  const nearestUnit = (vf: CellFrame, me: Vec3): Vec3 => {
+    let best: Vec3 = me, bd = Infinity;
+    pursuit?.each(vf, (pos) => {
+      const d = Math.hypot(pos[0] - me[0], pos[1] - me[1]);
+      if (d < bd) [best, bd] = [pos, d];
+    });
+    return best;
+  };
   let jail: { until: number; lat: number; lon: number } | undefined;
   const taken = new Float64Array(5), policeNear = new Float64Array(5 * 260);
   const geo = (vf: CellFrame, p: readonly number[]) => {
@@ -630,8 +642,18 @@ async function start(): Promise<void> {
     if (aimed && wanted.stars < CRIMES.menacing && !calling(wanted)) crime("menacing", me);
     const running = !!foot && Math.hypot(foot.walker.vx, foot.walker.vy) > 1;
     const threat = aimed || (wanted.stars >= 3 && !!foot && !!heldGun(inventory) && running) || (!!drive && hitAndRun);
-    const { seen, busted } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, threat, mapCells, policeNear, k);
+    const { seen, busted, rammed } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, threat, mapCells, policeNear, k);
     if (seen) lastKnown = geo(vf, me);
+    // Run down by a unit: fast, it kills them (thrown as anyone run over is); slower, a heart (once a ram).
+    ramIn -= dt;
+    if (rammed > RAMMED.hurts && ramIn <= 0) {
+      ramIn = RAMMED.again;
+      const near = nearestUnit(vf, me), blow = 0.5 * SCATTER.mass * (RUN_OVER.thrown * rammed) ** 2;
+      if (rammed > RAMMED.kills) fall(vf, me, near, blow);
+      else hurt(vf, me, near);
+      thwack();
+      if (dead) return false;
+    }
     if (busted) {
       bust(vf, me);
       return false;
@@ -668,15 +690,15 @@ async function start(): Promise<void> {
   };
   // Dead: their parts where they fell, flying as anyone's do (from the shot that did it); the camera rising over them,
   // "busted", for DEATH s; then they wake up at the nearest hospital.
-  let dead: { lat: number; lon: number; h: number; heading: number; bx: number; by: number; seed: number; since: number } | undefined;
+  let dead: { lat: number; lon: number; h: number; heading: number; bx: number; by: number; seed: number; since: number; blow: number } | undefined;
   const busted = document.querySelector<HTMLElement>("#busted")!;
-  /** Down, in pieces: their stars, the units and their guns gone. */
-  const fall = (vf: CellFrame, me: Vec3, from: Vec3) => {
+  /** Down, in pieces (by a blow of `blow` J from `from`): their stars, the units and their guns gone. */
+  const fall = (vf: CellFrame, me: Vec3, from: Vec3, blow = DEATH_BLOW) => {
     const heading = foot ? yawPitch(camera.rot)[0] + Math.PI / 2 : drive?.car.heading ?? 0;
     // The blow, from the shot's way, in their frame (right, ahead).
     const [dx, dy] = [me[0] - from[0], me[1] - from[1]], dl = Math.hypot(dx, dy) || 1, [fx, fy] = [Math.cos(heading), Math.sin(heading)];
     const [wx, wy] = [dx / dl, dy / dl];
-    dead = { ...geo(vf, me), h: me[2], heading, bx: wx * fy - wy * fx, by: wx * fx + wy * fy, seed: (Math.random() * 2 ** 32) >>> 0, since: 0 };
+    dead = { ...geo(vf, me), h: me[2], heading, bx: wx * fy - wy * fx, by: wx * fx + wy * fy, seed: (Math.random() * 2 ** 32) >>> 0, since: 0, blow };
     Object.assign(wanted, createWanted());
     pursuit?.clear();
     lastKnown = undefined;
@@ -1138,7 +1160,7 @@ async function start(): Promise<void> {
         const [fx, fy] = [Math.cos(dead.heading), Math.sin(dead.heading)], [rx, ry] = [fy, -fx];
         playerParts.count.fill(0);
         for (let k = 0; k < PART_COUNT; k++) {
-          scatterPart(k, PLAYER_MIDS.subarray(3 * k, 3 * k + 3), dead.seed, DEATH_BLOW, dead.bx, dead.by, dead.since, o);
+          scatterPart(k, PLAYER_MIDS.subarray(3 * k, 3 * k + 3), dead.seed, dead.blow, dead.bx, dead.by, dead.since, o);
           const d = playerParts.data[k]!;
           d.set([at[0] + rx * o[0]! + fx * o[1]!, at[1] + ry * o[0]! + fy * o[1]!, at[2] + o[2]!]);
           for (let col = 0; col < 3; col++) {

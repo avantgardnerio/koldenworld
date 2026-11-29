@@ -40,18 +40,26 @@ describe("pursuit", () => {
     expect(t).toBeLessThan(30);
   });
 
-  it("a threat, its officer stands their ground, pistol up, and doesn't come for them", () => {
+  it("a threat on foot it sees, it drives straight at them, off the street, flat out, and runs them down", () => {
+    // Them 30 m off the road (north of it): no street goes there.
+    const p = new Pursuit(flat), me: [number, number, number] = [0, 30, 0];
+    p.add(frame, [-80, 0, 0], 1, 0, 0, 0);
+    let rammed = 0, t = 0;
+    for (; t < 20 && rammed === 0; t += 1 / 30) rammed = p.step(1 / 30, frame, me, me, false, 0, true, [{ roads: g, model: identity }], new Float64Array(0), 0).rammed;
+    expect(rammed).toBeGreaterThan(8);  // fast enough to kill
+    expect(p.table.c.out[0]).toBe(0);   // never out of the car
+  });
+
+  it("a threat it can't stop, its officer already out stands their ground, pistol up, and doesn't come for them", () => {
     const p = new Pursuit(flat), me: [number, number, number] = [0, 2, 0];
     p.add(frame, [-60, 0, 0], 1, 0, 0, 0);
+    for (let t = 0; t < 20; t += 1 / 30) p.step(1 / 30, frame, me, me, false, 0, false, [{ roads: g, model: identity }], new Float64Array(0), 0);
+    expect(p.table.c.out[0]).toBe(1);  // out, coming for them; then they turn a threat
     let busted = false;
-    for (let t = 0; t < 30; t += 1 / 30) busted ||= p.step(1 / 30, frame, me, me, false, 0, true, [{ roads: g, model: identity }], new Float64Array(0), 0).busted;
-    let aiming = 0, near = Infinity;
-    p.officers(frame, (pos, _fwd, a) => {
-      if (a) aiming++;
-      near = Math.hypot(pos[0] - me[0], pos[1] - me[1]);
-    });
+    for (let t = 0; t < 10; t += 1 / 30) busted ||= p.step(1 / 30, frame, [0, 2, 0], [0, 2, 0], false, 0, true, [{ roads: g, model: identity }], new Float64Array(0), 0).busted;
+    let aiming = 0;
+    p.officers(frame, (_pos, _fwd, a) => { if (a) aiming++; });
     expect([busted, aiming]).toEqual([false, 1]);
-    expect(near).toBeGreaterThan(BUST.foot);
   });
 
   it("doesn't bust them while they're driving off", () => {
@@ -64,21 +72,20 @@ describe("pursuit", () => {
 
   it("its officer, out, shoots at a threat at police field odds: fewer far off or in a gunfight; none out of range", () => {
     const shots = (gap: number, gunfight = false) => {
-      const p = new Pursuit(flat), me: [number, number, number] = [0, 2, 0];
-      p.add(frame, [-gap, 0, 0], 1, 0, 0, 0);
+      const p = new Pursuit(flat), me: [number, number, number] = [0, 2, 0], c = p.table.c;
+      p.add(frame, [-gap, -4, 0], 1, 0, 0, 0);
+      c.out[0] = 1;  // its officer out already, `gap` m off
       let fired = 0, hit = 0;
       for (let t = 0; t < 600; t += 0.2) {
-        // Held where it is: only seeing and shooting (steps finer than its quickest gap between shots).
+        // Held where they are: only seeing and shooting (steps finer than their quickest gap between shots).
+        [c.ox[0], c.oy[0], c.ovx[0], c.ovy[0]] = [-gap, 2, 0, 0];
         p.step(0.2, frame, me, me, false, 0, true, [], new Float64Array(0), 0);
-        p.table.c.x[0] = -gap;
-        p.table.c.vx[0] = 0;
         p.shoot(0.2, frame, me, gunfight, (_from, h) => { fired++; if (h) hit++; });
       }
       return { fired, hit };
     };
     // Field odds: about 30% a shot, fewer far off or in a gunfight; none out of range.
-    // (Its officer gets out within 25 m: the far case is past 20 m, where they hit less.)
-    const mid = shots(8), far = shots(24), fight = shots(8, true), out = shots(FIRE.range + 10);
+    const mid = shots(8), far = shots(FIRE.range - 2), fight = shots(8, true), out = shots(FIRE.range + 10);
     expect(mid.fired).toBeGreaterThan(400);
     expect(far.fired).toBeGreaterThan(400);
     expect(mid.hit / mid.fired).toBeGreaterThan(0.15);
@@ -92,7 +99,8 @@ describe("pursuit", () => {
     const p = new Pursuit(flat), me: [number, number, number] = [0, 2, 0];
     p.add(frame, [-60, 0, 0], 1, 0, 0, 0);
     p.add(frame, [60, 0, 0], -1, 0, 0, 0);
-    for (let t = 0; t < 20; t += 1 / 30) p.step(1 / 30, frame, me, me, false, 0, true, [{ roads: g, model: identity }], new Float64Array(0), 0);
+    // Out of their cars, coming for them.
+    for (let t = 0; t < 8; t += 1 / 30) p.step(1 / 30, frame, me, me, false, 0, false, [{ roads: g, model: identity }], new Float64Array(0), 0);
     let at: number[] = [];
     p.officers(frame, (pos, _f, _a, _p, _g, unit) => { if (unit === 0) at = [...pos]; });
     expect(at).toHaveLength(3);

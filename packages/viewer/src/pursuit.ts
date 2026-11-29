@@ -7,7 +7,10 @@
 // route, found again every REPLAN s or when that place moves), steering for a
 // point LOOK m ahead on it; once it sees them near (CHASE m), straight at
 // them. It slows for corners and as it closes in, backs out when it's stuck.
-// It sees them within SIGHT m with nothing between (walls).
+// It sees them within SIGHT m with nothing between (walls). Against a threat
+// (deadly force), seeing them, it leaves the streets and drives straight at
+// them, flat out, to run them down (it stays in the car); it reports what
+// speed it hit them at (rammed).
 //
 // Its officer gets out (by the driver's door) once it's stopped near them
 // (EXIT m) and sees them; the car stays put, brakes on. A threat to them
@@ -129,9 +132,9 @@ export class Pursuit {
    * them sees them, and whether they're busted.
    */
   step(dt: number, vf: Frame, me: Vec3, goal: Vec3, driving: boolean, speed: number, threat: boolean, cells: readonly RouteCell[],
-    near: Float64Array, n: number): { seen: boolean; busted: boolean } {
+    near: Float64Array, n: number): { seen: boolean; busted: boolean; rammed: number } {
     const t = this.table, c = t.c, local = this.local;
-    if (!local || t.count === 0) return { seen: false, busted: false };
+    if (!local || t.count === 0) return { seen: false, busted: false, rammed: 0 };
     const toL = frameToFrame(vf, local.anchorFrame, this.toLocal), toV = frameToFrame(local.anchorFrame, vf, this.toView);
     const L = (p: readonly number[]): [number, number, number] =>
       [0, 1, 2].map((k) => toL[k]! * p[0]! + toL[4 + k]! * p[1]! + toL[8 + k]! * p[2]! + toL[12 + k]!) as [number, number, number];
@@ -151,7 +154,7 @@ export class Pursuit {
       return this.step(dt, vf, me, goal, driving, speed, threat, cells, near, n);
     }
     local.setObstacles(near, n, vf, [SEDAN.length / 2, SEDAN.width / 2]);
-    let seen = false, busted = false;
+    let seen = false, busted = false, rammed = 0;
     const sight = (x: number, y: number, z: number) => {
       const to: Vec3 = [mx - x, my - y, mz + 1 - z], tl = Math.hypot(...to);
       return Math.hypot(to[0], to[1]) < SIGHT && local.raycast([x, y, z], [to[0] / tl, to[1] / tl, to[2] / tl], tl).t >= tl - 1;
@@ -178,9 +181,11 @@ export class Pursuit {
       // Seeing them: near, nothing between (from its roof to their middle).
       c.sees[i] = sight(v.x, v.y, v.z + SEDAN.height) ? 1 : 0;
       seen ||= c.sees[i] === 1;
-      // Where to: straight at them, seen near; else along its route to where they were last known.
-      let [tx, ty] = c.sees[i] && d < CHASE ? [mx, my] : [gx, gy];
-      if (!(c.sees[i] && d < CHASE)) {
+      // Where to: straight at them, seen near (or seen at all, to run them down); else along its route to where they
+      // were last known.
+      const ram = threat && c.sees[i] === 1, straight = ram || (c.sees[i] && d < CHASE);
+      let [tx, ty] = straight ? [mx, my] : [gx, gy];
+      if (!straight) {
         c.replan[i]! -= dt;
         const last = this.goals[i];
         if (!this.routes[i] || c.replan[i]! <= 0 || !last || Math.hypot(last[0] - gx, last[1] - gy) > MOVED) {
@@ -193,7 +198,8 @@ export class Pursuit {
       // Steering for it; as fast as the turn and the distance left allow.
       const fwd = v.vx * Math.cos(v.heading) + v.vy * Math.sin(v.heading);
       const angle = Math.atan2(ty - v.y, tx - v.x) - v.heading, a = Math.atan2(Math.sin(angle), Math.cos(angle));
-      const close = Math.hypot(gx - v.x, gy - v.y), want = Math.max(0, Math.min(PACE * Math.max(0.35, Math.cos(a)), 0.8 * Math.min(d, close) - STOP));
+      const close = Math.hypot(gx - v.x, gy - v.y);
+      const want = ram ? PACE * Math.max(0.5, Math.cos(a)) : Math.max(0, Math.min(PACE * Math.max(0.35, Math.cos(a)), 0.8 * Math.min(d, close) - STOP));
       let throttle = Math.max(-1, Math.min(1, (want - fwd) / 3)), steer = Math.max(-1, Math.min(1, -a / 0.5));
       // Stuck against something: back out, wheels the other way.
       c.stuck[i] = c.stuck[i]! < 0 ? c.stuck[i]! + dt : Math.abs(fwd) < 0.5 && want > 2 ? c.stuck[i]! + dt : 0;
@@ -201,14 +207,20 @@ export class Pursuit {
       if (c.stuck[i]! < 0) [throttle, steer] = [-1, -steer];
       stepVehicle(v, { throttle, steer, handbrake: false }, dt, local);
       this.write(i);
-      // Stopped near them, seeing them: the officer gets out, by the driver's door.
-      if (c.sees[i] && Math.hypot(v.vx, v.vy) < 1 && d < EXIT) {
+      // Running them down (on foot): it's on them, coming their way.
+      const [hx, hy] = [Math.cos(v.heading), Math.sin(v.heading)], [ax, ay] = [mx - v.x, my - v.y];
+      const along = ax * hx + ay * hy, aside = -ax * hy + ay * hx, closing = v.vx * ax + v.vy * ay > 0;
+      if (!driving && closing && Math.abs(along) < SEDAN.length / 2 + 0.6 && Math.abs(aside) < SEDAN.width / 2 + 0.6) {
+        rammed = Math.max(rammed, Math.hypot(v.vx, v.vy));
+      }
+      // Stopped near them, seeing them (and not out to run them down): the officer gets out, by the driver's door.
+      if (!ram && c.sees[i] && Math.hypot(v.vx, v.vy) < 1 && d < EXIT) {
         const [ex, ey] = door(v), w = placeWalker(ex, ey, Math.atan2(my - ey, mx - ex), local);
         [c.out[i], c.ox[i], c.oy[i], c.oz[i], c.oheading[i], c.lost[i], c.arrest[i]] = [1, w.x, w.y, w.z, w.heading, 0, 0];
         [c.ovx[i], c.ovy[i], c.ovz[i], c.oair[i], c.fireIn[i]] = [0, 0, 0, 0, FIRE.first];
       }
     }
-    return { seen, busted };
+    return { seen, busted, rammed };
   }
 
   /**
