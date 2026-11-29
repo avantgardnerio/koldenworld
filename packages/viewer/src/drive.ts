@@ -5,7 +5,7 @@
 // a slide shows. Getting out (F) leaves it parked: where it stands and which
 // way it faces, to start from again (Drive.from).
 
-import { forwardSpeed, placeVehicle, stepVehicle, type DriveInput, type Vehicle } from "@game/sim";
+import { forwardSpeed, placeVehicle, SEDAN, stepVehicle, type CarSpec, type DriveInput, type Vehicle } from "@game/sim";
 import { enuFrame, frameToFrame, type Frame, type Vec3 } from "@game/world";
 import { fromYawPitch } from "./camera.ts";
 import type { GlobeCamera } from "./globe-camera.ts";
@@ -22,6 +22,7 @@ export interface Parked {
   lat: number;
   lon: number;
   heading: number;
+  spec: CarSpec;  // what kind of car
 }
 
 export class Drive {
@@ -31,17 +32,17 @@ export class Drive {
   private tilt = 0;     // the camera's share of the car's pitch, radians (lagging it)
   private w: LoadedWorld;
 
-  /** Starts at rest at a point, facing `heading` (radians counterclockwise from east). */
-  constructor(lat: number, lon: number, heading: number, w: LoadedWorld) {
+  /** Starts at rest at a point, facing `heading` (radians counterclockwise from east); a `spec` car (a sedan). */
+  constructor(lat: number, lon: number, heading: number, w: LoadedWorld, spec: CarSpec = SEDAN) {
     this.w = w;
     this.local = new LocalWorld(lat, lon, w);
-    this.car = placeVehicle(0, 0, heading, this.local);
+    this.car = placeVehicle(0, 0, heading, this.local, spec);
     this.yaw = heading;
   }
 
   /** Back in a parked car. */
   static from(p: Parked, w: LoadedWorld): Drive {
-    return new Drive(p.lat, p.lon, p.heading, w);
+    return new Drive(p.lat, p.lon, p.heading, w, p.spec);
   }
 
   step(input: DriveInput, dt: number): void {
@@ -75,7 +76,7 @@ export class Drive {
     // Its heading carried from the anchor's ENU frame into the one where it stands.
     const there = enuFrame({ lat, lon, h: 0 }), m = frameToFrame(this.local.anchorFrame, there);
     const [dx, dy] = [m[0]! * Math.cos(c.heading) + m[4]! * Math.sin(c.heading), m[1]! * Math.cos(c.heading) + m[5]! * Math.sin(c.heading)];
-    return { lat, lon, heading: Math.atan2(dy, dx) };
+    return { lat, lon, heading: Math.atan2(dy, dx), spec: c.spec };
   }
 
   /**

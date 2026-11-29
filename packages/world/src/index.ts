@@ -37,6 +37,9 @@ export {
 } from "./building-mesh.ts";
 export type { FileMetadata } from "./arrow-util.ts";
 export {
+  CARGO_PALETTE, cargoMeshes, CONTAINER, CONTAINER_COLORS, containerMesh, containerModel, CRATE, CRATE_MODEL, crateMesh,
+} from "./cargo.ts";
+export {
   GATEWAY, GATEWAY_KINDS, gatewayAround, gatewaysFromArrow, greatCircle, type GatewayKind, type Gateways,
 } from "./gateways.ts";
 export {
@@ -45,7 +48,7 @@ export {
 } from "./water.ts";
 export { ACTIONS, SIGN_SETBACK, signText, streetSigns, type StreetSigns } from "./signs.ts";
 export {
-  BROKEN, brokenModel, CAR_MODEL_COUNT, CAR_PAINTS, CAR_PALETTE, carMeshes, isPolice, LIGHTS, PAINT_WEIGHTS, POLICE_MODEL, policeModel,
+  BROKEN, brokenModel, CAR_MODEL_COUNT, CAR_PAINTS, CAR_PALETTE, carMeshes, isPickup, isPolice, LIGHTS, PAINT_WEIGHTS, PICKUP_MODEL, pickupMesh, pickupModel, POLICE_MODEL, policeModel,
   sedanMesh, withLights, type CarShape,
 } from "./cars.ts";
 export type { ModelMesh } from "./model-mesh.ts";

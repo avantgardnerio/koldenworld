@@ -8,7 +8,7 @@
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
 //   job=cash|boost|piece: someone near hails them with that job at once (on foot); job=heist: a heist from the start (its
-//   meet the nearest place, its target a bank near); job=pickup: a pickup from the start (at an airfield or port near).
+//   meet the nearest place, its target a bank near); job=pickup: a pickup from the start (at an airfield or port near); job=unload: at a port.
 //   The URL describes the whole view.
 //
 // Three tiers of ground from the Rust generator (/ground/<token>/…): far tiles
@@ -33,11 +33,12 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
-  GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways,
+  GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
+import { cratePose, doorway, yardContainers, type Yard } from "./yard.ts";
 import { fromYawPitch, MIN_ALTITUDE, NEAR, viewProjection, yawPitch } from "./camera.ts";
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
@@ -57,7 +58,7 @@ import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
   BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
-  heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, pickupJob, report, Rng, SEDAN, stepWanted, suppressed,
+  heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, SEDAN, stepWanted, suppressed,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
 import { glassBreak, gunshot, sirens, thwack } from "./audio.ts";
@@ -196,16 +197,22 @@ const JOB = { every: [40, 90], near: 4, far: 25, wait: 40, reach: 1.8, meet: [25
 /** What each kind of job asks for, as the phone puts it. */
 const JOB_WANTS: Record<JobKind, (j: Job) => string> = {
   cash: (j) => `$${j.ask}`, boost: () => "a stolen car", piece: () => "a pistol", heist: (j) => `$${j.ask.toLocaleString()} (the cut)`,
-  pickup: () => "the package",
+  pickup: () => "the package", unload: (j) => `${j.ask} crates`,
 };
 /** The ways-in table's version (cellgen's gateways.rs VERSION). */
 const GATEWAYS_VERSION = 1;
 /**
- * A pickup: at a way in (GATEWAY kinds: small airfields and seaplane bases; ports once there's something to unload
- * there) `around` m off, any (none, as far as the last). There a plane is parked (a light one), its pilot `side` m off its right wing, facing it;
+ * A pickup: at a way in (GATEWAY kinds: small airfields and seaplane bases, and ports: there an unload) `around` m
+ * off, any (none, as far as the last). There a plane is parked (a light one), its pilot `side` m off its right wing, facing it;
  * they call out within `hail` m.
  */
-const PICKUP_AT = { around: [3000, 60_000, 250_000], kinds: [GATEWAY.small, GATEWAY.seaplane], side: 7, hail: 40 } as const;
+const PICKUP_AT = { around: [3000, 60_000, 250_000], kinds: [GATEWAY.small, GATEWAY.seaplane, GATEWAY.port], side: 7, hail: 40 } as const;
+/**
+ * An unload: the yard `back` m on from the street nearest the port's point, toward it; crates a vehicle holds (a
+ * pickup's bed, a car's trunk); where in a pickup's bed each lies (its frame: across, ahead, up: rows across it, two
+ * high).
+ */
+const UNLOAD_AT = { back: 14, holds: { truck: 6, car: 1 }, bed: { rows: [-1.0, -1.65, -2.3], floor: 0.82 } } as const;
 /** The parked plane's model: a light one (aircraftMeshes' order: kinds, then tails). */
 const PARKED_PLANE = AIRCRAFT_KINDS.indexOf("light") * TAIL_COLORS;
 /**
@@ -243,7 +250,7 @@ const showPeople = params.get("people") !== "0";
 const armed = params.get("armed") === "1";
 /** cash=<n>: they start with $n on Vonmo (testing what stores sell). */
 const cash = Math.max(0, Math.round(Number(params.get("cash") ?? 0)) || 0);
-const jobParam = params.get("job"), JOB_START = (["cash", "boost", "piece", "heist", "pickup"] as const).find((k) => k === jobParam);
+const jobParam = params.get("job"), JOB_START = (["cash", "boost", "piece", "heist", "pickup", "unload"] as const).find((k) => k === jobParam);
 const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
@@ -526,10 +533,13 @@ async function start(): Promise<void> {
   // Props: doors in their doorways (as the cars are drawn, a model per kind of prop).
   const propRenderer = createCarRenderer(gl, createCarModels(gl, propMeshes(), new ImageData(new Uint8ClampedArray(PROPS_PALETTE), 16, 1)));
   const propInstances: CarInstances = { data: PROPS.map(() => new Float32Array(6 * 256)), count: PROPS.map(() => 0) };
+  // Cargo: an unload's yard of containers, its crates (in it, in their arms, in their pickup's bed).
+  const cargoRenderer = createCarRenderer(gl, createCarModels(gl, cargoMeshes(), new ImageData(new Uint8ClampedArray(CARGO_PALETTE), 16, 1)));
+  const cargoInstances: CarInstances = { data: Array.from({ length: CRATE_MODEL + 1 }, () => new Float32Array(6 * 64)), count: new Array(CRATE_MODEL + 1).fill(0) };
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
-  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean } | undefined;
+  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean; cargo?: "open" | "crate" | "load" } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
   /** Puts down the sign they carry, at their feet, lying the way they face. */
@@ -554,7 +564,14 @@ async function start(): Promise<void> {
   type Place = { name: string; lat: number; lon: number };
   // A big job's place (to hold up, or a way in to pick up at), whether that's done (held up; the package in hand), and s
   // held up so far.
-  let errand: { job: Job; meet?: Place; said?: string; target?: Place; got: boolean; holding: number } | undefined;
+  // An unload's: its yard (found once its ground's loaded: the job's container's middle, and the water's way), whether
+  // its doors are pried open, the crates still in it.
+  type YardAt = { lat: number; lon: number; h: number; u: [number, number]; seed: number };
+  let errand: {
+    job: Job; meet?: Place; said?: string; target?: Place; got: boolean; holding: number; yard?: YardAt; opened?: boolean; inBox?: number;
+  } | undefined;
+  // A crate in their arms; crates in the vehicle they drive (or left parked).
+  let crateInArms = false, cargo = 0;
   let lastJob: JobKind | undefined, rep = 0, hailIn = JOB.every[0], payBack: { in: number; job: Job } | undefined;
   let stolen = false;
   let jobStart = JOB_START, jobStartIn = 0;  // job=: straight into one, once they're on foot (looked for each s)
@@ -643,7 +660,7 @@ async function start(): Promise<void> {
     const at = ecefToLocal(vf, geodeticToEcef({ lat: p.lat, lon: p.lon, h: 0 })), far = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
     return { far, km: far < 1000 ? `${Math.round(far / 10) * 10} m` : `${(far / 1000).toFixed(1)} km` };
   };
-  const have = (): Have => ({ money: inventory.money, pistol: inventory.items.includes("pistol"), stolenCar: !!drive && stolen, got: errand?.got });
+  const have = (): Have => ({ money: inventory.money, pistol: inventory.items.includes("pistol"), stolenCar: !!drive && stolen, got: errand?.got, crates: drive ? cargo : 0 });
   // The job card, top middle, while there's a job: what they said, and what's left to do.
   const jobCard = document.querySelector<HTMLElement>("#job")!, jobSaid = jobCard.querySelector<HTMLElement>(".said")!;
   const jobTodo = jobCard.querySelector<HTMLElement>(".todo")!;
@@ -655,7 +672,14 @@ async function start(): Promise<void> {
       said = `“${j.line}”${errand.said ? ` “${errand.said}”` : ""}`;
       if (!m) todo = "Walk up to them and click to talk";
       else if (!vf || !me) todo = `${JOB_WANTS[j.kind](j)} to ${m.name}`;
-      else if (t && !errand.got && j.kind === "pickup") {
+      else if (t && !errand.got && j.kind === "unload") {
+        const y = yardOf(vf), { km } = away(vf, me, t), inBed = `${cargo} of ${j.ask} loaded`;
+        todo = !y ? `Find container ${j.box} at ${t.name} · ${km}`
+          : !errand.opened ? `Pry open container ${j.box}: its doors face the street · ${Math.round(Math.hypot(doorway(y)[0] - me[0]!, doorway(y)[1] - me[1]!))} m`
+          : holds() < j.ask ? `${inBed}. Your ride holds only ${holds()}: carjack a pickup and park it by the yard`
+          : crateInArms ? `${inBed}. Carry it to your ${holds() === UNLOAD_AT.holds.truck ? "pickup" : "car"} and click to load`
+          : `${inBed}. Take a crate from the container (click by it)`;
+      } else if (t && !errand.got && j.kind === "pickup") {
         const { far, km } = away(vf, me, t), scene = far < 2000 && pickupScene(vf);
         const pilot = scene && Math.round(Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!));
         todo = !scene ? `Meet the pilot at ${t.name} · ${km}`
@@ -700,18 +724,22 @@ async function start(): Promise<void> {
    * The big job after `done` (a heist, or a pickup: BIG's odds), from its contact at `meet`: somewhere to hold up near,
    * or a way in near (an airfield or a port, any of them); none (or the ways in not here yet), a heist, or nothing.
    */
-  const bigJob = (vf: CellFrame, me: readonly number[], done: Job, meet: Place, kind = nextBig(jobRng, done.kind)): boolean => {
-    if (kind === "pickup" && gateways) {
+  const bigJob = (vf: CellFrame, me: readonly number[], done: Job, meet: Place, kind: "heist" | "pickup" | "unload" = nextBig(jobRng, done.kind)): boolean => {
+    if (kind !== "heist" && gateways) {
+      // A way in: at an airfield, a pickup; at a port, an unload (`unload`: a port only).
       const g = gateways, here = geo(vf, me), [lo, hi, farthest] = PICKUP_AT.around, r = jobRng.next();
-      let i = gatewayAround(g, here.lat, here.lon, lo, hi, PICKUP_AT.kinds, r);
-      if (i < 0) i = gatewayAround(g, here.lat, here.lon, lo, farthest, PICKUP_AT.kinds, r);  // the back of beyond
+      const kinds = kind === "unload" ? [GATEWAY.port] : PICKUP_AT.kinds;
+      let i = gatewayAround(g, here.lat, here.lon, lo, hi, kinds, r);
+      if (i < 0) i = gatewayAround(g, here.lat, here.lon, lo, farthest, kinds, r);  // the back of beyond
       if (i >= 0) {
-        const next = pickupJob(jobRng, done, g.name[i]!, g.kind[i] === GATEWAY.port);
-        errand = { job: next, meet, target: { name: g.name[i]!, lat: g.lat[i]!, lon: g.lon[i]! }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
+        const port = g.kind[i] === GATEWAY.port, name = g.name[i]!;
+        const next = port ? unloadJob(jobRng, done, name) : pickupJob(jobRng, done, name, false);
+        errand = { job: next, meet, target: { name, lat: g.lat[i]!, lon: g.lon[i]! }, said: meetLine(jobRng, next, meet.name), got: false, holding: 0 };
+        if (port) [errand.opened, errand.inBox] = [false, next.ask];
         destination = { ...errand.target!, job: true };
         route = undefined;
         say(next.contact, next.line);
-        phone.notify("job", `pick up at ${g.name[i]}`);
+        phone.notify("job", port ? `container ${next.box} at ${name}` : `pick up at ${name}`);
         return true;
       }
     }
@@ -740,6 +768,42 @@ async function start(): Promise<void> {
     const pilot: Vec3 = [plane[0] + rx * side, plane[1] + ry * side, plane[2]];
     return { plane: plane as Vec3, fwd, pilot, pilotFwd: [-rx, -ry, 0] as Vec3 };
   };
+  /**
+   * An unload's yard, in the view frame: found once the port's ground is loaded (the street nearest the port's point,
+   * then on toward it), and kept.
+   */
+  const yardOf = (vf: CellFrame): Yard | undefined => {
+    const t = errand?.target;
+    if (!t || errand?.job.kind !== "unload" || !streamer.get(cellFromLatLon(t.lat, t.lon, CELL_LEVEL))) return undefined;
+    if (!errand.yard) {
+      const p = ecefToLocal(vf, geodeticToEcef({ lat: t.lat, lon: t.lon, h: groundAt(t.lat, t.lon) })), road = nearestRoad(mapCells, p, 0);
+      if (!road) return undefined;
+      const [dx, dy] = [p[0] - road[0], p[1] - road[1]], dl = Math.hypot(dx, dy), u: [number, number] = dl > 1 ? [dx / dl, dy / dl] : [1, 0];
+      const g = geo(vf, [road[0] + u[0] * (UNLOAD_AT.back + CONTAINER.length / 2), road[1] + u[1] * (UNLOAD_AT.back + CONTAINER.length / 2)]);
+      errand.yard = { ...g, h: groundAt(g.lat, g.lon), u, seed: Math.round(t.lat * 1e4) ^ Math.round(t.lon * 1e4) };
+    }
+    const y = errand.yard;
+    return { at: ecefToLocal(vf, geodeticToEcef({ lat: y.lat, lon: y.lon, h: y.h })) as Vec3, u: y.u, seed: y.seed };
+  };
+  /** How many crates the vehicle they have holds (driving it, or parked by them): a pickup's bed, else a trunk. */
+  const holds = () => ((drive?.car.spec ?? foot?.car?.spec) === PICKUP_TRUCK ? UNLOAD_AT.holds.truck : UNLOAD_AT.holds.car);
+  /** A click at the yard: the doors pried open (a crime, if seen), a crate taken up, or one loaded into their vehicle. */
+  const cargoAction = (what: "open" | "crate" | "load", me: Vec3) => {
+    if (!errand) return;
+    if (what === "open") {
+      errand.opened = true;
+      thwack();
+      crime("vandalism", me);
+    } else if (what === "crate") {
+      errand.inBox = (errand.inBox ?? 1) - 1;
+      crateInArms = true;
+    } else if (cargo < holds()) {
+      cargo++;
+      crateInArms = false;
+    } else {
+      phone.notify("job", `it's full: it holds ${holds()}. you need a pickup`);
+    }
+  };
   /** Talking to the pilot: the package handed over; back to the meet. */
   const takePackage = () => {
     if (!errand?.meet) return;
@@ -751,8 +815,11 @@ async function start(): Promise<void> {
   };
   /** A pickup's package lost (busted, dead): the job with it. */
   const losePackage = () => {
-    if (errand?.job.kind !== "pickup" || !errand.got) return;
-    phone.notify("text", `${errand.job.contact}: you lost my package?? we're done`);
+    crateInArms = false;
+    cargo = 0;
+    const lost = errand && ((errand.job.kind === "pickup" && errand.got) || (errand.job.kind === "unload" && errand.opened));
+    if (!lost) return;
+    phone.notify("text", `${errand!.job.contact}: you lost my ${errand!.job.kind === "unload" ? "crates" : "package"}?? we're done`);
     errand = undefined;
     if (destination?.job) destination = route = undefined;
   };
@@ -772,9 +839,9 @@ async function start(): Promise<void> {
       loadGateways();
       // Straight into a job (job=): hailed with it, or (a big one) given one, its meet the nearest place, once there's
       // somewhere to do it (and, for a pickup, the ways in are here).
-      if (jobStart === "heist" || jobStart === "pickup") {
+      if (jobStart === "heist" || jobStart === "pickup" || jobStart === "unload") {
         // The meet: the nearest named place (none near, right here).
-        if (jobStart === "pickup" && !gateways) return;
+        if (jobStart !== "heist" && !gateways) return;
         const near = nearestPlace(mapCells, [me[0]!, me[1]!], JOB.startMeet), here = geo(vf, me);
         const [lon, lat] = near ? enuUnprojection(vf)(near.x, near.y) : [here.lon, here.lat];
         if (!bigJob(vf, me, offerJob(jobRng), { name: near?.name ?? "where you started", lat, lon }, jobStart)) return;
@@ -800,6 +867,15 @@ async function start(): Promise<void> {
       return;
     }
     const job = errand.job, t = errand.target;
+    if (t && !errand.got && job.kind === "unload") {
+      // An unload: done at the yard by clicks; once all its crates are in, back to the meet.
+      if (cargo < job.ask) return;
+      errand.got = true;
+      phone.notify("job", `all ${job.ask} crates in · back to ${errand.meet.name}`);
+      destination = { ...errand.meet, job: true };
+      route = undefined;
+      return;
+    }
     if (t && !errand.got && job.kind === "pickup") {
       // A pickup: the pilot waits by their plane; on foot, they call out (the package is theirs once they talk).
       const scene = pickupScene(vf);
@@ -843,6 +919,10 @@ async function start(): Promise<void> {
     } else if (job.kind === "heist") {
       inventory.money -= job.ask;
       phone.notify("vonmo", `−$${job.ask.toLocaleString()} · ${job.contact}'s cut`);
+    } else if (job.kind === "unload") {
+      cargo -= job.ask;
+      inventory.money += job.pay;
+      phone.notify("vonmo", `+$${job.pay.toLocaleString()} · for ${job.ask} crates`);
     } else {
       if (job.kind === "boost" && drive) {
         // Out of the car, on foot beside it; it's theirs now (gone).
@@ -850,6 +930,7 @@ async function start(): Promise<void> {
         foot = onFoot(new OnFoot(car.lat, car.lon, car.heading, loaded));
         drive = undefined;
         stolen = false;
+        cargo = 0;
       } else if (job.kind === "piece") {
         drop(inventory, inventory.items.indexOf("pistol"));
       }
@@ -865,6 +946,26 @@ async function start(): Promise<void> {
     if (!bigJob(vf, me, job, meet)) say(job.contact, job.kind === "cash" ? "good. you'll get it back when it's done" : "nice. pleasure doing business");
   };
   const hailAt = new Float64Array(3);
+  /** The yard (an unload's), its crates, a crate in their arms, and those in their pickup's bed: drawn. */
+  const drawCargo = (f: Parameters<typeof cargoRenderer.draw>[0], vf: CellFrame, sun: Parameters<typeof cargoRenderer.draw>[1]) => {
+    cargoInstances.count.fill(0);
+    const y = yardOf(vf);
+    if (y && errand) {
+      yardContainers(y, !!errand.opened, cargoInstances, addCar);
+      for (let k = 0; k < (errand.inBox ?? 0); k++) addCar(cargoInstances, CRATE_MODEL, cratePose(y, k));
+    }
+    // A pose's frame: right (level), ahead, up; a crate held across it, `ahead` on and `up` above its foot.
+    const across = (p: { pos: Vec3 | number[]; fwd: Vec3 | number[] }, x: number, ahead: number, up: number) => {
+      const fl = Math.hypot(p.fwd[0]!, p.fwd[1]!) || 1, [fx, fy] = [p.fwd[0]! / fl, p.fwd[1]! / fl], [rx, ry] = [fy, -fx];
+      return { pos: [p.pos[0]! + rx * x + fx * ahead, p.pos[1]! + ry * x + fy * ahead, p.pos[2]! + up] as Vec3, fwd: [rx, ry, 0] as Vec3 };
+    };
+    if (crateInArms && foot) addCar(cargoInstances, CRATE_MODEL, across(foot.pose(vf), 0, 0.45, 0.75));
+    const car = holds() === UNLOAD_AT.holds.truck ? (drive?.pose(vf) ?? foot?.carPose(vf)) : undefined, B = UNLOAD_AT.bed;
+    for (let k = 0; car && k < cargo; k++) {
+      addCar(cargoInstances, CRATE_MODEL, across(car, 0, B.rows[k % B.rows.length]!, B.floor + CRATE.height * Math.floor(k / B.rows.length)));
+    }
+    if (cargoInstances.count.some((n) => n > 0)) cargoRenderer.draw(f, sun, ROAD_BIAS, cargoInstances);
+  };
 
   // The police: units after them while they're wanted (more, the more stars), from the patrols near, else the nearest
   // station; where they were last known (where a report put them, or a unit saw them) is where they make for. Seeing
@@ -1158,7 +1259,7 @@ async function start(): Promise<void> {
 
   // Vehicle models: generated, a sedan (sim's SEDAN) in each paint.
   const carRenderer: CarRenderer = createCarRenderer(gl,
-    createCarModels(gl, carMeshes(SEDAN), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1)), CAR_LOD_DISTANCE);
+    createCarModels(gl, carMeshes(SEDAN, PICKUP_TRUCK), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1)), CAR_LOD_DISTANCE);
   status.carModels = CAR_MODEL_COUNT;
 
   const visible: CellGpu[] = [];  // reused every frame
@@ -1274,6 +1375,19 @@ async function start(): Promise<void> {
         }
       }
     }
+    // At an unload's yard: the container's doors to pry, a crate in it to take up; a crate in their arms, their vehicle
+    // to load it into.
+    const yard = walker && foot && !foot.aiming && !within ? yardOf(vf) : undefined;
+    if (yard && errand && walker) {
+      const door = doorway(yard), atDoor = Math.hypot(door[0] - walker[0], door[1] - walker[1]);
+      const k = (errand.inBox ?? 0) - 1, crate = k >= 0 ? cratePose(yard, k).pos : undefined;
+      if (!errand.opened && atDoor < JOB.reach + 0.8) within = { sign: -1, action: ACTIONS.container[0], cargo: "open" };
+      else if (errand.opened && crate && !crateInArms && foot!.holding === "hands" && !foot!.carrying
+        && (Math.hypot(crate[0] - walker[0], crate[1] - walker[1]) < JOB.reach || atDoor < JOB.reach + 0.8)) {
+        within = { sign: -1, action: ACTIONS.crate[0], cargo: "crate" };
+      }
+    }
+    if (crateInArms && foot?.car && foot.nearCar && !within) within = { sign: -1, action: ACTIONS.load[0], cargo: "load" };
     // The pilot, at a pickup.
     const scene = walker && foot && !foot.aiming && !within ? pickupScene(vf) : undefined;
     if (scene && Math.hypot(scene.pilot[0] - walker![0], scene.pilot[1] - walker![1], scene.pilot[2] - walker![2]) < JOB.reach) {
@@ -1377,6 +1491,7 @@ async function start(): Promise<void> {
         addCar(carInstances, car.model, car);
       }
       carTriangles = carRenderer.draw(f, sun, ROAD_BIAS, carInstances);
+      drawCargo(f, vf, sun);
     }
     if (foot) {
       foot.instance(vf, playerInstances);
@@ -1647,6 +1762,11 @@ async function start(): Promise<void> {
         shop.open(within.store.name, within.store.goods);
         input.fire = 0;
       }
+      if (input.fire && within?.cargo) {
+        cargoAction(within.cargo, foot.pose(viewFrame(camera)).pos as Vec3);
+        within = undefined;
+        input.fire = 0;
+      }
       if (input.fire && within?.pilot) {
         takePackage();
         within = undefined;
@@ -1672,7 +1792,7 @@ async function start(): Promise<void> {
         within = undefined;
         input.fire = 0;
       }
-      if (input.fire && within && !within.store && within.stranger === undefined && !within.pilot && foot.holding === "hands" && !foot.carrying) {
+      if (input.fire && within && !within.store && within.stranger === undefined && !within.pilot && !within.cargo && foot.holding === "hands" && !foot.carrying) {
         const { g, sign } = within;
         if (g) {
           const s = g.streetSigns!;
@@ -1757,11 +1877,16 @@ async function start(): Promise<void> {
       drive = new Drive(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded);
       playerModel = PLAYER_MODEL;
       stolen = false;
+      cargo = 0;
       wake();
     }
   });
   addEventListener("keydown", (e) => {
     if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || jail) return;
+    if (crateInArms) {
+      phone.notify("job", "load the crate first (click by your vehicle)");
+      return;
+    }
     wheel = pedal = 0;
     if (drive) {
       const car = drive.parked();
@@ -1775,9 +1900,10 @@ async function start(): Promise<void> {
       // A carjacked car: out of the traffic, theirs to drive, as it is (its broken window too).
       dropSign(foot);
       const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
-      drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded);
+      drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded, isPickup(model!) ? PICKUP_TRUCK : SEDAN);
       playerModel = model!;
       stolen = true;
+      cargo = 0;
       foot = undefined;
       // What the driver left behind.
       const found = lootCar(inventory);

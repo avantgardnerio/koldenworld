@@ -77,6 +77,16 @@ export const SEDAN: CarSpec = {
   grip: 9, slideGrip: 1.2,
 };
 
+/** A full-size crew-cab pickup: bigger, heavier (slower to speed up and to stop), on taller wheels; a bed behind. */
+export const PICKUP_TRUCK: CarSpec = {
+  length: 5.6, width: 2.0, height: 1.9, wheelbase: 3.6, track: 1.72, wheelRadius: 0.4, wheelWidth: 0.27,
+  accel: 4, brake: 10, reverseMax: 6, maxSpeed: 45,
+  drag: 0.0016, engineBrake: 2.2, coastDrag: 0.35,
+  reverseDelay: 0.3,
+  maxSteer: 0.5, steerRate: 2, steerFalloff: 16,
+  grip: 8, slideGrip: 1.1,
+};
+
 /** What's the same for every car. */
 export const VEHICLE = {
   bounce: 0.15, scrub: 0.25,                           // hitting a wall: velocity into it kept, reversed; along it lost

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDeliver, expand, HEIST, nextBig, PICKUP, pickupJob, heistCut, heistJob, heistTake, JOB_KINDS, meetLine, NEXT, offerJob, PAY, payout, Rng, type JobKind } from "../src/index.ts";
+import { canDeliver, expand, HEIST, nextBig, PICKUP, pickupJob, UNLOAD, unloadJob, heistCut, heistJob, heistTake, JOB_KINDS, meetLine, NEXT, offerJob, PAY, payout, Rng, type JobKind } from "../src/index.ts";
 
 describe("missions", () => {
   it("barks every slot filled, the amount in a cash job's", () => {
@@ -19,7 +19,7 @@ describe("missions", () => {
   });
 
   it("draws the next kind by the Markov odds on the last", () => {
-    const rng = new Rng(2), n = 20_000, after: Record<JobKind, number> = { cash: 0, boost: 0, piece: 0, heist: 0, pickup: 0 };
+    const rng = new Rng(2), n = 20_000, after: Record<JobKind, number> = { cash: 0, boost: 0, piece: 0, heist: 0, pickup: 0, unload: 0 };
     for (let k = 0; k < n; k++) after[offerJob(rng, "boost").kind]++;
     for (const kind of JOB_KINDS) expect(after[kind] / n).toBeCloseTo(NEXT.boost[kind], 1);
   });
@@ -74,5 +74,19 @@ describe("missions", () => {
     expect(canDeliver(boat, none)).toBe(false);
     expect(canDeliver(boat, { ...none, got: true })).toBe(true);
     expect(payout(rng, boat)).toBe(boat.pay);
+  });
+
+  it("at a port, an unload: a container by its code, so many crates in it, paid a crate", () => {
+    const rng = new Rng(7), done = pickupJob(rng, heistJob(rng, offerJob(rng), "Bank"), "Strip", false);
+    const job = unloadJob(rng, done, "Port of Cape Town");
+    expect(job).toMatchObject({ kind: "unload", tier: 4, contact: done.contact });
+    expect(job.box).toMatch(/^[A-Z]{3}U \d{6} \d$/);
+    expect(job.line).toContain("Port of Cape Town");
+    expect(job.ask).toBeGreaterThanOrEqual(UNLOAD.crates[0]);
+    expect(job.ask).toBeLessThanOrEqual(UNLOAD.crates[1]);
+    const none = { money: 0, pistol: false, stolenCar: false };
+    expect(canDeliver(job, { ...none, crates: job.ask - 1 })).toBe(false);
+    expect(canDeliver(job, { ...none, crates: job.ask })).toBe(true);
+    expect(payout(rng, job)).toBe(job.pay);
   });
 });

@@ -8,7 +8,7 @@ export {
   type Caliber, type Good, type Gun, type Inventory, type ItemKind,
 } from "./inventory.ts";
 export {
-  BAD, BARKS, BIG, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, nextBig, offerJob, PAY, payout, PICKUP, pickupJob, PICKUPS, RANK,
+  BAD, BARKS, BIG, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, nextBig, offerJob, PAY, payout, PICKUP, pickupJob, PICKUPS, RANK, UNLOAD, unloadJob, UNLOADS,
   type Have, type Job, type JobKind,
 } from "./missions.ts";
 export { Rng } from "./rng.ts";
@@ -22,6 +22,6 @@ export {
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {
-  forwardSpeed, placeVehicle, rectangleSegment, SEDAN, stepVehicle, VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
+  forwardSpeed, PICKUP_TRUCK, placeVehicle, rectangleSegment, SEDAN, stepVehicle, VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
 } from "./vehicle.ts";
 export { calling, COOL, createWanted, CRIMES, report, stepWanted, VICTIMS, type Crime, type Wanted } from "./wanted.ts";

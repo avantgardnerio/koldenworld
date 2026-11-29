@@ -25,10 +25,15 @@
 // near, as anywhere), with a package to bring back; paid (PICKUP.pay, more
 // each tier) on delivery. Losing it (busted, dead) loses the job. Which big
 // job comes next is drawn from BIG on the last.
+//
+// At a port, the pickup is a container's (unloadJob): its doors pried open,
+// UNLOAD.crates crates in it carried one at a time to a vehicle big enough
+// to hold them (the caller knows how many each holds), and driven back; paid
+// a crate (UNLOAD.pay, more each tier).
 
 import type { Rng } from "./rng.ts";
 
-export type JobKind = "cash" | "boost" | "piece" | "heist" | "pickup";
+export type JobKind = "cash" | "boost" | "piece" | "heist" | "pickup" | "unload";
 /** The street's jobs (tier 1). */
 export const JOB_KINDS: readonly JobKind[] = ["cash", "boost", "piece"];
 
@@ -44,11 +49,15 @@ export const HEIST = { take: [8000, 25000], grow: 1.6, cut: 0.4, seconds: 4 } as
 
 /** A pickup: $ paid (low, high, at tier 3; ×`grow` each tier up). */
 export const PICKUP = { pay: [15000, 40000], grow: 1.6 } as const;
-/** The odds of the next big job's kind, by the last done. */
+/** An unload: crates in the container (low, high); $ a crate at tier 3 (×PICKUP.grow each tier up). */
+export const UNLOAD = { crates: [3, 6], pay: 6000 } as const;
+
+/** The odds of the next big job's kind, by the last done (a pickup: at an airfield or a port, as the place picked). */
 export const BIG: Record<JobKind, Record<"heist" | "pickup", number>> = {
   cash: { heist: 1, pickup: 0 }, boost: { heist: 1, pickup: 0 }, piece: { heist: 1, pickup: 0 },
   heist: { heist: 0.2, pickup: 0.8 },
   pickup: { heist: 0.5, pickup: 0.5 },
+  unload: { heist: 0.5, pickup: 0.5 },
 };
 
 type StreetKind = "cash" | "boost" | "piece";
@@ -93,6 +102,13 @@ export const PICKUPS: readonly string[] = [
   "you did good. now the real work: {craft} into {place}. collect, come straight back. {promise}",
 ];
 
+/** An unload, from whoever they did the last for: {who}, {place} (the port), {box} (the container), {n} (crates). */
+export const UNLOADS: readonly string[] = [
+  "{who} says you can handle yourself. a box came in at {place}: {box}. {n} crates in it. bring them here, all of them. you'll want a truck",
+  "container {box}, {place}. {n} crates, heavy ones. get a pickup, get them out, get them here. {promise}",
+  "my stuff's sitting at {place} in {box}. {n} crates. don't ask what's in them. bring something with a bed",
+];
+
 /** What a job's meet says, by kind: {place}. */
 export const MEETS: Record<JobKind, string> = {
   cash: "bring it to {place}. ask for {who}",
@@ -100,6 +116,7 @@ export const MEETS: Record<JobKind, string> = {
   piece: "meet me at {place} with it",
   heist: "then come back here, once it's quiet",
   pickup: "straight back here with it",
+  unload: "straight back here with them",
 };
 
 export const GRAMMAR: Record<string, readonly string[]> = {
@@ -124,6 +141,7 @@ export interface Job {
   line: string;
   ask: number;
   pay: number;
+  box?: string;  // an unload: the container's code
 }
 
 /** The next job: its kind by NEXT's odds on the last (`last`), or `kind` if given; its bark and its numbers. */
@@ -156,6 +174,18 @@ export function pickupJob(rng: Rng, done: Job, place: string, boat: boolean): Jo
   return { kind: "pickup", tier, who: done.contact, contact: done.contact, ask: 0, pay, line };
 }
 
+/**
+ * The job after `done`, from its contact, at `place` (a port): an unload, at tier 3 or up, of a container (its owner's
+ * code, a serial and a check digit, as ISO 6346 has them), `ask` crates in it.
+ */
+export function unloadJob(rng: Rng, done: Job, place: string): Job {
+  const tier = Math.max(3, done.tier + 1), grow = PICKUP.grow ** (tier - 3), n = UNLOAD.crates[0] + rng.int(UNLOAD.crates[1] - UNLOAD.crates[0] + 1);
+  const owner = Array.from({ length: 3 }, () => String.fromCharCode(65 + rng.int(26))).join("");
+  const box = `${owner}U ${String(rng.int(1e6)).padStart(6, "0")} ${rng.int(10)}`;
+  const line = expand(rng, choose(rng, UNLOADS), { who: done.who, place, box, n: String(n) });
+  return { kind: "unload", tier, who: done.contact, contact: done.contact, ask: n, pay: 100 * Math.round((n * UNLOAD.pay * grow) / 100), line, box };
+}
+
 /** A heist's take, held up ($): at least the job's, up to twice it. */
 export const heistTake = (rng: Rng, job: Job): number => 100 * Math.round((job.pay * (1 + rng.next())) / 100);
 /** What's owed of a take. */
@@ -167,6 +197,7 @@ export interface Have {
   pistol: boolean;
   stolenCar: boolean;  // driving a car that isn't their own
   got?: boolean;       // a heist: held up; a pickup: the package in hand
+  crates?: number;     // in the vehicle they drive
 }
 
 /** At the meet: whether they've what the job asked. */
@@ -175,6 +206,7 @@ export function canDeliver(job: Job, have: Have): boolean {
   if (job.kind === "boost") return have.stolenCar;
   if (job.kind === "heist") return !!have.got && have.money >= job.ask;
   if (job.kind === "pickup") return !!have.got;
+  if (job.kind === "unload") return (have.crates ?? 0) >= job.ask;
   return have.pistol;
 }
 

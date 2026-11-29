@@ -21,6 +21,10 @@
 // A police car is the same sedan in black and white (white doors and roof),
 // a push bar on its nose and a light bar on its roof: red on the left, blue
 // on the right, dark, or one side lit (its models alternate, flashing).
+//
+// A pickup is lofted the same way from its own lines (a long hood, a cab, a
+// bed behind it): the bed's top left open, a floor and a front wall inside it
+// (the renderer draws both sides of every face, so its walls show inside).
 
 import { Builder } from "./aircraft.ts";
 import type { ModelMesh } from "./model-mesh.ts";
@@ -65,17 +69,22 @@ export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
 /**
  * Every car model, by index: the sedan in each paint (VEHICLE_MODELS' order: what traffic is placed as), then each with
  * its left front window broken, then its right; then the police car, by its window (intact, left, right), by its
- * lights (LIGHTS).
+ * lights (LIGHTS); then the pickup, as the sedan (each paint; intact, then broken left, then right).
  */
 const CIVILIAN = CAR_PAINTS.length * 3;
 export const POLICE_MODEL = CIVILIAN;
-export const CAR_MODEL_COUNT = CIVILIAN + 9;
-export const isPolice = (model: number) => model >= CIVILIAN;
+export const PICKUP_MODEL = CIVILIAN + 9;
+export const CAR_MODEL_COUNT = PICKUP_MODEL + CAR_PAINTS.length * 3;
+export const isPolice = (model: number) => model >= CIVILIAN && model < PICKUP_MODEL;
+export const isPickup = (model: number) => model >= PICKUP_MODEL;
+/** A pickup's model, in a paint (CAR_PAINTS' index). */
+export const pickupModel = (paint: number, broken: number = BROKEN.none) => PICKUP_MODEL + paint + CAR_PAINTS.length * broken;
 /** A police car's model, its window (BROKEN) and lights (LIGHTS). */
 export const policeModel = (broken: number, lights: number) => CIVILIAN + 3 * broken + lights;
 /** A model with a front side window broken (BROKEN.left or right), from its intact one. */
 export const brokenModel = (model: number, side: number) =>
-  isPolice(model) ? policeModel(side, (model - CIVILIAN) % 3) : (model % CAR_PAINTS.length) + CAR_PAINTS.length * side;
+  isPickup(model) ? pickupModel((model - PICKUP_MODEL) % CAR_PAINTS.length, side)
+    : isPolice(model) ? policeModel(side, (model - CIVILIAN) % 3) : (model % CAR_PAINTS.length) + CAR_PAINTS.length * side;
 /** A police car's model with its lights so (LIGHTS); another car's as it is. */
 export const withLights = (model: number, lights: number) =>
   isPolice(model) ? policeModel(Math.floor((model - CIVILIAN) / 3), lights) : model;
@@ -86,19 +95,42 @@ export const withLights = (model: number, lights: number) =>
  * end), from the middle; the pillars: how far behind the cowl the side glass starts, the B pillar, the C pillar's width; the beltline's height at the nose, the cowl, the deck and the tail;
  * the greenhouse's tumblehome (the roof's width, of the body's).
  */
-const SEDAN_LINES = {
+interface Lines {
+  sill: number; archClear: number; cowl: number; roofFront: number; roofBack: number; deck: number;
+  aPillar: number; bPillar: [number, number]; cPillar: number; doors: [number, number];
+  belt: { nose: number; hood: number; cowl: number; deck: number; tail: number }; roofWidth: number;
+  nose: number; tail: number;  // the body's bottom at its very ends
+  widest: number;              // the height of the body's widest line (at most)
+  grille: number;              // the grille's foot
+  bed?: number;                // a pickup: its bed's floor (behind the deck, the top left open)
+}
+const SEDAN_LINES: Lines = {
   sill: 0.24, archClear: 0.07, cowl: 0.95, roofFront: -0.05, roofBack: -0.95, deck: -1.65,
   aPillar: 0.25, bPillar: [-0.45, -0.55], cPillar: 0.12, doors: [0.85, -1.2],
   belt: { nose: 0.64, hood: 0.8, cowl: 0.9, deck: 0.98, tail: 0.8 }, roofWidth: 0.72,
+  nose: 0.4, tail: 0.42, widest: 0.58, grille: 0.44,
+};
+/** A pickup's: a long, tall hood, a crew cab, a bed behind its upright rear window (its floor at `bed`). */
+const PICKUP_LINES: Lines = {
+  sill: 0.42, archClear: 0.06, cowl: 1.15, roofFront: 0.7, roofBack: -0.55, deck: -0.63,
+  aPillar: 0.25, bPillar: [0.02, -0.08], cPillar: 0.08, doors: [1.0, -0.6],
+  belt: { nose: 1.0, hood: 1.1, cowl: 1.14, deck: 1.2, tail: 1.18 }, roofWidth: 0.82,
+  nose: 0.5, tail: 0.55, widest: 0.9, grille: 0.55, bed: 0.82,
 };
 
-/** Every car model (CAR_MODEL_COUNT of them, in their order). */
-export function carMeshes(shape: CarShape): ModelMesh[] {
+/** Every car model (CAR_MODEL_COUNT of them, in their order): `shape` the sedan's, `pickup` the pickup's. */
+export function carMeshes(shape: CarShape, pickup: CarShape): ModelMesh[] {
   const windows = [BROKEN.none, BROKEN.left, BROKEN.right];
   return [
     ...windows.flatMap((broken) => CAR_PAINTS.map((_, paint) => sedanMesh(shape, paint, broken))),
     ...windows.flatMap((broken) => [LIGHTS.off, LIGHTS.red, LIGHTS.blue].map((lights) => sedanMesh(shape, 0, broken, lights))),
+    ...windows.flatMap((broken) => CAR_PAINTS.map((_, paint) => pickupMesh(pickup, paint, broken))),
   ];
+}
+
+/** A pickup of a given shape, in paint `paint`, a front side window broken or not (BROKEN). */
+export function pickupMesh(s: CarShape, paint: number, broken: number = BROKEN.none): ModelMesh {
+  return bodyMesh(s, PICKUP_LINES, paint, broken);
 }
 
 /**
@@ -106,9 +138,14 @@ export function carMeshes(shape: CarShape): ModelMesh[] {
  * if it has `lights` (LIGHTS), in its own colors (paint aside).
  */
 export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.none, lights?: number): ModelMesh {
+  return bodyMesh(s, SEDAN_LINES, paint, broken, lights);
+}
+
+/** A body lofted along its lines (see the file's notes), and all on it. */
+function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?: number): ModelMesh {
   const police = lights !== undefined;
   if (police) paint = SWATCH.policeBlack;
-  const b = new Builder(PALETTE_SIZE), S = SEDAN_LINES, W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
+  const b = new Builder(PALETTE_SIZE), W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
   const [axleF, axleR, r] = [s.wheelbase / 2, -s.wheelbase / 2, s.wheelRadius];
 
   // The profiles, as (y, value) from front to back: piecewise linear between.
@@ -116,7 +153,7 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
     const R = r + S.archClear;
     return [-12, 30, 70, 110, 150, 192].map((deg) => [axle + R * Math.cos((deg * Math.PI) / 180), r + R * Math.sin((deg * Math.PI) / 180)]);
   };
-  const sill: [number, number][] = [[yF, 0.4], [yF - 0.15, S.sill], ...arch(axleF), ...arch(axleR), [yR + 0.15, S.sill + 0.02], [yR, 0.42]];
+  const sill: [number, number][] = [[yF, S.nose], [yF - 0.15, S.sill], ...arch(axleF), ...arch(axleR), [yR + 0.15, S.sill + 0.02], [yR, S.tail]];
   const belt: [number, number][] = [
     [yF, S.belt.nose], [yF - 0.25, S.belt.hood], [S.cowl, S.belt.cowl], [S.deck, S.belt.deck], [yR + 0.2, S.belt.deck], [yR, S.belt.tail],
   ];
@@ -141,7 +178,7 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
   type V3 = [number, number, number];
   // The ring at y: right side bottom to top, then left side top to bottom.
   const ring = (y: number): V3[] => {
-    const zs = at(sill, y), zb = at(belt, y), zm = Math.max(zs + 0.04, Math.min(0.58, zb - 0.1)), zt = top(y), wt = topWidth(y);
+    const zs = at(sill, y), zb = at(belt, y), zm = Math.max(zs + 0.04, Math.min(S.widest, zb - 0.1)), zt = top(y), wt = topWidth(y);
     return [[0.93 * W, y, zs], [W, y, zm], [0.95 * W, y, zb], [wt, y, zt], [-wt, y, zt], [-0.95 * W, y, zb], [-W, y, zm], [-0.93 * W, y, zs]];
   };
   // A band's faces: e is the edge from ring point e to e + 1 (7: the bottom, from the left sill to the right).
@@ -158,7 +195,16 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
       : e === 3 && glassTop(y) ? SWATCH.glass : white(e, y) ? SWATCH.policeWhite : paint;
   for (let i = 0; i + 1 < ys.length; i++) {
     const [a, c] = [ring(ys[i]!), ring(ys[i + 1]!)], ym = (ys[i]! + ys[i + 1]!) / 2;
-    for (let e = 0; e < 8; e++) b.quad(a[e]!, a[(e + 1) % 8]!, c[(e + 1) % 8]!, c[e]!, swatch(e, ym));
+    for (let e = 0; e < 8; e++) {
+      if (S.bed !== undefined && e === 3 && ym < S.deck) continue;  // the bed: open
+      b.quad(a[e]!, a[(e + 1) % 8]!, c[(e + 1) % 8]!, c[e]!, swatch(e, ym));
+    }
+  }
+  if (S.bed !== undefined) {
+    // The bed's floor, and its front wall (the cab's back, below the window).
+    const [x, z, zt] = [0.93 * W, S.bed, S.belt.deck];
+    b.quad([-x, S.deck, z], [x, S.deck, z], [x, yR, z], [-x, yR, z], SWATCH.dark);
+    b.quad([-x, S.deck, z], [x, S.deck, z], [x, S.deck, zt], [-x, S.deck, zt], paint);
   }
   // The nose and the tail: each a fan over its end ring; lights, a grille.
   for (const y of [yF, yR]) {
@@ -172,7 +218,7 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
     face(yF + 0.005, side * 0.45 * W, side * 0.85 * W, noseTop - 0.13, noseTop - 0.03, SWATCH.headlight);
     face(yR - 0.005, side * 0.5 * W, side * 0.88 * W, tailTop - 0.14, tailTop - 0.04, SWATCH.taillight);
   }
-  face(yF + 0.005, -0.38 * W, 0.38 * W, 0.44, noseTop - 0.06, SWATCH.dark);
+  face(yF + 0.005, -0.38 * W, 0.38 * W, S.grille, noseTop - 0.06, SWATCH.dark);
   // Mirrors, at the windshield's foot.
   for (const side of [1, -1]) {
     const x0 = side * 0.93 * W, x1 = side * (W + 0.14), zb = S.belt.cowl;

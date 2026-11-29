@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carMeshes, isPolice, LIGHTS, policeModel, POLICE_MODEL, withLights, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
+  buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carMeshes, isPickup, isPolice, pickupModel, LIGHTS, policeModel, POLICE_MODEL, withLights, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
   type RoadWayInput,
 } from "../src/index.ts";
 
 const SHAPE = { length: 4.8, width: 1.83, height: 1.45, wheelbase: 2.8, track: 1.58, wheelRadius: 0.33, wheelWidth: 0.22 };
+const PICKUP_SHAPE = { length: 5.6, width: 2.0, height: 1.9, wheelbase: 3.6, track: 1.72, wheelRadius: 0.4, wheelWidth: 0.27 };
 
 describe("sedanMesh", () => {
-  const meshes = carMeshes(SHAPE);
+  const meshes = carMeshes(SHAPE, PICKUP_SHAPE);
   const bounds = (m: { positions: Float32Array }) => {
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < m.positions.length; i++) {
@@ -19,7 +20,7 @@ describe("sedanMesh", () => {
 
   it("makes one per model (each paint, intact and with either front window broken), its shape's size, tires on z = 0", () => {
     expect(meshes).toHaveLength(CAR_MODEL_COUNT);
-    expect(CAR_MODEL_COUNT).toBe(3 * VEHICLE_MODELS.length + 9);  // and the police car's 3 windows × 3 lights
+    expect(CAR_MODEL_COUNT).toBe(3 * VEHICLE_MODELS.length + 9 + 3 * VEHICLE_MODELS.length);  // the police car's 3 windows × 3 lights; the pickups
     for (const m of meshes.slice(0, 3 * VEHICLE_MODELS.length)) {
       const { lo, hi } = bounds(m);
       expect(hi[1]! - lo[1]!).toBeCloseTo(SHAPE.length, 1);  // lights stand 5 mm proud
@@ -28,6 +29,27 @@ describe("sedanMesh", () => {
       expect(lo[2]!).toBeCloseTo(0, 3);
       expect(hi[2]!).toBeCloseTo(SHAPE.height, 3);
     }
+  });
+
+  it("has a pickup, its shape's size, its bed open: a floor down in it, below its rails", () => {
+    for (let paint = 0; paint < VEHICLE_MODELS.length; paint++) {
+      const m = meshes[pickupModel(paint)]!, { lo, hi } = bounds(m);
+      expect(hi[1]! - lo[1]!).toBeCloseTo(PICKUP_SHAPE.length, 1);
+      expect(hi[2]!).toBeCloseTo(PICKUP_SHAPE.height, 3);
+      expect(lo[2]!).toBeCloseTo(0, 3);
+    }
+    // Nothing level over the bed's middle above its rails' height (it's open), and a floor below them.
+    const m = meshes[pickupModel(0)]!, ys: number[] = [];
+    for (let i = 0; i < m.positions.length; i += 9) {
+      const [z0, z1, z2] = [m.positions[i + 2]!, m.positions[i + 5]!, m.positions[i + 8]!];
+      const [x, y] = [0, 1].map((k) => (m.positions[i + k]! + m.positions[i + 3 + k]! + m.positions[i + 6 + k]!) / 3);
+      if (Math.abs(x!) < 0.5 && y! < -1 && y! > -2.5 && z0 === z1 && z1 === z2) ys.push(z0);
+    }
+    expect(ys.some((z) => z > 1.1)).toBe(false);
+    expect(ys.some((z) => z > 0.7 && z < 0.9)).toBe(true);
+    expect(isPickup(pickupModel(3))).toBe(true);
+    expect(isPolice(pickupModel(3))).toBe(false);
+    expect(brokenModel(pickupModel(3), BROKEN.left)).toBe(pickupModel(3, BROKEN.left));
   });
 
   it("has a police car: black and white, a light bar dark or flashing, its own broken windows", () => {
