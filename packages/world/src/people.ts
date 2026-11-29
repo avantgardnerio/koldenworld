@@ -11,7 +11,8 @@
 // bust and long hair. Each vertex knows its part (PART).
 //
 // It faces +y, with z up and its feet on z = 0, in meters, PERSON_HEIGHT tall.
-// Colors are swatches in PEOPLE_PALETTE, a 16 × 1 texture the uvs point at.
+// Colors are swatches in PEOPLE_PALETTE, a 16 × 1 texture the uvs point at;
+// the viewer recolors skin and hair (PEOPLE_SWATCH) by each person's look.
 
 import { Builder } from "./aircraft.ts";
 import type { ModelMesh } from "./model-mesh.ts";
@@ -39,6 +40,8 @@ const SWATCH = {
   skin: 0, shirt: 1, pants: 2, shoes: 3, hair: 4, coat: 5, worn: 6, beanie: 7, bundle: 8, jacket: 9, blouse: 10, skirt: 11,
   pack: 12, strap: 13, navy: 14, gold: 15,
 } as const;
+/** The swatches a figure's look recolors (the viewer's: its skin, its hair). */
+export const PEOPLE_SWATCH = { skin: SWATCH.skin, hair: SWATCH.hair } as const;
 const PALETTE = [
   "#e8b98f", "#2f6fd6", "#3a3f4a", "#26282c", "#5a3a22", "#5b5a3c", "#4a4038", "#33343a", "#7a6a4f", "#d2402f",
   "#c2557f", "#2c3447", "#4a5a3c", "#23282c", "#1d2a46", "#d6aa35",

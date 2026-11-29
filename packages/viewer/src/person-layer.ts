@@ -16,7 +16,8 @@
 // lighting and fog as the cars (car-layer's fragment shader). Holds GPU
 // handles only.
 
-import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PORT, SHOULDER, type PersonMesh } from "@game/world";
+import { drawAncestry, HAIR, HAIR_COLORS, SKIN_COLORS } from "@game/sim";
+import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PEOPLE_PALETTE, PEOPLE_SWATCH, PORT, SHOULDER, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 
@@ -24,8 +25,41 @@ import type { Frame } from "./flat-layer.ts";
 const LEG_SWING = 0.45, ARM_SWING = 0.35;
 /** Radians: the most a knee bends at a walk (more running); the elbows' bend at a walk, and how much more running. */
 const KNEE_BEND = 0.9, ELBOW_BEND = 0.15, ELBOW_RUN = 1.1;
-/** Floats per instance: position, forward, phase, gait, pose, aim (radians up, aiming). */
-export const PERSON_STRIDE = 10;
+/** Floats per instance: position, forward, phase, gait, pose, aim (radians up, aiming), look (sim's ancestry). */
+export const PERSON_STRIDE = 11;
+/** The player's look: the figure's skin and hair as they always were (a light tone, brown). */
+export const PLAYER_LOOK = 3 + 16 * HAIR.brown;
+const SKIN_SWATCH = PEOPLE_SWATCH.skin, HAIR_SWATCH = PEOPLE_SWATCH.hair;
+
+/**
+ * A figure's uv, from its mesh's (row 0 of the palette: peoplePalette) and its look: its skin onto row 1 (the tones),
+ * its hair onto row 2 (the colors).
+ */
+export const LOOK_UV = `
+vec2 lookUv(vec2 uv, float look) {
+  float swatch = floor(uv.x * 16.0);
+  if (swatch == ${SKIN_SWATCH}.0) return vec2((mod(look, 16.0) + 0.5) / 16.0, 1.5 / 3.0);
+  if (swatch == ${HAIR_SWATCH}.0) return vec2((floor(look / 16.0) + 0.5) / 16.0, 2.5 / 3.0);
+  return vec2(uv.x, 0.5 / 3.0);
+}`;
+
+/** The look of someone drawn by `seed` (staff, officers, the pilot: anyone not in the sim's tables). */
+export function lookFor(seed: number): number {
+  drawAncestry(seed, drawn);
+  return drawn[3]!;
+}
+const drawn: number[] = [];
+
+/** The figures' palette, 16 × 3: the mesh's swatches (world's PEOPLE_PALETTE); the skin tones; the hair colors. */
+export function peoplePalette(): ImageData {
+  const out = new Uint8ClampedArray(4 * 16 * 3);
+  out.set(PEOPLE_PALETTE);
+  [SKIN_COLORS, HAIR_COLORS].forEach((row, r) => row.forEach((hex, i) => {
+    for (let c = 0; c < 3; c++) out[4 * (16 * (r + 1) + i) + c] = parseInt(hex.slice(1 + 2 * c, 3 + 2 * c), 16);
+    out[4 * (16 * (r + 1) + i) + 3] = 255;
+  }));
+  return new ImageData(out, 16, 3);
+}
 /**
  * How a figure holds itself: upright, sitting, lying, shouting (arms up, waving), staggering (swaying side to side),
  * aiming (the right arm straight out, `aim` radians up from level), carrying (a gun in the right hand: the arm
@@ -56,6 +90,7 @@ in float a_part;
 in vec3 i_pos;
 in vec3 i_fwd;
 in vec4 i_walk;
+in float i_look;
 out vec3 v_world;
 out vec3 v_normal;
 out vec2 v_uv;
@@ -77,6 +112,7 @@ vec3 rollNormal(vec3 n, float a) {
   float c = cos(a), s = sin(a);
   return vec3(n.x * c + n.z * s, n.y, -n.x * s + n.z * c);
 }
+${LOOK_UV}
 void main() {
   float ph = i_walk.x, gait = i_walk.y, pose = i_walk.z;
   bool sit = pose > 0.5 && pose < 1.5, lie = pose > 1.5 && pose < 2.5, shout = pose > 2.5 && pose < 3.5;
@@ -192,7 +228,7 @@ void main() {
   world += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
   gl_Position = u_view * vec4(world, 1.0);
   v_normal = basis * n;
-  v_uv = a_uv;
+  v_uv = lookUv(a_uv, i_look);
 }`;
 
 export interface PersonInstances {
@@ -210,7 +246,7 @@ export function createPersonRenderer(gl: WebGL2RenderingContext, mesh: PersonMes
   const p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
-  ["a_pos", "a_normal", "a_uv", "a_part", "i_pos", "i_fwd", "i_walk"].forEach((name, i) => gl.bindAttribLocation(p, i, name));
+  ["a_pos", "a_normal", "a_uv", "a_part", "i_pos", "i_fwd", "i_walk", "i_look"].forEach((name, i) => gl.bindAttribLocation(p, i, name));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
   const u = (name: string) => gl.getUniformLocation(p, name);
@@ -228,7 +264,7 @@ export function createPersonRenderer(gl: WebGL2RenderingContext, mesh: PersonMes
   });
   const ibuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
-  for (const [a, size, off] of [[4, 3, 0], [5, 3, 12], [6, 4, 24]] as const) {
+  for (const [a, size, off] of [[4, 3, 0], [5, 3, 12], [6, 4, 24], [7, 1, 40]] as const) {
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, size, gl.FLOAT, false, 4 * PERSON_STRIDE, off);
     gl.vertexAttribDivisor(a, 1);

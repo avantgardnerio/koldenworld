@@ -7,10 +7,11 @@
 
 import { PART, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
+import { LOOK_UV } from "./person-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 
-/** Floats per instance: the part's middle (x, y, z), then its turn (3×3, column-major). */
-export const PART_STRIDE = 12;
+/** Floats per instance: the part's middle (x, y, z), then its turn (3×3, column-major), then whose look (sim's ancestry). */
+export const PART_STRIDE = 13;
 export const PART_COUNT = Object.keys(PART).length;
 
 const VERTEX = `#version 300 es
@@ -25,15 +26,17 @@ in vec3 i_pos;
 in vec3 i_x;
 in vec3 i_y;
 in vec3 i_z;
+in float i_look;
 out vec3 v_world;
 out vec3 v_normal;
 out vec2 v_uv;
+${LOOK_UV}
 void main() {
   mat3 turn = mat3(i_x, i_y, i_z);
   vec3 world = i_pos + turn * (a_pos - u_mid);
   v_world = world;
   v_normal = turn * a_normal;
-  v_uv = a_uv;
+  v_uv = lookUv(a_uv, i_look);
   vec3 toEye = u_eye - world;
   float d = length(toEye);
   world += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
@@ -72,7 +75,7 @@ export function createPartsRenderer(gl: WebGL2RenderingContext, mesh: PersonMesh
   const p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
-  ["a_pos", "a_normal", "a_uv", "i_pos", "i_x", "i_y", "i_z"].forEach((name, i) => gl.bindAttribLocation(p, i, name));
+  ["a_pos", "a_normal", "a_uv", "i_pos", "i_x", "i_y", "i_z", "i_look"].forEach((name, i) => gl.bindAttribLocation(p, i, name));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
   const u = (name: string) => gl.getUniformLocation(p, name);
@@ -108,6 +111,9 @@ export function createPartsRenderer(gl: WebGL2RenderingContext, mesh: PersonMesh
     gl.vertexAttribPointer(3 + k, 3, gl.FLOAT, false, 4 * PART_STRIDE, 12 * k);
     gl.vertexAttribDivisor(3 + k, 1);
   }
+  gl.enableVertexAttribArray(7);
+  gl.vertexAttribPointer(7, 1, gl.FLOAT, false, 4 * PART_STRIDE, 48);
+  gl.vertexAttribDivisor(7, 1);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   gl.bindVertexArray(null);

@@ -8,7 +8,7 @@ import { CLING, VEHICLE_MODELS, type VehicleModel } from "@game/world";
 import type { GlobeCamera } from "./globe-camera.ts";
 import { fromYawPitch } from "./camera.ts";
 import { LocalWorld, type LoadedWorld } from "./local-world.ts";
-import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
+import { lookFor, PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { Frame, Vec3 } from "@game/world";
 import { SEDAN } from "@game/sim";
 
@@ -89,7 +89,7 @@ export class Promo {
     for (const p of this.scene.people) {
       const [x, y] = this.at(p.at);
       const { pos, fwd } = l.pose(view, x, y, l.height(x, y), facing);
-      const one = [...pos, ...fwd, 0, 0, p.pose, 0];
+      const one = [...pos, ...fwd, 0, 0, p.pose, 0, lookFor(Math.round(x * 1000) ^ Math.round(y * 7919))];
       const into = p.body === "man" ? [o.men] : [o.women];
       if (p.pistol) into.push(o.pistols);
       for (const i of into) i.data.set(one, PERSON_STRIDE * i.count++);

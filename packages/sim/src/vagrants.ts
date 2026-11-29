@@ -19,6 +19,7 @@
 // a row pass for those moving (walls are a per-row question) or whose time is
 // up.
 
+import { drawAncestry } from "./ancestry.ts";
 import type { Rng } from "./rng.ts";
 import { Table, type Cursor } from "./table.ts";
 
@@ -54,6 +55,7 @@ export const VAGRANT = {
   ax: Float32Array,      // their anchor
   ay: Float32Array,
   phase: Float32Array,   // radians, 0 .. 2π
+  look: Uint16Array,     // their skin and hair (ancestry.ts' lookSkin, lookHair; their beanie hides it)
 } as const;
 export type Vagrants = Table<typeof VAGRANT>;
 export const createVagrants = (capacity = 256): Vagrants => new Table(VAGRANT, capacity);
@@ -67,6 +69,8 @@ export interface RoamWorld {
  * Adds a vagrant at (x, y), anchored at (ax, ay), part-way through something: each thing as likely as the share of
  * time it takes, so a crowd starts as it would look any time later. Returns their row.
  */
+const drawn: number[] = [];  // scratch: drawAncestry's
+
 export function spawnVagrant(v: Vagrants, cell: number, x: number, y: number, ax: number, ay: number, rng: Rng): number {
   const i = v.add(), c = v.c;
   [c.cell[i], c.x[i], c.y[i], c.ax[i], c.ay[i]] = [cell, x, y, ax, ay];
@@ -74,6 +78,8 @@ export function spawnVagrant(v: Vagrants, cell: number, x: number, y: number, ax
   c.phase[i] = 2 * Math.PI * rng.next();
   start(v.cursor(i), pick(rng, ROAM.share), rng);
   v.c.timer[i]! *= rng.next();
+  drawAncestry(rng.int(2 ** 32), drawn);
+  c.look[i] = drawn[3]!;
   return i;
 }
 

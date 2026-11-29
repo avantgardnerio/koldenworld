@@ -11,6 +11,9 @@ export {
   BAD, BARKS, BIG, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, nextBig, offerJob, PAY, payout, PICKUP, pickupJob, PICKUPS, RANK, UNLOAD, unloadJob, UNLOADS,
   type Have, type Job, type JobKind,
 } from "./missions.ts";
+export {
+  drawAncestry, HAIR, HAIR_COLORS, lookHair, lookSkin, ORIGIN, SKIN_COLORS, SKIN_TONES, US_2020, type MixRow,
+} from "./ancestry.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";
 export {

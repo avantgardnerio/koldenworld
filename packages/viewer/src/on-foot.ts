@@ -35,7 +35,7 @@ import { fromYawPitch, LOOK_RADIANS_PER_PX, type CameraInput } from "./camera.ts
 import type { Parked } from "./drive.ts";
 import type { GlobeCamera } from "./globe-camera.ts";
 import { CAR_TOP, LocalWorld, rectangle, type LoadedWorld } from "./local-world.ts";
-import { POSE, type PersonInstances } from "./person-layer.ts";
+import { PLAYER_LOOK, POSE, type PersonInstances } from "./person-layer.ts";
 
 /**
  * The camera: this far behind (m, along where it looks) and up from their feet to where it looks, never under the
@@ -294,7 +294,7 @@ export class OnFoot {
     const rifle = this.holding === "rifle";
     const pose = this.aiming ? (rifle ? POSE.aimRifle : POSE.aim) : rifle || this.carrying ? POSE.patrol
       : heldGun(this.inventory) ? POSE.carry : POSE.upright;
-    out.data.set([...pos, ...fwd, w.phase, walkerGait(w), pose, this.aimPitch], 0);
+    out.data.set([...pos, ...fwd, w.phase, walkerGait(w), pose, this.aimPitch, PLAYER_LOOK], 0);
     out.count = 1;
   }
 }

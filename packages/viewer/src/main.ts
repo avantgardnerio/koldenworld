@@ -32,7 +32,7 @@
 // what was drawn without decoding screenshots.
 
 import {
-  AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
+  AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, localToEcef, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
@@ -70,7 +70,7 @@ import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
 import { VagrantView, type RoamCell } from "./vagrant-view.ts";
-import { createPersonRenderer, PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
+import { createPersonRenderer, lookFor, peoplePalette, PERSON_STRIDE, PLAYER_LOOK, POSE, type PersonInstances } from "./person-layer.ts";
 import { Promo, SCENES } from "./promo.ts";
 import { createFlatLayer, type FlatLayer, type FlatMesh } from "./flat-layer.ts";
 import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, type GlobeCamera } from "./globe-camera.ts";
@@ -783,7 +783,7 @@ async function start(): Promise<void> {
     const heading = (hash / 2 ** 32) * 2 * Math.PI, fwd: Vec3 = [Math.cos(heading), Math.sin(heading), 0];
     const [rx, ry] = [fwd[1], -fwd[0]], side = PICKUP_AT.side;
     const pilot: Vec3 = [plane[0] + rx * side, plane[1] + ry * side, plane[2]];
-    return { plane: plane as Vec3, fwd, pilot, pilotFwd: [-rx, -ry, 0] as Vec3 };
+    return { plane: plane as Vec3, fwd, pilot, pilotFwd: [-rx, -ry, 0] as Vec3, seed: hash };
   };
   /**
    * An unload's yard, in the view frame: found once the port's ground is loaded (the street nearest the port's point,
@@ -1201,36 +1201,35 @@ async function start(): Promise<void> {
     peopleView.scare([x!, y!, z!], SCARED.near, SCARED.seconds);
   };
   // People (P): rows of them walking the sidewalks.
-  const personRenderer = createPersonRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const personRenderer = createPersonRenderer(gl, personMesh(), peoplePalette());
   const personInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
-  const womanRenderer = createPersonRenderer(gl, womanMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const womanRenderer = createPersonRenderer(gl, womanMesh(), peoplePalette());
   // The broken: men's and women's figures part by part, and where each part's middle is as they stand.
-  const manPartsRenderer = createPartsRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
-  const womanPartsRenderer = createPartsRenderer(gl, womanMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const manPartsRenderer = createPartsRenderer(gl, personMesh(), peoplePalette());
+  const womanPartsRenderer = createPartsRenderer(gl, womanMesh(), peoplePalette());
   const manParts = emptyParts(), womanParts = emptyParts(), PART_MIDS = [partMids(personMesh()), partMids(womanMesh())] as const;
   // Their own, and the officers' figures.
-  const playerPartsRenderer = createPartsRenderer(gl, playerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const playerPartsRenderer = createPartsRenderer(gl, playerMesh(), peoplePalette());
   const playerParts = emptyParts(), PLAYER_MIDS = partMids(playerMesh()), deadPart = new Float64Array(12);
-  const officerRenderer = createPersonRenderer(gl, officerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const officerRenderer = createPersonRenderer(gl, officerMesh(), peoplePalette());
   const officersPlain: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
   const officersArmed: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
-  const officerPartsRenderer = createPartsRenderer(gl, officerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const officerPartsRenderer = createPartsRenderer(gl, officerMesh(), peoplePalette());
   const officerParts = emptyParts(), OFFICER_MIDS = partMids(officerMesh());
   const womanInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // Vagrants: around the places that draw them, roaming anywhere.
-  const vagrantRenderer = createPersonRenderer(gl, vagrantMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const vagrantRenderer = createPersonRenderer(gl, vagrantMesh(), peoplePalette());
   const vagrantInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // The player on foot.
-  const playerRenderer = createPersonRenderer(gl, playerMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const playerRenderer = createPersonRenderer(gl, playerMesh(), peoplePalette());
   const playerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE), count: 0 };
   // What's in their hand (drawn with them), and what shots leave behind.
-  const pistolRenderer = createPersonRenderer(gl, pistolMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const pistolRenderer = createPersonRenderer(gl, pistolMesh(), peoplePalette());
   // The player's guns, without a suppressor and with one.
-  const palette = () => new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1);
-  const pistolRenderers = [false, true].map((s) => createPersonRenderer(gl, pistolMesh(s), palette()));
-  const rifleRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleMesh(s), palette()));
-  const rifleCarryRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleCarryMesh(s), palette()));
-  const slingRenderer = createPersonRenderer(gl, slingMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const pistolRenderers = [false, true].map((s) => createPersonRenderer(gl, pistolMesh(s), peoplePalette()));
+  const rifleRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleMesh(s), peoplePalette()));
+  const rifleCarryRenderers = [false, true].map((s) => createPersonRenderer(gl, rifleCarryMesh(s), peoplePalette()));
+  const slingRenderer = createPersonRenderer(gl, slingMesh(), peoplePalette());
   const effects = new Effects(), effectsLayer = createEffectsLayer(gl);
   const contrails = emptyContrails();
   const contrailLayer = showPlanes ? createContrailLayer(gl) : undefined;
@@ -1624,7 +1623,7 @@ async function start(): Promise<void> {
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
       // A pickup's pilot, by their plane.
       const scene = pickupScene(vf);
-      if (scene) addPerson(personInstances, scene.pilot, scene.pilotFwd);
+      if (scene) addPerson(personInstances, scene.pilot, scene.pilotFwd, scene.seed);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
       // The broken, in pieces.
       peopleView.parts(manParts, womanParts, PART_MIDS);
@@ -1642,6 +1641,7 @@ async function start(): Promise<void> {
             const [a, b, z] = [o[3 + 3 * col]!, o[4 + 3 * col]!, o[5 + 3 * col]!];
             d.set([rx * a + fx * b, ry * a + fy * b, z], 3 + 3 * col);
           }
+          d[12] = PLAYER_LOOK;
           playerParts.count[k] = 1;
         }
         personTriangles += playerPartsRenderer.draw(f, sun, ROAD_BIAS, playerParts);
@@ -2159,14 +2159,14 @@ function stationRoad(cells: readonly CellGpu[], me: readonly number[]): [number,
 const goodsFor = (kind: string): Good[] | undefined => (GUN_KINDS.has(kind) ? GUN_GOODS : undefined);
 
 /** A shop's staff, standing still, as men or women by their body, in the view frame. */
-/** Someone standing at `at` facing `fwd` (view frame). */
-function addPerson(out: PersonInstances, at: Vec3, fwd: Vec3): void {
+/** Someone standing at `at` facing `fwd` (view frame), looking as `seed` draws them. */
+function addPerson(out: PersonInstances, at: Vec3, fwd: Vec3, seed: number): void {
   if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
     const grown = new Float32Array(out.data.length * 2);
     grown.set(out.data);
     out.data = grown;
   }
-  out.data.set([...at, ...fwd, 0, 0, POSE.upright, 0], PERSON_STRIDE * out.count++);
+  out.data.set([...at, ...fwd, 0, 0, POSE.upright, 0, lookFor(seed)], PERSON_STRIDE * out.count++);
 }
 
 function addStaff(men: PersonInstances, women: PersonInstances, s: Staff, model: Float32Array): void {
@@ -2178,7 +2178,8 @@ function addStaff(men: PersonInstances, women: PersonInstances, s: Staff, model:
       out.data = grown;
     }
     const at = toView(model, s.x[k]!, s.y[k]!, s.z[k]!), fwd = dirToView(model, s.fx[k]!, s.fy[k]!);
-    out.data.set([...at, ...fwd, 0, 0, POSE.upright, 0], PERSON_STRIDE * out.count++);
+    // Each looks as where they stand draws them (the same each visit).
+    out.data.set([...at, ...fwd, 0, 0, POSE.upright, 0, lookFor(Math.round(s.x[k]! * 100) ^ Math.imul(Math.round(s.y[k]! * 100), 7919))], PERSON_STRIDE * out.count++);
   }
 }
 

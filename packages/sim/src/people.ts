@@ -23,6 +23,9 @@
 // weigh more (the net's away), and once the fear is spent they walk at their
 // own pace again.
 //
+// Each is of an ancestry (ancestry.ts: their origins, whether they're
+// Hispanic), drawn as they're added, and looks it (their skin, their hair).
+//
 // Someone waiting (for the player: they've a job for them) stands still for
 // `wait` s.
 //
@@ -34,6 +37,7 @@
 // The step is a batch pass over the columns (distance and phase for everyone)
 // followed by a row pass for the few who reached the end of their leg.
 
+import { drawAncestry } from "./ancestry.ts";
 import type { Rng } from "./rng.ts";
 import { Table, type Cursor } from "./table.ts";
 
@@ -84,6 +88,10 @@ export const PERSON = {
   blowY: Float32Array,
   seed: Uint32Array,
   wait: Float32Array,   // s left standing still (waiting for the player); 0: walking
+  origin: Uint8Array,   // ORIGIN: where their ancestors are from (ancestry.ts), and a second, if two (else the same)
+  origin2: Uint8Array,
+  hispanic: Uint8Array, // 1: Hispanic or Latino
+  look: Uint16Array,    // their skin and hair (ancestry.ts' lookSkin, lookHair)
 } as const;
 export type People = Table<typeof PERSON>;
 export const createPeople = (capacity = 1024): People => new Table(PERSON, capacity);
@@ -117,6 +125,8 @@ export interface PersonStart {
   s: number;  // clamped to where the sidewalk can be walked
 }
 
+const drawn: number[] = [];  // scratch: drawAncestry's
+
 /** Adds a person at their own pace, mid-stride somewhere. Returns their row. */
 export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rng: Rng): number {
   const i = people.add(), c = people.c;
@@ -132,6 +142,8 @@ export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rn
   c.across[i] = WALK.keep;
   c.phase[i] = 2 * Math.PI * rng.next();
   c.body[i] = rng.next() < 0.5 ? BODY.woman : BODY.man;
+  drawAncestry(rng.int(2 ** 32), drawn);
+  [c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = drawn;
   return i;
 }
 

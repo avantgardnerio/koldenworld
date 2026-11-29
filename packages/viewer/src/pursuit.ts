@@ -34,7 +34,7 @@ import { placeWalker, placeVehicle, SEDAN, stepVehicle, stepWalker, Table, walke
 import { frameToFrame, LIGHTS, POLICE_MODEL, scatterPart, withLights, type Frame, type Vec3 } from "@game/world";
 import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { LocalWorld, type LoadedWorld } from "./local-world.ts";
-import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
+import { lookFor, PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import { findRoute, routeLine, type RouteCell } from "./route.ts";
 
 /** m: how far a unit sees; within how far, seeing them, it drives straight at them. */
@@ -76,6 +76,7 @@ const UNIT = {
   lost: Float32Array,    // s the officer's been without them
   downed: Uint8Array,    // the officer's in pieces, since `since` s, by a blow of `energy` J along (blowX, blowY), drawn by `seed`
   since: Float32Array, energy: Float32Array, blowX: Float32Array, blowY: Float32Array, seed: Uint32Array,
+  look: Uint16Array,     // the officer's skin and hair (sim's ancestry)
 } as const;
 
 export class Pursuit {
@@ -109,6 +110,7 @@ export class Pursuit {
     const v = placeVehicle(x, y, Math.atan2(hy, hx), this.local);
     const i = this.table.add(), c = this.table.c;
     [c.x[i], c.y[i], c.z[i], c.heading[i], c.pitch[i], c.roll[i]] = [v.x, v.y, v.z, v.heading, v.pitch, v.roll];
+    c.look[i] = lookFor((Math.random() * 2 ** 32) >>> 0);
     this.routes[i] = this.goals[i] = undefined;
   }
 
@@ -367,6 +369,7 @@ export class Pursuit {
           const [a, b, z] = [o[3 + 3 * col]!, o[4 + 3 * col]!, o[5 + 3 * col]!];
           d.set([rx * a + fx * b, ry * a + fy * b, z], at + 3 + 3 * col);
         }
+        d[at + 12] = c.look[i]!;
       }
     }
   }
@@ -442,27 +445,27 @@ export class Pursuit {
   }
 
   /** Each officer out and standing: where they stand and face, in the view frame; aiming or not, their walk; their unit. */
-  officers(vf: Frame, visit: (pos: Vec3, fwd: Vec3, aiming: boolean, phase: number, gait: number, unit: number) => void): void {
+  officers(vf: Frame, visit: (pos: Vec3, fwd: Vec3, aiming: boolean, phase: number, gait: number, unit: number, look: number) => void): void {
     const t = this.table, c = t.c, local = this.local;
     if (!local) return;
     for (let i = 0; i < t.count; i++) {
       if (!c.out[i] || c.downed[i]) continue;
       const { pos, fwd } = local.pose(vf, c.ox[i]!, c.oy[i]!, c.oz[i]!, c.oheading[i]!);
-      visit(pos, fwd, c.aiming[i] === 1, c.ophase[i]!, walkerGait(this.readWalker(i)), i);
+      visit(pos, fwd, c.aiming[i] === 1, c.ophase[i]!, walkerGait(this.readWalker(i)), i, c.look[i]!);
     }
   }
 
   /** Writes the officers out into `plain` (walking, pistol holstered) or `armed` (pistol up at them), in the view frame. */
   officerInstances(vf: Frame, plain: PersonInstances, armed: PersonInstances): void {
     plain.count = armed.count = 0;
-    this.officers(vf, (pos, fwd, aiming, phase, gait) => {
+    this.officers(vf, (pos, fwd, aiming, phase, gait, _unit, look) => {
       const out = aiming ? armed : plain;
       if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
         const grown = new Float32Array(Math.max(PERSON_STRIDE * 8, out.data.length * 2));
         grown.set(out.data);
         out.data = grown;
       }
-      out.data.set([...pos, ...fwd, phase, aiming ? 0 : gait, aiming ? POSE.aim : POSE.upright, 0], PERSON_STRIDE * out.count++);
+      out.data.set([...pos, ...fwd, phase, aiming ? 0 : gait, aiming ? POSE.aim : POSE.upright, 0, look], PERSON_STRIDE * out.count++);
     });
   }
 

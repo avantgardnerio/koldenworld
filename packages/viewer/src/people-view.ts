@@ -136,7 +136,7 @@ export class PeopleView implements SidewalkNet {
         out.data = grown;
       }
       const o = PERSON_STRIDE * out.count++, d = out.data;
-      d.set([p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, c.fear[i]! > 0 ? WALKER.runGait : 1, POSE.upright, 0], o);
+      d.set([p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, c.fear[i]! > 0 ? WALKER.runGait : 1, POSE.upright, 0, c.look[i]!], o);
     }
   }
 
@@ -277,6 +277,7 @@ export class PeopleView implements SidewalkNet {
           d[at + 4 + 3 * col] = ry * a + fy * b;
           d[at + 5 + 3 * col] = z;
         }
+        d[at + 12] = c.look[i]!;
       }
     }
   }
