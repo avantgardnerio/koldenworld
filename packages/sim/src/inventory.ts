@@ -15,13 +15,14 @@ export interface Gun {
   interval: number;  // s between shots, at the fastest
   reload: number;    // s
   range: number;     // m a shot carries
+  energy: number;    // J a round carries out of the muzzle
 }
 
 export const ITEMS: Record<ItemKind, { name: string; gun?: Gun }> = {
   hands: { name: "Hands" },
-  pistol: { name: "Pistol", gun: { magazine: 18, interval: 0.15, reload: 1.2, range: 200 } },
-  // An AR-15-style rifle, semi-automatic: one shot a pull.
-  rifle: { name: "Rifle", gun: { magazine: 30, interval: 0.1, reload: 2.2, range: 400 } },
+  // A 9 mm pistol; an AR-15-style rifle (5.56 mm), semi-automatic: one shot a pull.
+  pistol: { name: "Pistol", gun: { magazine: 18, interval: 0.15, reload: 1.2, range: 200, energy: 500 } },
+  rifle: { name: "Rifle", gun: { magazine: 30, interval: 0.1, reload: 2.2, range: 400, energy: 1700 } },
 };
 
 export interface Inventory {

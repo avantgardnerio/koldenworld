@@ -1004,8 +1004,16 @@ async function start(): Promise<void> {
   const onFoot = (o: OnFoot): OnFoot => {
     o.inventory = inventory;
     o.onShot = (muzzle, end, hit, gun) => {
+      // The first one standing along its line breaks apart, and the shot stops there.
+      const vf = viewFrame(camera), [a, b] = [ecefToLocal(vf, muzzle), ecefToLocal(vf, end)];
+      const t = peopleView.shoot(a, b, ITEMS[gun].gun!.energy);
+      if (t >= 0) {
+        end = [0, 1, 2].map((k) => muzzle[k]! + (end[k]! - muzzle[k]!) * t) as Vec3;
+        hit = true;
+        thwack();
+      }
       effects.shot(muzzle, end, hit, performance.now() / 1000);
-      peopleView.scare(ecefToLocal(viewFrame(camera), muzzle), SCARED.shot, SCARED.seconds);
+      peopleView.scare(a, SCARED.shot, SCARED.seconds);
       gunshot(gun === "rifle" ? "rifle" : "pistol");
     };
     return o;

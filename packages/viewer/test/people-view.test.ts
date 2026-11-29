@@ -154,4 +154,16 @@ describe("people view", () => {
     v.parts(mp, wp, mids);
     expect([...(mp.count[0] ? mp : wp).data[0]!.slice(0, 3)]).toEqual([...rest]);
   });
+
+  it("shot, the first one standing along the line breaks apart, and the shot stops there", () => {
+    const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    v.instances(men, women);
+    const [x, y, z] = men.count ? men.data : women.data;
+    // From 20 m south of them and 10 m north past them, at chest height; then high over their head.
+    expect(v.shoot([x!, y! - 20, z! + 1.3], [x!, y! + 10, z! + 1.3], 500)).toBeCloseTo(2 / 3, 1);
+    expect([...c.broken.subarray(0, v.people.count)].filter((b) => b)).toHaveLength(1);
+    expect(c.energy[c.broken.indexOf(1)]).toBe(500);
+    expect(v.shoot([x! + 50, y! - 20, z! + 4], [x! + 50, y! + 10, z! + 4], 500)).toBe(-1);
+  });
 });

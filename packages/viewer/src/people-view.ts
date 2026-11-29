@@ -32,7 +32,8 @@
 //   car (bolt). Where the way on forks, a runner looks AWAY_OVER m down each
 //   way for the one taking them farthest from what they run from (away).
 // - Struck (strike: a swung sign), a person breaks apart where they stand;
-//   their parts (parts) fly, land and lie as world's scatterPart has them.
+//   their parts (parts) fly, land and lie as world's scatterPart has them;
+//   shot (shoot), the first one along the shot's line does.
 
 import {
   AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
@@ -43,8 +44,8 @@ import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { TrafficCell } from "./traffic-view.ts";
 
-/** m: a person's height, for what can strike them. */
-const HEIGHT = 1.85;
+/** m: a person's height, and how far from their middle a shot hits them, for what can strike them. */
+const HEIGHT = 1.85, RADIUS = 0.25;
 /** The weight of a way on that goes back along the road they came by (others: 1). */
 const BACK = 0.25;
 
@@ -191,6 +192,30 @@ export class PeopleView implements SidewalkNet {
       }
     }
     return false;
+  }
+
+  /**
+   * A shot of `energy` J from a to b (view frame): the first person standing it passes within RADIUS m of (their
+   * middle, from feet to head) breaks apart along it. How far along it they were, 0..1; or −1, no one.
+   */
+  shoot(a: Vec3, b: Vec3, energy: number): number {
+    const c = this.people.c, { p } = this, [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dh = dx * dx + dy * dy;
+    let first = -1, hitT = 1;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i] || dh === 0) continue;
+      this.place(i, p);
+      // Where the line passes nearest their upright axis (level), and whether it's between their feet and head there.
+      const t = ((p[0]! - a[0]) * dx + (p[1]! - a[1]) * dy) / dh;
+      if (t < 0 || t > hitT) continue;
+      const [x, y, z] = [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
+      if (Math.hypot(x - p[0]!, y - p[1]!) > RADIUS || z < p[2]! || z > p[2]! + HEIGHT) continue;
+      [first, hitT] = [i, t];
+    }
+    if (first < 0) return -1;
+    const m = this.slots.get(c.cell[first]!)!.model, dl = Math.sqrt(dh);
+    const [bx, by] = [(m[0]! * dx + m[1]! * dy) / dl, (m[4]! * dx + m[5]! * dy) / dl], bl = Math.hypot(bx, by) || 1;
+    breakPerson(this.people, first, energy, bx / bl, by / bl, (this.rng.next() * 2 ** 32) >>> 0);
+    return hitT;
   }
 
   /**
