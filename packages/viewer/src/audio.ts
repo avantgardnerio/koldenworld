@@ -1,7 +1,8 @@
 // Sounds, made on the spot with Web Audio (no files): a gunshot is a burst of
 // noise, bright at first and darkening as it dies away, over a low thump; a
 // rifle's is sharper, louder and rings on longer. Glass breaking is a thud,
-// a bright crash of noise and a scatter of tinkles. The audio context starts on
+// a bright crash of noise and a scatter of tinkles; a blow on someone, a
+// dull thwack. The audio context starts on
 // the first sound (after a click, so the browser allows it).
 
 let ctx: AudioContext | undefined;
@@ -79,4 +80,26 @@ export function glassBreak(): void {
     tink.start(at);
     tink.stop(at + 0.07);
   }
+}
+
+/** A blow landing on someone, now: a dull low knock and a short burst of muffled noise. */
+export function thwack(): void {
+  const { c, noise } = audio(), t = c.currentTime;
+  const knock = c.createOscillator(), kg = c.createGain();
+  knock.frequency.setValueAtTime(120, t);
+  knock.frequency.exponentialRampToValueAtTime(50, t + 0.12);
+  kg.gain.setValueAtTime(0.9, t);
+  kg.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+  knock.connect(kg).connect(c.destination);
+  knock.start(t);
+  knock.stop(t + 0.18);
+  const hit = c.createBufferSource(), lp = c.createBiquadFilter(), hg = c.createGain();
+  hit.buffer = noise;
+  lp.type = "lowpass";
+  lp.frequency.value = 900;
+  hg.gain.setValueAtTime(0.7, t);
+  hg.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  hit.connect(lp).connect(hg).connect(c.destination);
+  hit.start(t);
+  hit.stop(t + 0.12);
 }

@@ -47,7 +47,8 @@ import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import { BODY, createInventory, give, heldGun, ITEMS, lootCar, SEDAN } from "@game/sim";
-import { glassBreak, gunshot } from "./audio.ts";
+import { glassBreak, gunshot, thwack } from "./audio.ts";
+import { createPartsRenderer, emptyParts, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
@@ -141,6 +142,8 @@ const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
  * run about `seconds` s.
  */
 const SCARED = { bolt: 25, near: 25, shot: 40, seconds: 12 };
+/** A swung sign's blow: ½ m v² of a 10 kg steel sign at 15 m/s (J); how near a person (m) it must come. */
+const SIGN_BLOW = { energy: 0.5 * 10 * 15 ** 2, reach: 0.35 };
 /** How many dropped signs lie about at most (the oldest goes). */
 const MAX_DROPPED = 8;
 /** m: how far a car can be held at gunpoint. */
@@ -491,6 +494,10 @@ async function start(): Promise<void> {
   const personRenderer = createPersonRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
   const personInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   const womanRenderer = createPersonRenderer(gl, womanMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  // The broken: men's and women's figures part by part, and where each part's middle is as they stand.
+  const manPartsRenderer = createPartsRenderer(gl, personMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const womanPartsRenderer = createPartsRenderer(gl, womanMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
+  const manParts = emptyParts(), womanParts = emptyParts(), PART_MIDS = [partMids(personMesh()), partMids(womanMesh())] as const;
   const womanInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // Vagrants: around the places that draw them, roaming anywhere.
   const vagrantRenderer = createPersonRenderer(gl, vagrantMesh(), new ImageData(new Uint8ClampedArray(PEOPLE_PALETTE), 16, 1));
@@ -751,13 +758,18 @@ async function start(): Promise<void> {
         const [c0, c1, c2, t] = [onto(carriedTurn, 0), onto(carriedTurn, 3), onto(carriedTurn, 6), onto(carriedShift, 0)];
         carriedModel.set([...c0, 0, ...c1, 0, ...c2, 0, pos[0] + t[0], pos[1] + t[1], pos[2] + t[2], 1]);
         carriedSign?.draw(f, carriedModel, sun);
-        // Swinging: the first traffic car the sign comes into has its window smashed and stops; its driver bolts.
+        // Swinging: the first one it comes into breaks apart (everyone near runs), or the first traffic car has its
+        // window smashed and stops (its driver bolts).
         if (foot.swing > 0.3 && !foot.swingLanded) {
           for (let p = 0; p < SIGN_POINTS.length; p += 3) {
             const [x, y, z] = [SIGN_POINTS[p]!, SIGN_POINTS[p + 1]!, SIGN_POINTS[p + 2]!], m = carriedModel;
             for (let k = 0; k < 3; k++) signPoints[p + k] = m[k]! * x + m[4 + k]! * y + m[8 + k]! * z + m[12 + k]!;
           }
-          if (traffic.smash(signPoints, 0.1, smashed)) {
+          if (peopleView.strike(signPoints, SIGN_BLOW.reach, SIGN_BLOW.energy, pos, smashed)) {
+            foot.swingLanded = true;
+            thwack();
+            peopleView.scare([smashed[0]!, smashed[1]!, smashed[2]!], SCARED.near, SCARED.seconds);
+          } else if (traffic.smash(signPoints, 0.1, smashed)) {
             foot.swingLanded = true;
             glassBreak();
             bail(foot, vf, smashed);
@@ -795,6 +807,9 @@ async function start(): Promise<void> {
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
+      // The broken, in pieces.
+      peopleView.parts(manParts, womanParts, PART_MIDS);
+      personTriangles += manPartsRenderer.draw(f, sun, ROAD_BIAS, manParts) + womanPartsRenderer.draw(f, sun, ROAD_BIAS, womanParts);
       personTriangles += womanRenderer.draw(f, sun, ROAD_BIAS, womanInstances);
       vagrantView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
       vagrantView.instances(vagrantInstances);

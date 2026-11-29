@@ -3,6 +3,7 @@ import { NO_CROSSING, PASSAGE } from "@game/sim";
 import { buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
 import { PeopleView } from "../src/people-view.ts";
 import { PERSON_STRIDE, type PersonInstances } from "../src/person-layer.ts";
+import { emptyParts, PART_COUNT, PART_STRIDE } from "../src/parts-layer.ts";
 import { TrafficView } from "../src/traffic-view.ts";
 
 // A crossroads: four 100 m roads out of a junction at the origin, east, north, west and south, sidewalks on both
@@ -125,5 +126,32 @@ describe("people view", () => {
     expect(c.side[i]).toBe(1);  // the car's right
     step(v, 1);
     expect(c.s[i]).toBeGreaterThan(44);
+  });
+
+  it("struck, someone breaks into their parts where they stood, which fly off with the blow and come to rest", () => {
+    const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+    v.instances(men, women);
+    const standing = men.count + women.count, [x, y, z] = men.count ? men.data : women.data, at = new Float64Array(3);
+    expect(v.strike([x! + 5, y!, z! + 1], 0.35, 1000, [x! - 1, y!, z!], at)).toBe(false);  // missed
+    expect(v.strike([x!, y!, z! + 1], 0.35, 1000, [x! - 1, y!, z!], at)).toBe(true);
+    expect([...at]).toEqual([x, y, z].map((n) => expect.closeTo(n!, 4)));
+    expect([...c.broken.subarray(0, v.people.count)].filter((b) => b)).toHaveLength(1);
+    v.instances(men, women);
+    expect(men.count + women.count).toBe(standing - 1);
+    // Its parts: one of each, starting where they stood; then off along the blow (east), lying still.
+    const mids = [new Float64Array(3 * PART_COUNT), new Float64Array(3 * PART_COUNT)] as const;
+    const [mp, wp] = [emptyParts(), emptyParts()];
+    v.parts(mp, wp, mids);
+    for (let k = 0; k < PART_COUNT; k++) expect(mp.count[k]! + wp.count[k]!).toBe(1);
+    const first = (mp.count[0] ? mp : wp).data[0]!.slice(0, PART_STRIDE);
+    expect(first[0]).toBeCloseTo(x!, 3);
+    for (let t = 0; t < 20; t++) step(v, 0.5);
+    v.parts(mp, wp, mids);
+    const rest = (mp.count[0] ? mp : wp).data[0]!.slice(0, 3);
+    expect(rest[0]).toBeGreaterThan(x!);  // east: struck from the west
+    step(v, 5);
+    v.parts(mp, wp, mids);
+    expect([...(mp.count[0] ? mp : wp).data[0]!.slice(0, 3)]).toEqual([...rest]);
   });
 });

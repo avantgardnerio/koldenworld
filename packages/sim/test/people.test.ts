@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  createPeople, FLEE, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
+  breakPerson, createPeople, FLEE, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
 } from "../src/index.ts";
 
 // A tiny net in cell 0: 50 m edges, walkable from 3 m to 47 m. From the end of edge 0, a 4 m passage round the corner
@@ -105,5 +105,16 @@ describe("people", () => {
       people.clear();
     }
     expect(onto1).toBeGreaterThan(195);  // 3 : 1 by weight alone; e^(±4) more by fleeing
+  });
+
+  it("broken, lie where they were, counting the time since", () => {
+    const people = createPeople(), n = net(), rng = new Rng(6), i = spawnPerson(people, n, start, rng);
+    const c = people.c;
+    c.fear[i] = 5;
+    breakPerson(people, i, 1000, 0, 1, 42);
+    stepPeople(people, n, 2, rng);
+    expect(c.s[i]).toBe(start.s);
+    expect(c.since[i]).toBe(2);
+    expect([c.broken[i], c.energy[i], c.blowY[i], c.seed[i], c.fear[i]]).toEqual([1, 1000, 1, 42, 0]);
   });
 });

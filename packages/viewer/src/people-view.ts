@@ -31,15 +31,20 @@
 //   from it and run; a carjacked driver bolts onto the sidewalk beside their
 //   car (bolt). Where the way on forks, a runner looks AWAY_OVER m down each
 //   way for the one taking them farthest from what they run from (away).
+// - Struck (strike: a swung sign), a person breaks apart where they stand;
+//   their parts (parts) fly, land and lie as world's scatterPart has them.
 
 import {
-  AWAY_OVER, BODY, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
+  AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALKER,
   type People, type SidewalkNet,
 } from "@game/sim";
-import { offsetPoint, placePeople, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
+import { offsetPoint, placePeople, scatterPart, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
+import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
 import { PERSON_STRIDE, POSE, type PersonInstances } from "./person-layer.ts";
 import type { TrafficCell } from "./traffic-view.ts";
 
+/** m: a person's height, for what can strike them. */
+const HEIGHT = 1.85;
 /** The weight of a way on that goes back along the road they came by (others: 1). */
 const BACK = 0.25;
 
@@ -118,7 +123,7 @@ export class PeopleView implements SidewalkNet {
     const c = this.people.c, { p } = this;
     men.count = women.count = 0;
     for (let i = 0; i < this.people.count; i++) {
-      if (!this.slots.get(c.cell[i]!)?.visible) continue;
+      if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i]) continue;
       this.place(i, p);
       const [fx, fy] = [p[3]!, p[4]!], fl = Math.hypot(fx, fy) || 1, out = c.body[i] === BODY.woman ? women : men;
       if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
@@ -138,7 +143,7 @@ export class PeopleView implements SidewalkNet {
   scare(at: Vec3, radius: number, seconds: number): void {
     const c = this.people.c, { p } = this;
     for (let i = 0; i < this.people.count; i++) {
-      if (!this.slots.has(c.cell[i]!)) continue;
+      if (!this.slots.has(c.cell[i]!) || c.broken[i]) continue;
       this.place(i, p);
       const [dx, dy] = [p[0]! - at[0], p[1]! - at[1]];
       if (Math.hypot(dx, dy) > radius) continue;
@@ -163,6 +168,71 @@ export class PeopleView implements SidewalkNet {
     if (p[3]! * (p[0]! - from[0]) + p[4]! * (p[1]! - from[1]) < 0) this.turnAround(i);
     this.frighten(i, from, seconds);
   }
+
+  /**
+   * A blow of `energy` J at points (x, y, z interleaved, view frame), from `from`: the first person standing within
+   * `reach` m of one (across; from their feet to the top of their head) breaks apart, struck away from `from`. Their
+   * feet (view frame) into `out`; false if no one was hit.
+   */
+  strike(points: ArrayLike<number>, reach: number, energy: number, from: Vec3, out: Float64Array): boolean {
+    const c = this.people.c, { p } = this;
+    for (let i = 0; i < this.people.count; i++) {
+      if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i]) continue;
+      this.place(i, p);
+      for (let k = 0; k < points.length; k += 3) {
+        const dz = points[k + 2]! - p[2]!;
+        if (Math.hypot(points[k]! - p[0]!, points[k + 1]! - p[1]!) > reach || dz < 0 || dz > HEIGHT) continue;
+        // The blow: level, away from where it came from; in their cell's frame.
+        const m = this.slots.get(c.cell[i]!)!.model, [dx, dy] = [p[0]! - from[0], p[1]! - from[1]], dl = Math.hypot(dx, dy) || 1;
+        const [bx, by] = [(m[0]! * dx + m[1]! * dy) / dl, (m[4]! * dx + m[5]! * dy) / dl], bl = Math.hypot(bx, by) || 1;
+        breakPerson(this.people, i, energy, bx / bl, by / bl, (this.rng.next() * 2 ** 32) >>> 0);
+        out.set(p.subarray(0, 3));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Writes the broken in visible cells, part by part, into `men` or `women` (by their body), in the view frame: each
+   * part where scatterPart has it now, from its middle as it stood (`mids`: partMids of the men's and women's figures).
+   */
+  parts(men: PartInstances, women: PartInstances, mids: readonly [Float64Array, Float64Array]): void {
+    const c = this.people.c, { p } = this, o = this.part;
+    men.count.fill(0);
+    women.count.fill(0);
+    for (let i = 0; i < this.people.count; i++) {
+      const tc = this.slots.get(c.cell[i]!);
+      if (!tc?.visible || !c.broken[i]) continue;
+      this.place(i, p);
+      // Their frame: right, ahead, up (the view's); the blow in it.
+      const fl = Math.hypot(p[3]!, p[4]!) || 1, [fx, fy] = [p[3]! / fl, p[4]! / fl], [rx, ry] = [fy, -fx];
+      const m = tc.model, [wx, wy] = [m[0]! * c.blowX[i]! + m[4]! * c.blowY[i]!, m[1]! * c.blowX[i]! + m[5]! * c.blowY[i]!];
+      const [bx, by] = [wx * rx + wy * ry, wx * fx + wy * fy];
+      const woman = c.body[i] === BODY.woman, out = woman ? women : men, mid = mids[woman ? 1 : 0];
+      for (let k = 0; k < PART_COUNT; k++) {
+        scatterPart(k, mid.subarray(3 * k, 3 * k + 3), c.seed[i]!, c.energy[i]!, bx, by, c.since[i]!, o);
+        if (PART_STRIDE * (out.count[k]! + 1) > out.data[k]!.length) {
+          const grown = new Float32Array(out.data[k]!.length * 2);
+          grown.set(out.data[k]!);
+          out.data[k] = grown;
+        }
+        const d = out.data[k]!, at = PART_STRIDE * out.count[k]!++;
+        // Its middle: from their feet, along their right, ahead and up.
+        d[at] = p[0]! + rx * o[0]! + fx * o[1]!;
+        d[at + 1] = p[1]! + ry * o[0]! + fy * o[1]!;
+        d[at + 2] = p[2]! + o[2]!;
+        // Its turn, into the view frame: each column (in their frame) onto right, ahead, up.
+        for (let col = 0; col < 3; col++) {
+          const [a, b, z] = [o[3 + 3 * col]!, o[4 + 3 * col]!, o[5 + 3 * col]!];
+          d[at + 3 + 3 * col] = rx * a + fx * b;
+          d[at + 4 + 3 * col] = ry * a + fy * b;
+          d[at + 5 + 3 * col] = z;
+        }
+      }
+    }
+  }
+  private part = new Float64Array(12);
 
   /** Person i's fear: about `seconds` s of it, from `at` (view frame, kept in their cell's frame). */
   private frighten(i: number, at: Vec3, seconds: number): void {
