@@ -303,9 +303,9 @@ export class PeopleView implements SidewalkNet {
 
   /**
    * Someone calm, standing and in sight, between `near` and `far` m from `at` (view frame), the nearest: they stop and
-   * wait `seconds` s. Where they stand (view frame) into `out`; false if there's no one.
+   * wait `seconds` s. Their row; −1 if there's no one.
    */
-  hail(at: Vec3, near: number, far: number, seconds: number, out: Float64Array): boolean {
+  hail(at: Vec3, near: number, far: number, seconds: number): number {
     const c = this.people.c, { p } = this;
     let best = -1, bd = far;
     for (let i = 0; i < this.people.count; i++) {
@@ -314,11 +314,8 @@ export class PeopleView implements SidewalkNet {
       const d = Math.hypot(p[0]! - at[0], p[1]! - at[1]);
       if (d > near && d < bd) [best, bd] = [i, d];
     }
-    if (best < 0) return false;
-    c.wait[best] = seconds;
-    this.place(best, p);
-    out.set(p.subarray(0, 3));
-    return true;
+    if (best >= 0) c.wait[best] = seconds;
+    return best;
   }
 
   /** Whoever's waiting (and standing), within `reach` m of `at` (view frame): their row, or −1. */
@@ -330,6 +327,15 @@ export class PeopleView implements SidewalkNet {
       if (Math.hypot(p[0]! - at[0], p[1]! - at[1], p[2]! - at[2]) < reach) return i;
     }
     return -1;
+  }
+
+  /** Where person i stands (view frame) into `out`; false if they're not there (gone, or broken). */
+  at(i: number, out: Float64Array): boolean {
+    const c = this.people.c;
+    if (i < 0 || i >= this.people.count || c.broken[i] || !this.slots.has(c.cell[i]!)) return false;
+    this.place(i, this.p);
+    out.set(this.p.subarray(0, 3));
+    return true;
   }
 
   /** Whether anyone's waiting (and standing). */

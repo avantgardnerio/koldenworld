@@ -53,6 +53,15 @@
     #job .said { font-style: italic; color: #dfe7ef; }
     #job .todo { margin-top: 3px; font-weight: 600; color: #ffd36b; }
     #subtitle b { color: #7fb8ff; }
+    /* A speech bubble over a speaker's head (speech.ts places it; --tail: its tail's x). */
+    .bubble { position: fixed; left: 0; top: 0; max-width: 240px; padding: 8px 13px; border: 2.5px solid #111; border-radius: 18px;
+      background: #fff; color: #111; font: 700 15px/1.25 "Comic Neue", "Comic Sans MS", "Chalkboard SE", cursive;
+      text-align: center; pointer-events: none; z-index: 5; will-change: transform; box-shadow: 3px 3px 0 rgb(0 0 0 / 0.3); }
+    .bubble[hidden] { display: none; }
+    .bubble::before, .bubble::after { content: ""; position: absolute; left: var(--tail, 50%); border-style: solid;
+      border-color: transparent; transform: translateX(-50%); }
+    .bubble::before { top: 100%; border-width: 16px 9px 0 9px; border-top-color: #111; }
+    .bubble::after { top: calc(100% - 1px); border-width: 12px 6px 0 6px; border-top-color: #fff; }
     #busted { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
       font: 900 clamp(48px, 12vw, 140px) system-ui, sans-serif; letter-spacing: 0.08em; color: #ff3b30;
       text-shadow: 0 4px 24px rgb(0 0 0 / 0.7), 0 0 2px #000; }

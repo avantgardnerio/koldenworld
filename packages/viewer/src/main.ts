@@ -33,7 +33,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, PEOPLE_PALETTE, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, localToEcef, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -45,7 +45,7 @@ import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
-import { say } from "./speech.ts";
+import { placeBubbles, say, type Anchor } from "./speech.ts";
 import { Menu } from "./menu.ts";
 import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
@@ -807,8 +807,9 @@ async function start(): Promise<void> {
   /** Talking to the pilot: the package handed over; back to the meet. */
   const takePackage = () => {
     if (!errand?.meet) return;
+    const scene = pickupScene(viewFrame(camera));
     errand.got = true;
-    say("Pilot", "here. don't open it, don't lose it");
+    say("Pilot", "here. don't open it, don't lose it", scene && standing(scene.pilot));
     phone.notify("job", `the package · back to ${errand.meet.name}`);
     destination = { ...errand.meet, job: true };
     route = undefined;
@@ -846,9 +847,10 @@ async function start(): Promise<void> {
         const [lon, lat] = near ? enuUnprojection(vf)(near.x, near.y) : [here.lon, here.lat];
         if (!bigJob(vf, me, offerJob(jobRng), { name: near?.name ?? "where you started", lat, lon }, jobStart)) return;
       } else {
-        if (!peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], 0, 60, JOB.wait, hailAt)) return;
+        const i = peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], 0, 60, JOB.wait);
+        if (i < 0) return;
         errand = { job: offerJob(jobRng, undefined, jobStart), got: false, holding: 0 };
-        say("Stranger", errand.job.line);
+        say("Stranger", errand.job.line, person(i));
       }
       jobStart = undefined;
       return;
@@ -856,9 +858,10 @@ async function start(): Promise<void> {
     if (!errand) {
       if (!foot || jail || wanted.stars > 0 || !showPeople || (hailIn -= dt) > 0) return;
       hailIn = JOB.every[0] + (JOB.every[1] - JOB.every[0]) * jobRng.next();
-      if (!peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], JOB.near, JOB.far, JOB.wait, hailAt)) return;
+      const i = peopleView.hail([me[0]!, me[1]!, me[2] ?? 0], JOB.near, JOB.far, JOB.wait);
+      if (i < 0) return;
       errand = { job: offerJob(jobRng, lastJob), got: false, holding: 0 };
-      say("Stranger", errand.job.line);
+      say("Stranger", errand.job.line, person(i));
       loadGateways();
       return;
     }
@@ -879,7 +882,7 @@ async function start(): Promise<void> {
     if (t && !errand.got && job.kind === "pickup") {
       // A pickup: the pilot waits by their plane; on foot, they call out (the package is theirs once they talk).
       const scene = pickupScene(vf);
-      if (scene && foot && Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!) < PICKUP_AT.hail) say("Pilot", `you ${job.who}'s guy? over here`);
+      if (scene && foot && Math.hypot(scene.pilot[0] - me[0]!, scene.pilot[1] - me[1]!) < PICKUP_AT.hail) say("Pilot", `you ${job.who}'s guy? over here`, standing(scene.pilot));
       return;
     }
     if (t && !errand.got) {
@@ -945,7 +948,13 @@ async function start(): Promise<void> {
     errand = undefined;
     if (!bigJob(vf, me, job, meet)) say(job.contact, job.kind === "cash" ? "good. you'll get it back when it's done" : "nice. pleasure doing business");
   };
-  const hailAt = new Float64Array(3);
+  const speakerAt = new Float64Array(3);
+  /** Where a speaker is, for their bubble: person i (followed as they walk on), or someone standing still at p (view frame). */
+  const person = (i: number): Anchor => () => (peopleView.at(i, speakerAt) ? speakerAt : undefined);
+  const standing = (p: Vec3): Anchor => {
+    const e = localToEcef(viewFrame(camera), p);
+    return () => ecefToLocal(viewFrame(camera), e);
+  };
   /** The yard (an unload's), its crates, a crate in their arms, and those in their pickup's bed: drawn. */
   const drawCargo = (f: Parameters<typeof cargoRenderer.draw>[0], vf: CellFrame, sun: Parameters<typeof cargoRenderer.draw>[1]) => {
     cargoInstances.count.fill(0);
@@ -1688,6 +1697,7 @@ async function start(): Promise<void> {
       },
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
+    placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
@@ -1782,10 +1792,10 @@ async function start(): Promise<void> {
           destination = { ...errand.meet, job: true };
           route = undefined;
           errand.said = meetLine(jobRng, errand.job, b.name);
-          say("Stranger", errand.said);
+          say("Stranger", errand.said, person(within.stranger));
           phone.notify("job", `${JOB_WANTS[errand.job.kind](errand.job)} to ${b.name}`);
         } else {
-          say("Stranger", "never mind, forget it");
+          say("Stranger", "never mind, forget it", person(within.stranger));
           errand = undefined;
         }
         peopleView.release(within.stranger);
