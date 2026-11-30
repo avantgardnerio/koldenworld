@@ -1924,7 +1924,7 @@ async function start(): Promise<void> {
   let drive: Drive | undefined;
   let foot: OnFoot | undefined;
   let wheel = 0, pedal = 0;  // the mouse's steering wheel and pedal, −1..1
-  const loaded: LoadedWorld = { groundAt, walls: (cell) => streamer.get(cell)?.walls };
+  const loaded: LoadedWorld = { groundAt, walls: (cell) => streamer.get(cell)?.walls, units: (cell) => streamer.get(cell)?.shopUnits };
   addEventListener("keydown", (e) => {
     if (e.code !== "KeyV" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || jail) return;
     wheel = pedal = 0;

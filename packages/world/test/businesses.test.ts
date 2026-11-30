@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildBuildings, buildingMesh, buildPois, businessSigns, enuFrame, enuProjection, enuUnprojection, poisFromArrow, poisToArrow,
   charityWeight, DOOR, furnish, interiorMesh, layoutFor, placeVagrants, PROP, PROP_SIZE, PROPS, SHOPFRONT, shopUnits, SIGN,
-  UNIT, VAGRANTS, wallGrid, buildRoadGraph, streetTop, floorHeight, type Furniture, type BuildingInput, type PoiInput,
+  UNIT, unitAt, VAGRANTS, wallGrid, buildRoadGraph, streetTop, floorHeight, type Furniture, type BuildingInput, type PoiInput,
 } from "../src/index.ts";
 
 const toLonLat = enuUnprojection(enuFrame({ lat: 0, lon: 0, h: 0 }));
@@ -278,5 +278,15 @@ describe("charities", () => {
     const { doors: d } = businessSigns(row, buildPois([poi(1, 29, 10, "Party Wall")], row, origin));
     expect(d.count).toBe(1);
     expect(d.x[0]).not.toBeCloseTo(30, 1);
+  });
+
+  it("finds the unit a point is in, for standing on its floor", () => {
+    const d = businessSigns(buildings, buildPois([poi(1, 5, 2, "West"), poi(2, 25, 2, "East")], buildings, origin)).doors;
+    const u = shopUnits(buildings, d);
+    const west = d.x[u.door[0]!]! < d.x[u.door[1]!]! ? 0 : 1;
+    expect(unitAt(u, 3, 10)).toBe(west);
+    expect(unitAt(u, 27, 10)).toBe(1 - west);
+    expect(unitAt(u, 15, -1)).toBe(-1);  // outside, in front
+    expect(unitAt(u, 85, 5)).toBe(-1);   // the house: no unit
   });
 });

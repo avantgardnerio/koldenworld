@@ -63,6 +63,20 @@ export function shopUnits(b: Buildings, d: Doors, level?: Float32Array): Units {
 }
 
 /** A ring's area (x y interleaved, counterclockwise positive). */
+/** The unit whose outline (x, y: m in the cell's frame) is in, or −1 (even–odd, each piece's ring). */
+export function unitAt(u: Units, x: number, y: number): number {
+  for (let k = 0; k < u.count; k++) {
+    const a = u.pointStart[k]!, e = u.pointStart[k + 1]!;
+    let inside = false;
+    for (let p = a, q = e - 1; p < e; q = p++) {
+      const [xi, yi, xj, yj] = [u.points[2 * p]!, u.points[2 * p + 1]!, u.points[2 * q]!, u.points[2 * q + 1]!];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return k;
+  }
+  return -1;
+}
+
 function area(p: number[]): number {
   let s = 0;
   for (let i = 0, n = p.length / 2; i < n; i++) {

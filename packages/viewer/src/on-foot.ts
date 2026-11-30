@@ -253,14 +253,14 @@ export class OnFoot {
     return !!this.carAt && Math.hypot(this.walker.x - this.carAt.x, this.walker.y - this.carAt.y) < ENTER;
   }
 
-  /** The camera: behind and above them, looking where it looks; never under the ground. */
+  /** The camera: behind and above them, looking where it looks; never under the ground (inside a shop, its floor). */
   camera(): GlobeCamera {
     const w = this.walker, c = Math.cos(this.pitch);
     const head: Vec3 = [w.x, w.y, w.z + VIEW.eye], back: Vec3 = [-Math.cos(this.yaw) * c, -Math.sin(this.yaw) * c, -Math.sin(this.pitch)];
     const dist = this.cameraDistance();
     const [x, y] = [head[0] + back[0] * dist, head[1] + back[1] * dist];
     const { lat, lon } = this.local.geodetic(x, y);
-    const h = Math.max(head[2] + back[2] * dist, this.w.groundAt(lat, lon) + VIEW.clearance);
+    const h = Math.max(head[2] + back[2] * dist, this.local.height(x, y) + VIEW.clearance);
     return { lat, lon, h, rot: fromYawPitch(this.yaw - Math.PI / 2, this.pitch) };
   }
 

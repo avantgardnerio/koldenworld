@@ -2,15 +2,16 @@
 // ground (the driven car, the player on foot): ENU at an anchor point
 // (x east, y north, m), re-anchored when what moves gets far from it, so the
 // frame stays flat enough. Its world (sim's VehicleWorld): the ground's
-// height from the loaded cells (by lat/lon), and the walls of the fine cells
+// height from the loaded cells (by lat/lon), a shop's floor inside it (its
+// unit's), and the walls of the fine cells
 // under a box (each cell's wall grid, queried in that cell's frame), and
 // obstacles (setObstacles: rectangles, such as traffic cars, as four walls
 // each). Every wall knows how high it reaches, so a shot (raycast) can pass
 // over a low one.
 
 import {
-  CELL_LEVEL, cellFrame, cellFromLatLon, ecefToGeodetic, ecefToLocal, enuFrame, frameToFrame, geodeticToEcef, localToEcef,
-  queryWalls, transformPoint, type CellId, type Frame, type Vec3, type WallGrid,
+  CELL_LEVEL, cellEdgeNeighbors, cellFrame, cellFromLatLon, ecefToGeodetic, ecefToLocal, enuFrame, frameToFrame, geodeticToEcef,
+  localToEcef, queryWalls, transformPoint, unitAt, type CellId, type Frame, type Units, type Vec3, type WallGrid,
 } from "@game/world";
 import { SEDAN, type VehicleWorld } from "@game/sim";
 
@@ -26,6 +27,8 @@ export interface LoadedWorld {
   groundAt(lat: number, lon: number): number;
   /** A loaded fine cell's walls, if it's loaded. */
   walls(cell: CellId): WallGrid | undefined;
+  /** A loaded fine cell's shop units (their floors), if it's loaded. */
+  units?(cell: CellId): Units | undefined;
 }
 
 export class LocalWorld implements VehicleWorld {
@@ -40,9 +43,31 @@ export class LocalWorld implements VehicleWorld {
     this.anchor = enuFrame({ lat, lon, h: 0 });
   }
 
+  /** The ground's height (m above the ellipsoid), or inside a shop its floor's. */
   height(x: number, y: number): number {
     const { lat, lon } = this.geodetic(x, y);
-    return this.w.groundAt(lat, lon);
+    return this.floorAt(x, y, lat, lon) ?? this.w.groundAt(lat, lon);
+  }
+
+  /** The floor of the shop unit (x, y) is in, of its cell or one beside it (buildings reach past their cell), if any. */
+  private floorAt(x: number, y: number, lat: number, lon: number): number | undefined {
+    if (!this.w.units) return undefined;
+    const cell = cellFromLatLon(lat, lon, CELL_LEVEL);
+    for (const c of [cell, ...cellEdgeNeighbors(cell)]) {
+      const u = this.w.units(c);
+      if (!u?.count) continue;
+      const m = this.cellMatrices(c), [px, py] = transformPoint(m.to, [x, y, 0]);
+      const k = unitAt(u, px, py);
+      if (k >= 0) return ecefToGeodetic(localToEcef(cellFrame(c), [px, py, u.z[k]!])).h;
+    }
+    return undefined;
+  }
+
+  /** To a cell's frame from this one, and back; kept until the anchor moves. */
+  private cellMatrices(cell: CellId): { to: ArrayLike<number>; from: ArrayLike<number> } {
+    let m = this.toCell.get(cell);
+    if (!m) this.toCell.set(cell, m = { to: frameToFrame(this.anchor, cellFrame(cell)), from: frameToFrame(cellFrame(cell), this.anchor) });
+    return m;
   }
 
   /** The walls of every loaded fine cell under a box, and the obstacles' edges in it, in this frame. */
@@ -60,9 +85,7 @@ export class LocalWorld implements VehicleWorld {
     for (const cell of cells) {
       const grid = this.w.walls(cell);
       if (!grid) continue;
-      const f = cellFrame(cell);
-      const m = this.toCell.get(cell) ?? { to: frameToFrame(this.anchor, f), from: frameToFrame(f, this.anchor) };
-      this.toCell.set(cell, m);
+      const m = this.cellMatrices(cell);
       // The box in the cell's frame (its corners' bounds), queried there; the walls back in ours.
       let [cx0, cy0, cx1, cy1] = [Infinity, Infinity, -Infinity, -Infinity];
       for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const) {
