@@ -341,7 +341,7 @@ interface CellGpu {
   centerZ: number;
   model: Float32Array;  // this frame's cell → view transform, reused every frame
   terrain: CellTerrain;  // heights, for cars and the camera
-  surface?: Surface;     // a fine cell's drawn ground, for standing on (roads level across, as drawn)
+  surface?: Surface;     // its drawn ground, for standing on (a fine cell's roads level across, as drawn) and flying over
   ground: SolidLayer;  // every point of the cell one kind of ground, draped on the terrain: from the Rust generator
   lines?: FlatMesh;     // the graph overlay's mesh, uploaded on first use
   traffic?: TrafficCell;  // this cell's roads in the traffic sim
@@ -411,6 +411,7 @@ async function start(): Promise<void> {
       const sphere = bounds(mesh.positions, reach(mesh.positions, 3), massing?.positions);
       return {
         frame, coarse: true, far: !coarseTile, missing: false, model: new Float32Array(16), terrain: flatTerrain(),
+        surface: surface(mesh.positions, mesh.indices),
         ground: createSolidLayer(gl!, mesh, GROUND, undefined, undefined, natural), ...sphere,
         massing: massing && createSolidLayer(gl!, massing, MASSING),
         groundRanges: mesh.ranges, massingRanges: massing?.ranges,
@@ -526,20 +527,23 @@ async function start(): Promise<void> {
   history.replaceState(null, "", formatGlobeHash(camera));
 
   /**
-   * The ground's height under a point (m above the ellipsoid), from its loaded cell: its drawn ground (roads level
-   * across), else the terrain's; the last known height while it loads.
+   * The ground's height under a point (m above the ellipsoid): its loaded fine cell's drawn ground (roads level
+   * across), else that cell's terrain (under a building); without the fine cell, its coarse tile's drawn ground, else
+   * its far tile's; the last known height while none has loaded.
    */
   let lastGround = 0;
   const groundAt = (lat: number, lon: number): number => {
-    const cell = cellFromLatLon(lat, lon, CELL_LEVEL);
-    const g = streamer.get(cell);
-    if (!g) return lastGround;
-    if (g.surface) {
-      const [x, y] = ecefToLocal(g.frame, geodeticToEcef({ lat, lon, h: 0 }));
-      const z = surfaceHeight(g.surface, x, y);
-      if (!Number.isNaN(z)) return lastGround = ecefToGeodetic(localToEcef(g.frame, [x, y, z])).h;
+    for (const level of [CELL_LEVEL, COARSE_LEVEL, FAR_LEVEL]) {
+      const cell = cellFromLatLon(lat, lon, level), g = streamer.get(cell);
+      if (!g || g.missing) continue;
+      if (g.surface) {
+        const [x, y] = ecefToLocal(g.frame, geodeticToEcef({ lat, lon, h: 0 }));
+        const z = surfaceHeight(g.surface, x, y);
+        if (!Number.isNaN(z)) return lastGround = ecefToGeodetic(localToEcef(g.frame, [x, y, z])).h;
+      }
+      if (level === CELL_LEVEL) return lastGround = terrainHeightAt(cell, g.terrain, lat, lon);
     }
-    return lastGround = terrainHeightAt(cell, g.terrain, lat, lon);
+    return lastGround;
   };
   /** Roughly the ground's height under a point: from its fine cell, else the middle of its coarse tile's heights. */
   const roughGroundAt = (lat: number, lon: number): number => {

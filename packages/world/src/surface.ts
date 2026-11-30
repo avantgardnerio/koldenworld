@@ -3,10 +3,11 @@
 // triangles on a square grid, so what you see is what you stand on. Where
 // there's no ground drawn (under a building), none. Pure.
 
-/** Triangles bucketed by their bounds (CSR); positions and indices as the mesh's. */
+/** Triangles bucketed by their bounds (CSR), `bucket` m square; positions and indices as the mesh's. */
 export interface Surface {
   positions: Float32Array;
   indices: Uint32Array;
+  bucket: number;
   x0: number;
   y0: number;
   nx: number;
@@ -15,8 +16,9 @@ export interface Surface {
   items: Uint32Array;
 }
 
-/** Bucket size, m. */
+/** Bucket size, m: at least this, and no more than this many buckets across (a coarse or far tile's ground). */
 const BUCKET = 16;
+const MAX_BUCKETS = 256;
 /** A point this far outside a triangle (m, along its edges' normals) is still on it: on a shared edge, either. */
 const EDGE = 1e-3;
 
@@ -28,8 +30,11 @@ export function surface(positions: Float32Array, indices: ArrayLike<number>): Su
     [x0, y0] = [Math.min(x0, positions[v]!), Math.min(y0, positions[v + 1]!)];
     [x1, y1] = [Math.max(x1, positions[v]!), Math.max(y1, positions[v + 1]!)];
   }
-  if (tris === 0 || x0 > x1) return { positions, indices: idx, x0: 0, y0: 0, nx: 0, ny: 0, start: new Uint32Array(1), items: new Uint32Array(0) };
-  const nx = Math.floor((x1 - x0) / BUCKET) + 1, ny = Math.floor((y1 - y0) / BUCKET) + 1;
+  if (tris === 0 || x0 > x1) {
+    return { positions, indices: idx, bucket: BUCKET, x0: 0, y0: 0, nx: 0, ny: 0, start: new Uint32Array(1), items: new Uint32Array(0) };
+  }
+  const bucket = Math.max(BUCKET, Math.max(x1 - x0, y1 - y0) / MAX_BUCKETS);
+  const nx = Math.floor((x1 - x0) / bucket) + 1, ny = Math.floor((y1 - y0) / bucket) + 1;
   const start = new Uint32Array(nx * ny + 1);
   const each = (visit: (bucket: number, t: number) => void) => {
     for (let t = 0; t < tris; t++) {
@@ -39,8 +44,8 @@ export function surface(positions: Float32Array, indices: ArrayLike<number>): Su
         [bx0, by0] = [Math.min(bx0, positions[v]!), Math.min(by0, positions[v + 1]!)];
         [bx1, by1] = [Math.max(bx1, positions[v]!), Math.max(by1, positions[v + 1]!)];
       }
-      const [i0, j0] = [Math.floor((bx0 - x0) / BUCKET), Math.floor((by0 - y0) / BUCKET)];
-      const [i1, j1] = [Math.floor((bx1 - x0) / BUCKET), Math.floor((by1 - y0) / BUCKET)];
+      const [i0, j0] = [Math.floor((bx0 - x0) / bucket), Math.floor((by0 - y0) / bucket)];
+      const [i1, j1] = [Math.floor((bx1 - x0) / bucket), Math.floor((by1 - y0) / bucket)];
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) visit(j * nx + i, t);
     }
   };
@@ -48,12 +53,12 @@ export function surface(positions: Float32Array, indices: ArrayLike<number>): Su
   for (let b = 0; b < nx * ny; b++) start[b + 1]! += start[b]!;
   const fill = start.slice(0, nx * ny), items = new Uint32Array(start[nx * ny]!);
   each((b, t) => { items[fill[b]!++] = t; });
-  return { positions, indices: idx, x0, y0, nx, ny, start, items };
+  return { positions, indices: idx, bucket, x0, y0, nx, ny, start, items };
 }
 
 /** The surface's height at (x, y) (m in its cell's frame), or NaN where it has no ground. */
 export function surfaceHeight(s: Surface, x: number, y: number): number {
-  const i = Math.floor((x - s.x0) / BUCKET), j = Math.floor((y - s.y0) / BUCKET);
+  const i = Math.floor((x - s.x0) / s.bucket), j = Math.floor((y - s.y0) / s.bucket);
   if (i < 0 || j < 0 || i >= s.nx || j >= s.ny) return NaN;
   const p = s.positions, b = j * s.nx + i;
   for (let k = s.start[b]!; k < s.start[b + 1]!; k++) {
