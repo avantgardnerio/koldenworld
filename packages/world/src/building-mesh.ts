@@ -81,7 +81,7 @@ export const SHOPFRONT = 128;
 const PLAIN_FLOOR = 3.5;
 
 /** A part on top of another smaller than this (m²) is equipment, not rooms: no windows. */
-const EQUIPMENT_AREA = 40;
+export const EQUIPMENT_AREA = 40;
 const NO_WINDOW_ROOFS = new Set(["dome", "onion"]);
 
 export const BUILDING_MATERIALS = BUILDING_GROUPS.length * 2;

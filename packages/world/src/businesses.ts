@@ -5,14 +5,17 @@
 // out in order, squeezed to fit. Each sign on a building at street level gets a
 // door under it (DOOR), kept inside its wall and clear of the door before it,
 // its sill on the ground there. Given the roads, every other building at street
-// level (not a part, not a shed or garage) gets a front door: on the wall
-// facing the nearest road, between two window bays. A building's floor level
+// level (not a shed or garage, nor a part smaller than equipment) gets a front
+// door: on the wall facing the nearest road, between two window bays. No door
+// opens into another building at street level (a party wall), and a sign goes
+// on its business's nearest wall that's open to the outside, if it has one. A
+// building's floor level
 // is its highest door's sill (without doors, the highest ground under it);
 // signs sit just above the shopfront glass, at the top of their door's ground
 // floor (streetTop). Pure: the viewer turns them into a mesh.
 
-import { floorHeight, streetTop, WINDOW_STYLES } from "./building-mesh.ts";
-import { buildingGroup, type Buildings } from "./buildings.ts";
+import { EQUIPMENT_AREA, floorHeight, streetTop, WINDOW_STYLES } from "./building-mesh.ts";
+import { buildingGroup, signedArea2, type Buildings } from "./buildings.ts";
 import { DOOR, type Doors } from "./doors.ts";
 import { POI_CATEGORIES, type Pois } from "./pois.ts";
 import { ROAD_STRUCTURES, type RoadGraph } from "./road-graph.ts";
@@ -51,12 +54,13 @@ export function businessSigns(
   // Per sign: its building, and the ground under it (its door's sill).
   const signBuilding: number[] = [], signSill: number[] = [];
   const door = { poi: [] as number[], building: [] as number[], x: [] as number[], y: [] as number[], z: [] as number[], ux: [] as number[], uy: [] as number[] };
+  const fp = footprints(b);
   // Each building's businesses, by wall.
   const byWall = new Map<string, { i: number; t: number }[]>();
   for (let k = 0; k < p.count; k++) {
     const i = p.building[k]!;
     shopfront[i] = 1;
-    const wall = nearestWall(b, i, p.x[k]!, p.y[k]!);
+    const wall = nearestWall(b, fp, i, p.x[k]!, p.y[k]!);
     if (!wall) continue;
     const key = `${i}:${wall.edge}`;
     if (!byWall.has(key)) byWall.set(key, []);
@@ -105,7 +109,7 @@ export function businessSigns(
       });
       signBuilding.push(i);
       signSill.push(sill);
-      if (!doors || lo > hi || c - lastDoor < DOOR.width + DOOR.margin) return;
+      if (!doors || lo > hi || c - lastDoor < DOOR.width + DOOR.margin || !outside(b, fp, i, dx, dy, ox, oy)) return;
       lastDoor = c;
       door.poi.push(k);
       door.building.push(i);
@@ -116,7 +120,7 @@ export function businessSigns(
       door.uy.push(uy);
     });
   }
-  if (roads) frontDoors(b, roads, door, (i, x, y) => groundAt(i, x, y));
+  if (roads) frontDoors(b, fp, roads, door, (i, x, y) => groundAt(i, x, y));
 
   // Floor levels: the highest door's sill, else the highest ground under the outer ring.
   const level = new Float32Array(b.count).fill(-Infinity);
@@ -141,12 +145,14 @@ export function businessSigns(
 }
 
 /**
- * Front doors (poi −1) for each building at street level that has none, not a part nor a utility building: on the
- * outer wall whose middle is nearest a road out in front of it (within ROAD_REACH; else its longest wall), between its
- * two middle window bays (off its middle, where a gable splits the wall), its sill on the ground there.
+ * Front doors (poi −1) for each building at street level that has none, not a utility building nor a part smaller
+ * than EQUIPMENT_AREA: on the outer wall whose door would be nearest a road out in front of it (within ROAD_REACH;
+ * else on its longest wall), open to the outside, between its two middle window bays (off its middle, where a gable
+ * splits the wall), its sill on the ground there.
  */
 function frontDoors(
-  b: Buildings, roads: RoadGraph, door: { poi: number[]; building: number[]; x: number[]; y: number[]; z: number[]; ux: number[]; uy: number[] },
+  b: Buildings, fp: Footprints, roads: RoadGraph,
+  door: { poi: number[]; building: number[]; x: number[]; y: number[]; z: number[]; ux: number[]; uy: number[] },
   groundAt: (i: number, x: number, y: number) => number,
 ): void {
   const has = new Uint8Array(b.count);
@@ -154,30 +160,30 @@ function frontDoors(
   const grid = segmentGrid(roads);
   for (let i = 0; i < b.count; i++) {
     const group = buildingGroup(b.kinds[b.kind[i]!]!);
-    if (has[i] || b.isPart[i] || group === "utility" || b.minHeight[i]! > DOOR.street) continue;
+    if (has[i] || group === "utility" || b.minHeight[i]! > DOOR.street) continue;
     const r = b.ringStart[i]!, a = b.pointStart[r]!, n = b.pointStart[r + 1]! - a;
-    const bay = WINDOW_STYLES[group]?.bay ?? 0;
-    let best = -1, bestD = Infinity, bestLen = 0, longest = -1, longestLen = 0;
+    if (b.isPart[i] && Math.abs(signedArea2(b.points, a, a + n)) / 2 < EQUIPMENT_AREA) continue;
+    const bay = WINDOW_STYLES[group]?.bay ?? 0, half = DOOR.width / 2 + DOOR.margin;
+    let best = -1, bestD = Infinity, bestC = 0, bestLen = 0;
     for (let k = 0; k < n; k++) {
       const [px, py] = [b.points[2 * (a + k)]!, b.points[2 * (a + k) + 1]!];
       const [qx, qy] = [b.points[2 * (a + (k + 1) % n)]!, b.points[2 * (a + (k + 1) % n) + 1]!];
       const len = Math.hypot(qx - px, qy - py);
-      if (len < DOOR.width + 2 * DOOR.margin) continue;
-      if (len > longestLen) [longest, longestLen] = [k, len];
-      const [mx, my, ox, oy] = [(px + qx) / 2, (py + qy) / 2, (qy - py) / len, -(qx - px) / len];
-      const d = nearestInFront(grid, mx, my, ox, oy);
-      if (d < bestD) [best, bestD, bestLen] = [k, d, len];
+      if (len < 2 * half) continue;
+      // Between bays (centered on the wall, as building-mesh lays them out): the bay edge nearest the middle, but not
+      // the middle itself; on a wall too short for bays, beside the middle.
+      const bays = bay > 0 ? Math.floor(len / bay) : 0;
+      const c = Math.min(len - half, len / 2 + (bays % 2 === 1 ? bay / 2 : bays > 0 ? bay : half));
+      const [ux, uy] = [(qx - px) / len, (qy - py) / len], [x, y] = [px + ux * c, py + uy * c];
+      if (!outside(b, fp, i, x, y, uy, -ux)) continue;
+      // Nearest a road; without one in reach, the longest wall.
+      const d = nearestInFront(grid, x, y, uy, -ux), score = d < Infinity ? d : ROAD_REACH + 1 / len;
+      if (score < bestD) [best, bestD, bestC, bestLen] = [k, score, c, len];
     }
-    if (best < 0) [best, bestLen] = [longest, longestLen];
     if (best < 0) continue;
     const [px, py] = [b.points[2 * (a + best)]!, b.points[2 * (a + best) + 1]!];
     const [qx, qy] = [b.points[2 * (a + (best + 1) % n)]!, b.points[2 * (a + (best + 1) % n) + 1]!];
-    const [ux, uy] = [(qx - px) / bestLen, (qy - py) / bestLen];
-    // Between bays (centered on the wall, as building-mesh lays them out): the bay edge nearest the middle, but not
-    // the middle itself; on a wall too short for bays, beside the middle.
-    const bays = bay > 0 ? Math.floor(bestLen / bay) : 0, half = DOOR.width / 2 + DOOR.margin;
-    const c = Math.min(bestLen - half, bestLen / 2 + (bays % 2 === 1 ? bay / 2 : bays > 0 ? bay : half));
-    const [x, y] = [px + ux * c, py + uy * c];
+    const [ux, uy] = [(qx - px) / bestLen, (qy - py) / bestLen], [x, y] = [px + ux * bestC, py + uy * bestC];
     door.poi.push(-1);
     door.building.push(i);
     door.x.push(x);
@@ -186,6 +192,65 @@ function frontDoors(
     door.ux.push(ux);
     door.uy.push(uy);
   }
+}
+
+/** The outer rings of buildings at street level, bucketed by their bounds on a square grid (CSR), for outside. */
+interface Footprints { x0: number; y0: number; nx: number; ny: number; start: Uint32Array; items: Uint32Array }
+
+function footprints(b: Buildings): Footprints {
+  const bounds = new Float32Array(4 * b.count);
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < b.count; i++) {
+    const r = b.ringStart[i]!;
+    let [bx0, by0, bx1, by1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let q = b.pointStart[r]!; q < b.pointStart[r + 1]!; q++) {
+      [bx0, by0] = [Math.min(bx0, b.points[2 * q]!), Math.min(by0, b.points[2 * q + 1]!)];
+      [bx1, by1] = [Math.max(bx1, b.points[2 * q]!), Math.max(by1, b.points[2 * q + 1]!)];
+    }
+    bounds.set([bx0, by0, bx1, by1], 4 * i);
+    if (b.minHeight[i]! <= DOOR.street && bx0 <= bx1) [x0, y0, x1, y1] = [Math.min(x0, bx0), Math.min(y0, by0), Math.max(x1, bx1), Math.max(y1, by1)];
+  }
+  if (x0 > x1) return { x0: 0, y0: 0, nx: 0, ny: 0, start: new Uint32Array(1), items: new Uint32Array(0) };
+  const nx = Math.floor((x1 - x0) / GRID) + 1, ny = Math.floor((y1 - y0) / GRID) + 1;
+  const start = new Uint32Array(nx * ny + 1);
+  const each = (visit: (cell: number, i: number) => void) => {
+    for (let i = 0; i < b.count; i++) {
+      if (b.minHeight[i]! > DOOR.street || !(bounds[4 * i]! <= bounds[4 * i + 2]!)) continue;
+      const [i0, j0] = [Math.floor((bounds[4 * i]! - x0) / GRID), Math.floor((bounds[4 * i + 1]! - y0) / GRID)];
+      const [i1, j1] = [Math.floor((bounds[4 * i + 2]! - x0) / GRID), Math.floor((bounds[4 * i + 3]! - y0) / GRID)];
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) visit(j * nx + k, i);
+    }
+  };
+  each((cell) => start[cell + 1]!++);
+  for (let c = 0; c < nx * ny; c++) start[c + 1]! += start[c]!;
+  const fill = start.slice(0, nx * ny), items = new Uint32Array(start[nx * ny]!);
+  each((cell, i) => { items[fill[cell]!++] = i; });
+  return { x0, y0, nx, ny, start, items };
+}
+
+/** Out from building i's wall at (x, y) (outward (ox, oy)): not inside another building at street level. */
+function outside(b: Buildings, fp: Footprints, i: number, x: number, y: number, ox: number, oy: number): boolean {
+  const [px, py] = [x + OUT * ox, y + OUT * oy];
+  const [cx, cy] = [Math.floor((px - fp.x0) / GRID), Math.floor((py - fp.y0) / GRID)];
+  if (cx < 0 || cy < 0 || cx >= fp.nx || cy >= fp.ny) return true;
+  for (let s = fp.start[cy * fp.nx + cx]!; s < fp.start[cy * fp.nx + cx + 1]!; s++) {
+    const j = fp.items[s]!;
+    if (j !== i && inRing(b, j, px, py)) return false;
+  }
+  return true;
+}
+/** How far out from a wall outside looks, m: past a shared wall's slop, short of a building across an alley. */
+const OUT = 0.5;
+
+/** Whether (x, y) is inside building row j's outer ring (even–odd). */
+function inRing(b: Buildings, j: number, x: number, y: number): boolean {
+  const r = b.ringStart[j]!, a = b.pointStart[r]!, e = b.pointStart[r + 1]!;
+  let inside = false;
+  for (let p = a, q = e - 1; p < e; q = p++) {
+    const [xi, yi, xj, yj] = [b.points[2 * p]!, b.points[2 * p + 1]!, b.points[2 * q]!, b.points[2 * q + 1]!];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }
 
 /** Road segments (not in tunnels) bucketed on a square grid (CSR), for nearestInFront. */
@@ -239,10 +304,13 @@ function nearestInFront(g: SegmentGrid, x: number, y: number, ox: number, oy: nu
   return best;
 }
 
-/** The outer wall of building row i nearest a point (walls MIN_WALL long first), and where along it (0..1). */
-function nearestWall(b: Buildings, i: number, x: number, y: number): { edge: number; t: number } | null {
+/**
+ * The outer wall of building row i nearest a point (walls open to the outside at that point first, then walls
+ * MIN_WALL long), and where along it (0..1).
+ */
+function nearestWall(b: Buildings, fp: Footprints, i: number, x: number, y: number): { edge: number; t: number } | null {
   const r = b.ringStart[i]!, a = b.pointStart[r]!, n = b.pointStart[r + 1]! - a;
-  let best: { edge: number; t: number } | null = null, bestD = Infinity, bestLong = false;
+  let best: { edge: number; t: number } | null = null, bestD = Infinity, bestRank = -1;
   for (let k = 0; k < n; k++) {
     const [px, py] = [b.points[2 * (a + k)]!, b.points[2 * (a + k) + 1]!];
     const [qx, qy] = [b.points[2 * (a + (k + 1) % n)]!, b.points[2 * (a + (k + 1) % n) + 1]!];
@@ -250,8 +318,9 @@ function nearestWall(b: Buildings, i: number, x: number, y: number): { edge: num
     if (len2 === 0) continue;
     const t = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / len2));
     const d = Math.hypot(x - (px + t * dx), y - (py + t * dy));
-    const long = Math.sqrt(len2) >= MIN_WALL;
-    if ((long && !bestLong) || (long === bestLong && d < bestD)) [best, bestD, bestLong] = [{ edge: k, t }, d, long];
+    const len = Math.sqrt(len2), open = outside(b, fp, i, px + t * dx, py + t * dy, dy / len, -dx / len);
+    const rank = (open ? 2 : 0) + (len >= MIN_WALL ? 1 : 0);
+    if (rank > bestRank || (rank === bestRank && d < bestD)) [best, bestD, bestRank] = [{ edge: k, t }, d, rank];
   }
   return best;
 }
