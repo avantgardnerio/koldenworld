@@ -410,7 +410,8 @@ export class TrafficView implements RoadNet {
   blocker = new Int32Array(0);
 
   /**
-   * The safety net, under the rules: a car with another in its path ahead (that car's footprint, as it's turned, across
+   * The safety net, for what the rules can't negotiate with (a car stopped for good: a wreck, a held-up car; the player and
+   * police are met in yieldTo): a car with one in its path ahead (that car's footprint, as it's turned, across
    * its own, within its stopping distance and a car and GAP) is capped to stop GAP short of it, the other's speed its
    * way counting; but not for one standing at its own stop line (the rules hold it there and decide who goes: two
    * waiting cars in each other's way would wait for good). Two each in the other's path, head on or converging: only
@@ -458,7 +459,7 @@ export class TrafficView implements RoadNet {
           const b = x * 2 ** 26 + y;
           for (let k = this.buckets.get(b) ?? placed; k < placed && bucketOf[sorted[k]!] === b; k++) {
             const j = sorted[k]!;
-            if (j === i || (c.wait[j]! > 0 && c.speed[j]! < 0.5)) continue;
+            if (j === i || !c.held[j]) continue;  // between moving sim cars, following and the junctions decide
             const gap = ahead(i, j, reach);
             if (Number.isNaN(gap)) continue;
             // Each in the other's path (head on, or converging at an angle): only one stops; the faster goes (it's the

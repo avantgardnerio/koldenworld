@@ -307,14 +307,16 @@ const tail = new Map<number, number>(), before = new Map<number, number>();
 let zipCar = new Uint32Array(0), zipKey = new Float64Array(0), zipFrom = new Float64Array(0), zipOrder = new Uint32Array(0);
 /** A car this far (m) into the road it took still counts as ahead of the lane it left (it's on its turn). */
 const TAIL = 15;
+/** A car closer than a car and GAP behind the one ahead closes the shortfall over this long (s). */
+const REOPEN = 1;
 
 /** A lane as one number: (cell, edge, direction, lane), exact in a double (16 + 32 + 1 + 4 bits). */
 const laneKey = (cell: number, edge: number, dir: number, lane: number) => ((cell * 2 ** 32 + edge) * 2 + (dir > 0 ? 1 : 0)) * 16 + lane;
 
 /**
  * Each car's speed limit from the car ahead in its lane: the fastest it can go and still stop GAP behind it if it
- * braked as hard as it could, √(v_ahead² + 2·BRAKING·(gap − GAP)); Infinity with nothing ahead; 0 already closer than
- * that (it brakes till the gap opens, so cars that came together part again). Ahead: the next car along the same road,
+ * braked as hard as it could, √(v_ahead² + 2·BRAKING·(gap − GAP)); Infinity with nothing ahead; closer than that
+ * already, slower than the car ahead by the shortfall per REOPEN s (so cars that came together part again). Ahead: the next car along the same road,
  * direction and lane, or for the last one, the nearest of the first car on the road and lane it takes next, the car
  * that last left its lane, still within TAIL m of the junction (on its turn, whatever road it took), and the next
  * nearer the node of the front cars of its road's other lanes taking the same lane (a zipper, where lanes end; cars
@@ -361,8 +363,12 @@ function following(cars: Cars, dt: number): Float32Array {
     const key = laneKey(c.pcell[k]!, c.pedge[k]!, c.pdir[k]!, c.plane[k]!), t = tail.get(key);
     if (t === undefined || c.s[k]! < c.s[t]!) tail.set(key, k);
   }
-  const allow = (ahead: number, gap: number) =>
-    Math.sqrt(Math.max(0, c.speed[ahead]! ** 2 + 2 * BRAKING * (gap - c.speed[i]! * dt - CAR_LENGTH - GAP)));
+  const allow = (ahead: number, gap: number) => {
+    const room = gap - c.speed[i]! * dt - CAR_LENGTH - GAP;
+    // Too close already: slower than the one ahead by the shortfall a second, so the gap opens again.
+    if (room < 0) return Math.max(0, c.speed[ahead]! + room / REOPEN);
+    return Math.sqrt(c.speed[ahead]! ** 2 + 2 * BRAKING * room);
+  };
   for (let k = 0; k < n; k++) {
     i = sorted[k]!;
     const next = sorted[k + 1];
