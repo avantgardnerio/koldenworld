@@ -8,22 +8,26 @@
 //!    no ground under buildings standing on it (their walls and floors cover it), cut from grass and lots.
 //! 4. The kinds and the buildings partitioning the cell's square, checked: their sum is the square and nothing is
 //!    left uncovered.
-//! 5. The terrain lattice's heights, the ground cut by its triangles and draped (terrain.rs), and triangulated into
-//!    buffers in the cell's ENU frame (mesh.rs), checked against the cell's own area at the ground's height.
+//! 5. The terrain lattice's heights, the ground cut by its triangles and draped (terrain.rs), the roads leveled across
+//!    on smooth profiles and the ground meeting their edges (road_heights.rs), and triangulated into buffers in the
+//!    cell's ENU frame (mesh.rs), checked against the cell's own area at the ground's height. The road graph for the
+//!    viewer gets the same heights.
 
 use crate::building_inputs::{self, BuildingInputs};
 use crate::pois::PoiInputs;
 use crate::ways::{ROAD_CLASSES, RoadWays};
 use crate::{
     aeroways, building_table, buildings, clip, crossings, draw, elevation, faces, geodesy, geom,
-    graph, ground_arrow, markings, mesh, poi_table, polygon, road_table, s2, simplify, terrain,
-    terrain_arrow, water, ways, widths,
+    graph, ground_arrow, markings, mesh, poi_table, polygon, road_heights, road_table, s2,
+    simplify, terrain, terrain_arrow, water, ways, widths,
 };
 use clipper2_rust::{FillRule, Paths64, difference_64, intersect_64, union_subjects_64};
 use glam::DVec2;
 use std::path::Path;
 use std::time::Instant;
 
+/// The kinds a road owns (KINDS up to this one): pavement, its markings, its grass and its sidewalks.
+const ROAD_KINDS: u8 = 4;
 /// The kinds of ground, in material order.
 pub const KINDS: [&str; 13] = [
     "asphalt", "yellow", "white", "grass", "sidewalk", "lot", "water", "runway", "taxiway",
@@ -58,7 +62,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 4;
+pub const GROUND_VERSION: u32 = 5;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -658,15 +662,26 @@ pub fn build(
     let n = options.terrain;
     let rim = rim_heights(|lat, lon| heights.height(lat, lon), face, cell, n);
     let terrain = terrain::Terrain::new(n, lattice(&rim, n), cell);
-    let draped = terrain.cut(&kinds, &metric);
+    let mut draped = terrain.cut(&kinds, &metric);
     let lost = (0..kinds.len())
         .map(|k| (clip::area(kinds[k]) - terrain.area(&draped, k as u8, &metric)).abs())
         .fold(0.0, f64::max);
+    // Roads level across on smooth profiles, on the drawn ground here and in the neighbors (the ways reach past the
+    // cell); their pieces (pavement, markings, grass, sidewalk) at their heights, and the ground meeting their edges.
+    let roads = {
+        let mut ground = Ground::new(|lat, lon| heights.height(lat, lon), c.level, n);
+        road_heights::build(&graph, &ways, &metric, |m| {
+            let (lat, lon) = s2::st_to_lat_lon(face, metric.st(m).to_array());
+            ground.at(lat, lon)
+        })
+    };
+    let (leveled, most) = road_heights::level(&mut draped, &roads, &metric, |k| k <= ROAD_KINDS);
     let mesh = mesh::build(&draped, &terrain, &rim, face, cell, c.level, &COVERS);
     let (flat, cell_m2) = mesh_check(&mesh, &terrain, face, cell);
     log.push(format!(
         "terrain and mesh in {:.0?}: {} heights ({} without data), {} pieces (area lost at most {lost:.3} m² a kind), \
-         {} vertices, {} triangles ({} failed); top-down {flat:.2} m², the cell at the ground's height {cell_m2:.2} m²",
+         {leveled} vertices leveled with the roads (moved at most {most:.2} m), {} vertices, {} triangles ({} failed); \
+         top-down {flat:.2} m², the cell at the ground's height {cell_m2:.2} m²",
         started.elapsed(),
         terrain.heights.len(),
         heights.missing(),
@@ -712,7 +727,10 @@ pub fn build(
             let started = Instant::now();
             let mut ground = Ground::new(|lat, lon| heights.height(lat, lon), c.level, n);
             let (edges, before) = (g.from.len(), g.points.len());
-            let mut g = road_table::drape(g, &c.frame(), |lat, lon| ground.at(lat, lon));
+            let mut g = road_table::drape(g, &c.frame(), |lat, lon| {
+                let m = metric.metres(DVec2::from_array(s2::face_st(face, lat, lon)));
+                roads.at(m).unwrap_or_else(|| ground.at(lat, lon))
+            });
             // Who lives along each edge (none known: as anywhere, the viewer's default).
             match crate::demographics::people(&g.points, &g.point_start, &c.frame()) {
                 Ok((mix, mixes)) => {

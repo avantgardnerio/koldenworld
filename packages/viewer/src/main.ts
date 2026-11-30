@@ -33,7 +33,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToLocal, localToEcef, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -341,6 +341,7 @@ interface CellGpu {
   centerZ: number;
   model: Float32Array;  // this frame's cell → view transform, reused every frame
   terrain: CellTerrain;  // heights, for cars and the camera
+  surface?: Surface;     // a fine cell's drawn ground, for standing on (roads level across, as drawn)
   ground: SolidLayer;  // every point of the cell one kind of ground, draped on the terrain: from the Rust generator
   lines?: FlatMesh;     // the graph overlay's mesh, uploaded on first use
   traffic?: TrafficCell;  // this cell's roads in the traffic sim
@@ -438,10 +439,15 @@ async function start(): Promise<void> {
     // Businesses: shopfronts on their buildings' ground floors, and a sign each; every other building a front door. Sills
     // on the ground: its height in the cell's frame (the frame's plane drops below the Earth's curve away from its origin).
     const toLonLat = enuUnprojection(frame);
-    const shops = businessSigns(c.buildings, c.pois, c.graph, (x, y) => {
+    const drawn = surface(mesh.positions, mesh.indices);
+    // The drawn ground's height in the cell's frame: the mesh's, else (under a building) the terrain's.
+    const groundIn = (x: number, y: number) => {
+      const z = surfaceHeight(drawn, x, y);
+      if (!Number.isNaN(z)) return z;
       const [lon, lat] = toLonLat(x, y);
       return terrainHeightAt(cell, terrain, lat, lon) - (x * x + y * y) / (2 * 6371000);
-    });
+    };
+    const shops = businessSigns(c.buildings, c.pois, c.graph, groundIn);
     const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level);
     const signTable = streetSigns(c.graph, (x, y) => {
       const [lon, lat] = enuUnprojection(frame)(x, y);
@@ -453,13 +459,10 @@ async function start(): Promise<void> {
     // Where the cell's cars, people and vagrants start.
     const seed = Number(BigInt.asUintN(32, cell ^ (cell >> 32n)));
     const units = shopUnits(c.buildings, shops.doors, shops.level);
-    const walls = wallGrid(c.buildings, shops.doors, units), unproject = enuUnprojection(frame);
+    const walls = wallGrid(c.buildings, shops.doors, units);
     const roam: RoamCell = {
       model, walls, visible: false, placements: placeVagrants(c.pois, c.buildings, seed ^ 0x85ebca6b),
-      ground: (x, y) => {
-        const [lon, lat] = unproject(x, y);
-        return terrainHeightAt(cell, terrain, lat, lon);
-      },
+      ground: (x, y) => groundIn(x, y) + (x * x + y * y) / (2 * 6371000),  // above the ellipsoid
     };
     return {
       frame,
@@ -468,6 +471,7 @@ async function start(): Promise<void> {
       ...sphere(flat),
       model,
       terrain,
+      surface: drawn,
       ground: layer,
       lines: { positions: lines.positions, material: lines.pointClass, indices: lines.indices },
       traffic: c.graph.edges.count === 0 ? undefined
@@ -521,13 +525,21 @@ async function start(): Promise<void> {
   if (promoCamera) camera = promo.cameraAt(camera.h);
   history.replaceState(null, "", formatGlobeHash(camera));
 
-  /** The ground's height under a point, from its loaded cell; the last known height while it loads. */
+  /**
+   * The ground's height under a point (m above the ellipsoid), from its loaded cell: its drawn ground (roads level
+   * across), else the terrain's; the last known height while it loads.
+   */
   let lastGround = 0;
   const groundAt = (lat: number, lon: number): number => {
     const cell = cellFromLatLon(lat, lon, CELL_LEVEL);
     const g = streamer.get(cell);
-    if (g) lastGround = terrainHeightAt(cell, g.terrain, lat, lon);
-    return lastGround;
+    if (!g) return lastGround;
+    if (g.surface) {
+      const [x, y] = ecefToLocal(g.frame, geodeticToEcef({ lat, lon, h: 0 }));
+      const z = surfaceHeight(g.surface, x, y);
+      if (!Number.isNaN(z)) return lastGround = ecefToGeodetic(localToEcef(g.frame, [x, y, z])).h;
+    }
+    return lastGround = terrainHeightAt(cell, g.terrain, lat, lon);
   };
   /** Roughly the ground's height under a point: from its fine cell, else the middle of its coarse tile's heights. */
   const roughGroundAt = (lat: number, lon: number): number => {

@@ -32,6 +32,7 @@ mod osm;
 mod poi_table;
 mod pois;
 mod polygon;
+mod road_heights;
 mod road_table;
 mod s2;
 mod s3;
