@@ -34,8 +34,9 @@ import {
 import type { CarInstances } from "./car-layer.ts";
 
 const STEP = 1 / 30;     // s
-/** Nodes of three or more roads this close (m) are one junction. */
+/** Nodes of three or more roads this close (m), or joined by a road this short, are one junction. */
 const CLUSTER = 25;
+const LINK = 0;  // off: grouping by link made Speer worse (frozen 12 → 258) until "in the junction" needs moving
 /** A stop line at most this far (m) before its junction, however shallow the roads meet. */
 const STOP_MAX = 40;
 /** The safety net's grid: buckets this many meters square. */
@@ -582,8 +583,9 @@ export const emptyInstances = (): CarInstances => ({
 });
 
 /**
- * Each node's junction id: its OSM id, or for nodes of three or more roads within CLUSTER m of each other (a dual
- * carriageway's crossing, turn lanes mapped apart), all of theirs the smallest of their OSM ids.
+ * Each node's junction id: its OSM id, or for nodes of three or more roads within CLUSTER m of each other or joined by
+ * a road at most LINK m long (a dual carriageway's crossing, turn lanes mapped apart), all of theirs the smallest of
+ * their OSM ids. A car on a road between two of them is in the junction already: it never stops there.
  */
 function clusters(g: RoadGraph): Float64Array {
   const n = g.nodes.count, parent = Uint32Array.from({ length: n }, (_, i) => i);
@@ -597,6 +599,12 @@ function clusters(g: RoadGraph): Float64Array {
       const b = big[t]!;
       if (Math.hypot(g.nodes.x[b]! - g.nodes.x[a]!, g.nodes.y[b]! - g.nodes.y[a]!) <= CLUSTER) parent[find(a)] = find(b);
     }
+  }
+  // And any two joined by a short road (a dual carriageway's median, a turn lane's link), however far apart.
+  const isBig = (i: number) => g.nodes.edgeStart[i + 1]! - g.nodes.edgeStart[i]! >= 3;
+  for (let e = 0; e < g.edges.count; e++) {
+    const [a, b] = [g.edges.from[e]!, g.edges.to[e]!];
+    if (LINK > 0 && a !== b && g.edges.length[e]! <= LINK && isBig(a) && isBig(b)) parent[find(a)] = find(b);
   }
   const id = Float64Array.from(g.nodes.osmId);
   for (let i = 0; i < n; i++) id[find(i)] = Math.min(id[find(i)]!, g.nodes.osmId[i]!);
