@@ -266,7 +266,7 @@ function sideOf(net: RoadNet, cell: number, edge: number, dir: number, nc: numbe
   for (let k = 0; k < around.length; k += 3) {
     if (around[k] === cell && around[k + 1] === edge && around[k + 2] === -dir) continue;
     const t = turnTo(around[k]!, around[k + 1]!, around[k + 2]!);
-    if (Math.abs(t) < Math.abs(straight)) [straight, straightest] = [t, k];
+    if (Math.abs(t) < Math.abs(straight)) straight = t, straightest = k;
   }
   const turn = turnTo(nc, ne, nd);
   if (Math.abs(straight) > STRAIGHT) return Math.sign(turn) || 1;
@@ -290,7 +290,7 @@ function pickExit(
   if (weights.length < options) weights = new Float64Array(2 * options);
   net.junction(cell, edge, dir, J);
   const rank = Math.floor(J[JUNCTION.rank]! / 16), lanes = net.lanes(cell, edge, dir);
-  const [right, left] = [lane === lanes - 1, lane === 0];
+  const right = lane === lanes - 1, left = lane === 0;
   if (sides.length < options) sides = new Int8Array(2 * options);
   for (let k = 0; k < options; k++) sides[k] = sideOf(net, cell, edge, dir, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!);
   // Its lane's turns, open, new and going somewhere; else its lane's turns going somewhere; else its lane's turns;
@@ -341,11 +341,13 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
   const sorted = laneOrder.subarray(0, n).sort((a, b) => laneKeys[a]! - laneKeys[b]! || c.s[a]! - c.s[b]!);
   laneStart.clear();
   for (let k = n - 1; k >= 0; k--) laneStart.set(laneKeys[sorted[k]!]!, k);
-  // In lane `key`, the cars just ahead of and behind s (−1: none), by binary search.
-  const near = (key: number, s: number): [number, number] => {
+  // In lane `key`, the cars just ahead of and behind s (−1: none), by binary search: into lead and follow.
+  let lead = -1, follow = -1;
+  const near = (key: number, s: number): void => {
+    lead = follow = -1;
     const lo0 = laneStart.get(key);
-    if (lo0 === undefined) return [-1, -1];
-    let [lo, hi] = [lo0, lo0];
+    if (lo0 === undefined) return;
+    let lo = lo0, hi = lo0;
     while (hi < n && laneKeys[sorted[hi]!] === key) hi++;
     const end = hi;
     while (lo < hi) {
@@ -353,7 +355,8 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
       if (c.s[sorted[mid]!]! <= s) lo = mid + 1;
       else hi = mid;
     }
-    return [lo < end ? sorted[lo]! : -1, lo - 1 >= lo0 ? sorted[lo - 1]! : -1];
+    if (lo < end) lead = sorted[lo]!;
+    if (lo - 1 >= lo0) follow = sorted[lo - 1]!;
   };
   for (let k = 0; k < n; k++) {
     const i = sorted[k]!;
@@ -365,15 +368,18 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
     // The turn it's taking: which lanes allow it.
     const side = c.ncell[i] === NONE ? 0 : sideOf(net, c.cell[i]!, c.edge[i]!, c.dir[i]!, c.ncell[i]!, c.nedge[i]!, c.ndir[i]!);
     let best = -1, bestGap = gap + LANE_GAIN;
-    for (const to of [c.lane[i]! - 1, c.lane[i]! + 1]) {
+    for (let to = c.lane[i]! - 1; to <= c.lane[i]! + 1; to += 2) {
       if (to < 0 || to >= lanes) continue;
       if (side > 0 && to !== lanes - 1) continue;
       if (side < 0 && to !== 0) continue;
-      const [lead, follow] = near(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, to), c.s[i]!);
+      near(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, to), c.s[i]!);
       const room = lead < 0 ? Infinity : c.s[lead]! - c.s[i]!;
       if (room < CAR_LENGTH + GAP) continue;
       if (follow >= 0 && c.s[i]! - c.s[follow]! < CAR_LENGTH + GAP + c.speed[follow]!) continue;
-      if (room >= bestGap) [best, bestGap] = [to, room];
+      if (room >= bestGap) {
+        best = to;
+        bestGap = room;
+      }
     }
     if (best < 0) continue;
     c.shift[i]! += c.lane[i]! - best;
@@ -511,7 +517,7 @@ function following(cars: Cars, dt: number): Float32Array {
     (c.length[zipCar[a]!]! - c.s[zipCar[a]!]!) - (c.length[zipCar[b]!]! - c.s[zipCar[b]!]!));
   before.clear();
   for (let z = 1; z < fronts; z++) {
-    const [a, b] = [zip[z - 1]!, zip[z]!];
+    const a = zip[z - 1]!, b = zip[z]!;
     if (zipKey[a] === zipKey[b] && zipFrom[a] === zipFrom[b]) before.set(zipCar[b]!, zipCar[a]!);
   }
   // The cars that just left each lane: the nearest the junction behind them.
@@ -537,16 +543,19 @@ function following(cars: Cars, dt: number): Float32Array {
     // The last on its lane: the first car where it goes next.
     const onward = c.ncell[i] === NONE ? undefined : first.get(laneKey(c.ncell[i]!, c.nedge[i]!, c.ndir[i]!, c.nlane[i]!));
     const left = tail.get(keys[i]!), zipped = before.get(i);
-    let [ahead, gap]: [number | undefined, number] = [undefined, Infinity];
-    for (const k of [onward, left]) {
-      if (k === undefined || k === i) continue;
-      const g = c.length[i]! - c.s[i]! + c.s[k]!;
-      if (g < gap) [ahead, gap] = [k, g];
+    let ahead: number | undefined, gap = Infinity;
+    if (onward !== undefined && onward !== i) {
+      ahead = onward;
+      gap = c.length[i]! - c.s[i]! + c.s[onward]!;
+    }
+    if (left !== undefined && left !== i && c.length[i]! - c.s[i]! + c.s[left]! < gap) {
+      ahead = left;
+      gap = c.length[i]! - c.s[i]! + c.s[left]!;
     }
     // The one before it into the same lane: as far ahead as it's nearer the node.
-    if (zipped !== undefined) {
-      const g = (c.length[i]! - c.s[i]!) - (c.length[zipped]! - c.s[zipped]!);
-      if (g < gap) [ahead, gap] = [zipped, g];
+    if (zipped !== undefined && (c.length[i]! - c.s[i]!) - (c.length[zipped]! - c.s[zipped]!) < gap) {
+      ahead = zipped;
+      gap = (c.length[i]! - c.s[i]!) - (c.length[zipped]! - c.s[zipped]!);
     }
     limit[i] = ahead === undefined ? Infinity : allow(ahead, gap);
   }
@@ -597,7 +606,7 @@ function conflict(a: number, b: number): boolean {
   // Into the same road: only into the same lane (a left turn into the near lane, a right into the far, together).
   if (askOut[a] === askOut[b]) return askLane[a] === askLane[b];
   // Right-hand traffic: in on the counterclockwise side of a road's bearing, out on the clockwise side.
-  const [a0, a1, b0, b1] = [askBearing[a]! - SIDE, askOut[a]! + SIDE, askBearing[b]! - SIDE, askOut[b]! + SIDE];
+  const a0 = askBearing[a]! - SIDE, a1 = askOut[a]! + SIDE, b0 = askBearing[b]! - SIDE, b1 = askOut[b]! + SIDE;
   return within(b0, a0, a1) !== within(b1, a0, a1);
 }
 
@@ -613,12 +622,12 @@ const turnOf = (a: number) => {
  * right before a left turn; the longer wait; the smaller bearing.
  */
 function byPriority(a: number, b: number): number {
-  const tier = (x: number) =>
-    askThrough[x] || askCommitted[x] ? 0 : askPatience[x]! > PRESSURE ? 1 : askHolds[x] ? 2 : askFlowing[x] ? 3 : 4;
-  const left = (x: number) => (askThrough[x] ? 0 : turnOf(x) < -45 ? 1 : 0);
-  return tier(a) - tier(b) || (tier(a) === 1 ? askPatience[b]! - askPatience[a]! : 0) ||
-    askRank[b]! - askRank[a]! || left(a) - left(b) || askPatience[b]! - askPatience[a]! || askBearing[a]! - askBearing[b]!;
+  return tierOf(a) - tierOf(b) || (tierOf(a) === 1 ? askPatience[b]! - askPatience[a]! : 0) ||
+    askRank[b]! - askRank[a]! || leftOf(a) - leftOf(b) || askPatience[b]! - askPatience[a]! || askBearing[a]! - askBearing[b]!;
 }
+const tierOf = (x: number) =>
+  askThrough[x] || askCommitted[x] ? 0 : askPatience[x]! > PRESSURE ? 1 : askHolds[x] ? 2 : askFlowing[x] ? 3 : 4;
+const leftOf = (x: number) => (askThrough[x] ? 0 : turnOf(x) < -45 ? 1 : 0);
 
 /** The last step's junction caps, by car row (for tools that ask why a car is stopped). */
 export const junctionCaps = (): Float32Array => yieldCap;
@@ -759,11 +768,11 @@ function rightOfWay(cars: Cars, net: RoadNet, dt: number, rng: Rng): Float32Arra
           const b = group[m]!;
           // Going, and able to (in the junction already, or the car ahead of it lets it move): in the way.
           const able = askThrough[b] || askCommitted[b] || limit[askCar[b]!]! > STOPPED;
-          if (!askHeld[b] && able && conflict(a, b)) [held, heldBy[askCar[a]!]] = [1, askCar[b]!];
+          if (!askHeld[b] && able && conflict(a, b)) held = 1, heldBy[askCar[a]!] = askCar[b]!;
         }
         // Where all ranks are the same, everyone stops at the line first; and nobody goes into a full lane.
-        if (!held && askAllWay[a] && c.wait[askCar[a]!] === 0) [held, heldBy[askCar[a]!]] = [1, HELD.allWay];
-        if (!held && askBlocked[a]) [held, heldBy[askCar[a]!]] = [1, HELD.blocked];
+        if (!held && askAllWay[a] && c.wait[askCar[a]!] === 0) held = 1, heldBy[askCar[a]!] = HELD.allWay;
+        if (!held && askBlocked[a]) held = 1, heldBy[askCar[a]!] = HELD.blocked;
       }
       askHeld[a] = held;
       if (!held) heldBy[askCar[a]!] = HELD.free;

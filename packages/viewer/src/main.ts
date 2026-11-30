@@ -50,6 +50,7 @@ import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./s
 import { hear, warm } from "./voice.ts";
 import { engineSounds } from "./engines.ts";
 import { Menu } from "./menu.ts";
+import { DevPanel } from "./dev.ts";
 import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
@@ -626,6 +627,7 @@ async function start(): Promise<void> {
   let destination: { name: string; lat: number; lon: number; job?: boolean } | undefined;
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
   let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
+  const dev = new DevPanel(gl);
   const menu = new Menu(canvas, {
     search: (q) => {
       const me = (drive ?? foot)?.pose(viewFrame(camera)).pos ?? [0, 0];
@@ -1339,6 +1341,7 @@ async function start(): Promise<void> {
   /** Renders a frame; dt (s) advances the traffic. */
   const render = (dt = 0) => {
     const t0 = performance.now();
+    dev.mark("player");
     // Toward the sun, as long as its direct light is strong: it fades out at the horizon (shaders take n · sun).
     const sun: [number, number, number] = fixedSun ? SUN : (() => {
       const { direction: [e, n, u], strength } = sunNoNight(gameTime(), camera.lat, camera.lon);
@@ -1374,7 +1377,8 @@ async function start(): Promise<void> {
     // Each cell's frame → the view frame, computed in f64, then cast (decision 20).
     // Frustum culling: a cell's frame origin lands at the model matrix's translation.
     const vf = viewFrame(camera);
-    skyLayer.drawSky(f, vf, sun, clouds, ground);
+    if (dev.on("sky")) skyLayer.drawSky(f, vf, sun, clouds, ground);
+    dev.mark("sky");
     const planes = frustumPlanes(f.view);
     refreshCells(planes, vf);
     visible.length = 0;
@@ -1389,6 +1393,8 @@ async function start(): Promise<void> {
       if (g.vagrants) g.vagrants.visible = seen;
     });
     status.cells.drawn = visible.length;
+    dev.mark("streaming");
+    const groundOn = dev.on("ground");
     // The ground first (airports are part of it), then buildings; everything depth-tested.
     // Finest first. A coarse or far tile leaves out its children that are loaded (its ground there is coarser, and
     // can poke up through theirs where its terrain is higher). Then the stencil, for the seams: fine ground marks it;
@@ -1398,19 +1404,21 @@ async function start(): Promise<void> {
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     const drawn = status.drawn;
     drawn.ground = drawn.buildings = drawn.massing = 0;
-    for (const g of visible) if (!g.coarse) drawn.ground += g.ground.draw(f, g.model, sun);
+    for (const g of visible) if (!g.coarse && groundOn) drawn.ground += g.ground.draw(f, g.model, sun);
     const coarser = (g: CellGpu) => {
       const n = runsWithout(g.groundRanges!, (child) => !!streamer.get(g.children![child]!), g.runs!);
       return g.ground.draw(f, g.model, sun, g.runs, n);
     };
     gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
-    for (const g of visible) if (g.coarse && !g.far) drawn.ground += coarser(g);
+    for (const g of visible) if (g.coarse && !g.far && groundOn) drawn.ground += coarser(g);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-    for (const g of visible) if (g.far) drawn.ground += coarser(g);
+    for (const g of visible) if (g.far && groundOn) drawn.ground += coarser(g);
     gl.disable(gl.STENCIL_TEST);
-    for (const g of visible) drawn.buildings += g.buildings?.draw(f, g.model, sun) ?? 0;
+    dev.mark("ground");
+    if (dev.on("buildings")) for (const g of visible) drawn.buildings += g.buildings?.draw(f, g.model, sun) ?? 0;
+    dev.mark("buildings");
     // Coarse tiles' massing, less the shapes in fine cells that have their own buildings.
-    for (const g of visible) {
+    for (const g of dev.on("massing") ? visible : []) {
       const { massing, children, massingRanges, runs } = g;
       if (!massing || !children || !massingRanges || !runs) continue;
       // The tile's nearest point: its frame's origin, in the view frame, less its bounding sphere.
@@ -1423,11 +1431,13 @@ async function start(): Promise<void> {
       }, runs);
       drawn.massing += massing.draw(f, g.model, sun, runs, n);
     }
-    for (const g of visible) g.signs?.draw(f, g.model, sun);
+    dev.mark("massing");
+    if (dev.on("signs")) for (const g of visible) g.signs?.draw(f, g.model, sun);
     for (const d of dropped) {
       frameToFrame(d.frame, vf, d.model);
       d.layer.draw(f, d.model, sun);
     }
+    dev.mark("signs");
     // Shops: their doors (sliding open for someone on foot close by), and the insides of those near the camera.
     propInstances.count.fill(0);
     const walker = foot?.pose(vf).pos;
@@ -1487,7 +1497,7 @@ async function start(): Promise<void> {
         if (d < reachable + 0.5) [reachable, within] = [d, { sign: k, action: ACTIONS.droppedSign[0] }];
       });
     }
-    for (const g of visible) {
+    for (const g of dev.on("shops") ? visible : []) {
       if (!g.doors || !g.doorOpen || !g.shopUnits || !g.interiors) continue;
       openDoors(g.doors, g.doorOpen, g.model, walker, dt);
       addDoors(propInstances, g.doors, g.doorOpen, g.model);
@@ -1506,6 +1516,7 @@ async function start(): Promise<void> {
       }
     }
     propRenderer.draw(f, sun, 0, propInstances);
+    dev.mark("shops");
     let carTriangles = 0;
     heardCount = 0;
     if (carRenderer && (showCars || drive || foot || promo)) {
@@ -1522,8 +1533,10 @@ async function start(): Promise<void> {
           if (5 * m + 5 <= nearCars.length) nearCars.set([pos[0], pos[1], pos[2], fwd[0] / fl, fwd[1] / fl], 5 * m++);
         });
         (drive ?? foot)?.setObstacles(nearCars, m, vf, CAR_HALF);
-        traffic.update(dt, near, CAR_DISTANCE, 1.3 * CAR_DISTANCE, moving);
-        traffic.instances(carInstances);
+        if (dev.on("traffic sim")) traffic.update(dt, near, CAR_DISTANCE, 1.3 * CAR_DISTANCE, moving);
+        dev.mark("traffic sim");
+        if (dev.on("traffic poses")) traffic.instances(carInstances);
+        dev.mark("traffic poses");
       } else {
         carInstances.count.fill(0);
       }
@@ -1571,8 +1584,10 @@ async function start(): Promise<void> {
         const car = promo.car(vf);
         addCar(carInstances, car.model, car);
       }
-      carTriangles = carRenderer.draw(f, sun, ROAD_BIAS, carInstances);
+      dev.mark("police");
+      if (dev.on("cars draw")) carTriangles = carRenderer.draw(f, sun, ROAD_BIAS, carInstances);
       drawCargo(f, vf, sun);
+      dev.mark("cars draw");
     }
     if (foot) {
       foot.instance(vf, playerInstances);
@@ -1643,11 +1658,15 @@ async function start(): Promise<void> {
       pistolRenderer.draw(f, sun, ROAD_BIAS, pistols);
       womanRenderer.draw(f, sun, ROAD_BIAS, women);
     }
+    dev.mark("player draw");
     let personTriangles = 0;
     if (showPeople) {
       // Horizontal distance to the cell's anchor, as for traffic.
       const near = (c: { model: Float32Array }) => Math.hypot(c.model[12]!, c.model[13]!);
-      peopleView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
+      if (dev.on("people sim")) peopleView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
+      dev.mark("people sim");
+    }
+    if (showPeople && dev.on("people draw")) {
       peopleView.instances(personInstances, womanInstances);
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
@@ -1677,11 +1696,16 @@ async function start(): Promise<void> {
         personTriangles += playerPartsRenderer.draw(f, sun, ROAD_BIAS, playerParts);
       }
       personTriangles += womanRenderer.draw(f, sun, ROAD_BIAS, womanInstances);
+    }
+    dev.mark("people draw");
+    if (showPeople && dev.on("vagrants")) {
+      const near = (c: { model: Float32Array }) => Math.hypot(c.model[12]!, c.model[13]!);
       vagrantView.update(dt, near, PEOPLE_DISTANCE, 1.3 * PEOPLE_DISTANCE, walking);
       vagrantView.instances(vagrantInstances);
       personTriangles += vagrantRenderer.draw(f, sun, ROAD_BIAS, vagrantInstances);
     }
-    if (planeRenderer) {
+    dev.mark("vagrants");
+    if (planeRenderer && dev.on("aircraft")) {
       const now = performance.now() / 1000;
       air.refresh(camera.lat, camera.lon, now);
       air.instances(vf, now, planeInstances);
@@ -1689,6 +1713,7 @@ async function start(): Promise<void> {
       if (scene) addCar(planeInstances, PARKED_PLANE, { pos: scene.plane, fwd: scene.fwd });
       planeRenderer.draw(f, sun, ROAD_BIAS, planeInstances);
     }
+    dev.mark("aircraft");
     const cars = traffic.cars.count;
     drawn.cars = carTriangles;
     const people = peopleView.people.count;
@@ -1696,14 +1721,17 @@ async function start(): Promise<void> {
     // The sun's disc, behind everything drawn (gone with its light at the horizon, where it wraps to sunrise).
     sunLayer.draw(f, sun, h);
     // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.
-    if (clouds.cover > 0) skyLayer.drawClouds(f, vf, sun, clouds);
-    if (contrailLayer) {
+    if (clouds.cover > 0 && dev.on("clouds")) skyLayer.drawClouds(f, vf, sun, clouds);
+    dev.mark("clouds");
+    if (contrailLayer && dev.on("contrails")) {
       // Last: blended over everything, without writing depth.
       air.contrails(vf, performance.now() / 1000, contrails);
       contrailLayer.draw(f, contrails, h);
     }
-    effectsLayer.draw(f, vf, effects, performance.now() / 1000, h);
-    if (status.graphOverlay) {
+    dev.mark("contrails");
+    if (dev.on("effects")) effectsLayer.draw(f, vf, effects, performance.now() / 1000, h);
+    dev.mark("effects");
+    if (status.graphOverlay && dev.on("graph")) {
       for (const g of visible) {
         if (g.lines && !g.graph) g.graph = createFlatLayer(gl, g.lines, { mode: gl.LINES, colors: CLASS_COLORS_RGB, bias: 1 });
         g.graph?.draw(f, g.model);
@@ -1712,6 +1740,7 @@ async function start(): Promise<void> {
         g.units?.draw(f, g.model);
       }
     }
+    dev.mark("graph");
     status.frames++;
     cpuMs = performance.now() - t0;
     const c = status.cells;
@@ -1728,13 +1757,14 @@ async function start(): Promise<void> {
     }
     [lastEcef, lastH] = [ecef, camera.h];
     const [yaw, pitch] = yawPitch(camera.rot);
-    instruments.draw(
+    if (dev.on("instruments")) instruments.draw(
       foot ? undefined
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
       drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
       foot && (within ? `Click: ${within.action}` : traffic.gunpoint > 0 ? "Holding them…" : foot.nearCar || traffic.held(foot.pose(vf).pos, ENTER) ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot),
     );
+    dev.mark("instruments");
     // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
     const player = (drive ?? foot)?.pose(vf).pos ?? [0, 0];
     // Where they're going: on the map, the way there along the streets (found again if they stray from it, or swap
@@ -1763,7 +1793,7 @@ async function start(): Promise<void> {
     stepWanted(wanted, dt, policeSeen);
     if (wanted.stars === 0 && hearts < HEARTS && (healIn -= dt) <= 0) [hearts, healIn] = [hearts + 1, HEAL];
     sirens(pursuit?.distances(vf, [player[0], player[1], 0]) ?? []);
-    phone.draw({
+    if (dev.on("phone & route")) phone.draw({
       wanted: {
         stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
         units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
@@ -1771,9 +1801,12 @@ async function start(): Promise<void> {
       at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
-    listen(local.pos, forward(local), up(local));
-    hear();
-    engineSounds(dt, heard, heardCount);
+    dev.mark("phone & route");
+    if (dev.on("sound")) {
+      listen(local.pos, forward(local), up(local));
+      hear();
+      engineSounds(dt, heard, heardCount);
+    }
     const fpsText = fps > 0 ? `${fps.toFixed(0)} fps` : "– fps";
     if (fpsLabel.textContent !== fpsText) fpsLabel.textContent = fpsText;
     const m = (t: number) => (t / 1e6).toFixed(2);
@@ -1781,6 +1814,8 @@ async function start(): Promise<void> {
       `${c.loading + c.queued ? ` +${c.loading + c.queued} loading` : ""}${c.failed ? `, ${c.failed} failed` : ""} ` +
       `within ${(status.radius / 1000).toFixed(1)} km · ${cars} cars · ${people} people (${m(personTriangles)} M tris) · ${air.count} aircraft · ${fps > 0 ? fps.toFixed(0) : "–"} fps, ${cpuMs.toFixed(1)} ms CPU · ` +
       `M tris: ground ${m(status.drawn.ground)}, buildings ${m(status.drawn.buildings)}, massing ${m(status.drawn.massing)}, cars ${m(status.drawn.cars)}`;
+    dev.mark("sound");
+    dev.end();
   };
 
   // --- frame loop: running while there is input, or while traffic or aircraft move ---
@@ -1788,6 +1823,7 @@ async function start(): Promise<void> {
   let steering = false;  // input this frame
   let last = 0;
   let fps = 0;    // smoothed while running; kept when idle
+  let frameTime = 0;  // s, smoothed
   let cpuMs = 0;  // last frame's CPU time: culling, matrices and draw submission (not GPU time)
   // A frame, kept going: an error in one is shown (top left, and in the console) and the next comes anyway, rather than
   // the game freezing (with `running` left on, nothing would wake it).
@@ -1808,10 +1844,13 @@ async function start(): Promise<void> {
   };
   const step = (now: number) => {
     frameAt = performance.now();
+    dev.start();
     const raw = (now - last) / 1000;
     const dt = Math.min(MAX_DT, raw);
     last = now;
-    if (raw > 0) fps = fps === 0 ? 1 / raw : 0.9 * fps + 0.1 / raw;
+    // Smoothed frame time, then its rate (averaging rates reads high when frames are uneven).
+    if (raw > 0) frameTime = frameTime === 0 ? raw : 0.9 * frameTime + 0.1 * raw;
+    fps = frameTime > 0 ? 1 / frameTime : 0;
     const input = keys.take();
     // The menu (or a counter) up: the game waits (the loop stops; input wakes it once it's gone).
     if (menu.isOpen || shop.isOpen) {

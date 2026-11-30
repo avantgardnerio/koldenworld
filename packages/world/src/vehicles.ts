@@ -189,7 +189,7 @@ export function offsetPoint(
   const seg = cum[i1]! - cum[i0]!, t = seg > 0 ? (along - cum[i0]!) / seg : 0;
   const x0 = g.points[2 * i0]! + miter[2 * i0]! * off, y0 = g.points[2 * i0 + 1]! + miter[2 * i0 + 1]! * off, z0 = g.pointZ[i0]!;
   const dx = g.points[2 * i1]! + miter[2 * i1]! * off - x0, dy = g.points[2 * i1 + 1]! + miter[2 * i1 + 1]! * off - y0;
-  const dz = g.pointZ[i1]! - z0, len = Math.hypot(dx, dy, dz) || 1;
+  const dz = g.pointZ[i1]! - z0, len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;  // not hypot: it allocates, per car per frame
   out[o] = x0 + dx * t;
   out[o + 1] = y0 + dy * t;
   out[o + 2] = z0 + dz * t;

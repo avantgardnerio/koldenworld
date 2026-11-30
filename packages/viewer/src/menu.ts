@@ -25,7 +25,7 @@ const CONTROLS: [mode: string, keys: [string, string][]][] = [
     ["V", "drive from the ground below"],
   ]],
   ["Anywhere", [["Esc", "let go of the mouse (click to take it back)"], ["M", "this menu: find a place to go"], ["/", "go to an address"],
-    ["G", "road graph"], ["`", "stats"]]],
+    ["G", "road graph"], ["`", "stats"], ["F2", "developer: what a frame's time goes on, parts on and off"]]],
 ];
 
 export interface MenuHooks {

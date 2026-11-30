@@ -39,8 +39,6 @@ const CLUSTER = 25;
 const LINK = 0;  // off: grouping by link made Speer worse (frozen 12 → 258) until "in the junction" needs moving
 /** A stop line at most this far (m) before its junction, however shallow the roads meet. */
 const STOP_MAX = 40;
-/** The safety net's grid: buckets this many meters square. */
-const SAFETY_BUCKET = 10;
 /** And how much wider (m) than two cars side by side counts as in the way. */
 const SAFETY_MARGIN = 0.2;
 const MAX_STEPS = 6;     // per frame: a stalled tab doesn't try to catch up
@@ -67,6 +65,7 @@ export interface TrafficCell {
   populated: boolean;
   visible: boolean;        // set by the renderer each frame
   cluster: Float64Array;   // per node: its junction's id (nodes of three or more roads within CLUSTER m are one)
+  junctions: Float64Array; // per edge and direction, what junction writes (NaN: not yet; all cleared when cells come or go)
 }
 
 export class TrafficView implements RoadNet {
@@ -94,8 +93,10 @@ export class TrafficView implements RoadNet {
     const lanes = laneGeometry(graph);
     const lengths = new Float32Array(graph.edges.count);
     for (let e = 0; e < graph.edges.count; e++) lengths[e] = lanes.cum[graph.edges.pointStart[e + 1]! - 1]!;
-    const tc: TrafficCell = { slot, graph, lanes, lengths, placements, model, populated: false, visible: false, cluster: clusters(graph) };
+    const junctions = new Float64Array(2 * graph.edges.count * JUNCTION.size);
+    const tc: TrafficCell = { slot, graph, lanes, lengths, placements, model, populated: false, visible: false, cluster: clusters(graph), junctions };
     this.slots[slot] = tc;
+    this.forgetJunctions();
     for (let n = 0; n < graph.nodes.count; n++) {
       const id = graph.nodes.osmId[n]!;
       const list = this.nodes.get(id);
@@ -125,6 +126,12 @@ export class TrafficView implements RoadNet {
     tc.populated = false;
     this.slots[tc.slot] = undefined;
     this.free.push(tc.slot);
+    this.forgetJunctions();
+  }
+
+  /** Junctions change where cells meet as they come and go: each is found again when next asked. */
+  private forgetJunctions(): void {
+    for (const tc of this.slots) tc?.junctions.fill(NaN);
   }
 
   // --- RoadNet -------------------------------------------------------------------
@@ -149,6 +156,13 @@ export class TrafficView implements RoadNet {
    * many, in every loaded cell.
    */
   junction(cell: number, edge: number, dir: number, out: Float64Array): void {
+    const cache = this.slots[cell]!.junctions, at = (2 * edge + (dir > 0 ? 1 : 0)) * JUNCTION.size;
+    if (Number.isNaN(cache[at])) this.findJunction(cell, edge, dir, cache.subarray(at, at + JUNCTION.size));
+    for (let k = 0; k < JUNCTION.size; k++) out[k] = cache[at + k]!;
+  }
+
+  /** What junction writes, worked out from the roads at the node. */
+  private findJunction(cell: number, edge: number, dir: number, out: Float64Array): void {
     const tc = this.slots[cell]!, g = tc.graph, atTo = dir > 0, node = atTo ? g.edges.to[edge]! : g.edges.from[edge]!;
     const p0 = g.edges.pointStart[edge]!, p1 = g.edges.pointStart[edge + 1]! - 1;
     const [a, b] = atTo ? [p1, p1 - 1] : [p0, p0 + 1];
@@ -399,14 +413,12 @@ export class TrafficView implements RoadNet {
     return k;
   }
 
-  // Scratch for safety, grown as needed: each car's middle and level forward (view frame), and the grid of them.
+  // Scratch for safety, grown as needed: each car's middle and level forward (view frame), and the held cars.
   private sx = new Float64Array(0);
   private sy = new Float64Array(0);
   private fx = new Float64Array(0);
   private fy = new Float64Array(0);
   private sorted = new Uint32Array(0);
-  private bucketOf = new Float64Array(0);
-  private buckets = new Map<number, number>();  // bucket → its first index in sorted
   /** Per car row: the car the safety net last stopped it for (−1: none), for tools that ask why. */
   blocker = new Int32Array(0);
 
@@ -421,29 +433,29 @@ export class TrafficView implements RoadNet {
   private safety(): void {
     const c = this.cars.c, n = this.cars.count, [hl, hw] = CAR_HALF, { rear, mid, front } = this;
     if (this.sx.length < n) {
-      [this.sx, this.sy, this.fx, this.fy, this.bucketOf] = [0, 0, 0, 0, 0].map(() => new Float64Array(2 * n)) as [
-        Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>,
+      [this.sx, this.sy, this.fx, this.fy] = [0, 0, 0, 0].map(() => new Float64Array(2 * n)) as [
+        Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>,
       ];
       this.sorted = new Uint32Array(2 * n);
       this.blocker = new Int32Array(2 * n);
     }
     this.blocker.fill(-1, 0, n);
-    const { sx, sy, fx, fy, bucketOf } = this;
-    const key = (x: number, y: number) => Math.floor(x / SAFETY_BUCKET) * 2 ** 26 + Math.floor(y / SAFETY_BUCKET);
-    let placed = 0;
+    const { sx, sy, fx, fy } = this;
+    // Only held cars stop others (between moving sim cars, following and the junctions decide): usually none.
+    let held = 0;
+    for (let i = 0; i < n; i++) if (c.held[i] && this.slots[c.cell[i]!]?.model) this.sorted[held++] = i;
+    if (held === 0) return;
     for (let i = 0; i < n; i++) {
       if (!this.slots[c.cell[i]!]?.model) continue;
       this.pathPoint(i, -HALF_WHEELBASE, rear);
       this.pathPoint(i, 0, mid);
       this.pathPoint(i, HALF_WHEELBASE, front);
-      const l = Math.hypot(front[0]! - rear[0]!, front[1]! - rear[1]!) || 1;
-      [sx[i], sy[i], fx[i], fy[i]] = [mid[0]!, mid[1]!, (front[0]! - rear[0]!) / l, (front[1]! - rear[1]!) / l];
-      bucketOf[i] = key(sx[i]!, sy[i]!);
-      this.sorted[placed++] = i;
+      const ex = front[0]! - rear[0]!, ey = front[1]! - rear[1]!, l = Math.sqrt(ex * ex + ey * ey) || 1;
+      sx[i] = mid[0]!;
+      sy[i] = mid[1]!;
+      fx[i] = ex / l;
+      fy[i] = ey / l;
     }
-    const sorted = this.sorted.subarray(0, placed).sort((a, b) => bucketOf[a]! - bucketOf[b]!);
-    this.buckets.clear();
-    for (let k = placed - 1; k >= 0; k--) this.buckets.set(bucketOf[sorted[k]!]!, k);
     // Car j seen from car i: in its path ahead, and the gap between them (NaN: not in its path).
     const ahead = (i: number, j: number, reach: number) => {
       const dx = sx[j]! - sx[i]!, dy = sy[j]! - sy[i]!, along = dx * fx[i]! + dy * fy[i]!;
@@ -452,24 +464,22 @@ export class TrafficView implements RoadNet {
       if (Math.abs(dx * fy[i]! - dy * fx[i]!) > hw + hl * cross + hw * dot + SAFETY_MARGIN) return NaN;
       return along - hl - (hl * dot + hw * cross);
     };
-    for (let s = 0; s < placed; s++) {
-      const i = sorted[s]!, v = c.speed[i]!, reach = (v * v) / (2 * BRAKING) + CAR_LENGTH + GAP + SAFETY_MARGIN;
-      const r = Math.ceil((reach + 2 * hl) / SAFETY_BUCKET), bx = Math.floor(sx[i]! / SAFETY_BUCKET), by = Math.floor(sy[i]! / SAFETY_BUCKET);
-      for (let x = bx - r; x <= bx + r; x++) {
-        for (let y = by - r; y <= by + r; y++) {
-          const b = x * 2 ** 26 + y;
-          for (let k = this.buckets.get(b) ?? placed; k < placed && bucketOf[sorted[k]!] === b; k++) {
-            const j = sorted[k]!;
-            if (j === i || !c.held[j]) continue;  // between moving sim cars, following and the junctions decide
-            const gap = ahead(i, j, reach);
-            if (Number.isNaN(gap)) continue;
-            // Each in the other's path (head on, or converging at an angle): only one stops; the faster goes (it's the
-            // harder to stop), on a tie the higher row.
-            if (!Number.isNaN(ahead(j, i, Infinity)) && (c.speed[i]! > c.speed[j]! || (c.speed[i] === c.speed[j] && i > j))) continue;
-            const vj = Math.max(0, c.speed[j]! * (fx[i]! * fx[j]! + fy[i]! * fy[j]!));
-            const capped = Math.sqrt(Math.max(0, vj * vj + 2 * BRAKING * (gap - GAP)));
-            if (capped < c.cap[i]!) [c.cap[i], this.blocker[i]] = [capped, j];
-          }
+    for (let i = 0; i < n; i++) {
+      if (!this.slots[c.cell[i]!]?.model) continue;
+      const v = c.speed[i]!, reach = (v * v) / (2 * BRAKING) + CAR_LENGTH + GAP + SAFETY_MARGIN;
+      for (let k = 0; k < held; k++) {
+        const j = this.sorted[k]!;
+        if (j === i) continue;
+        const gap = ahead(i, j, reach);
+        if (Number.isNaN(gap)) continue;
+        // Each in the other's path (head on, or converging at an angle): only one stops; the faster goes (it's the
+        // harder to stop), on a tie the higher row.
+        if (!Number.isNaN(ahead(j, i, Infinity)) && (c.speed[i]! > c.speed[j]! || (c.speed[i] === c.speed[j] && i > j))) continue;
+        const vj = Math.max(0, c.speed[j]! * (fx[i]! * fx[j]! + fy[i]! * fy[j]!));
+        const capped = Math.sqrt(Math.max(0, vj * vj + 2 * BRAKING * (gap - GAP)));
+        if (capped < c.cap[i]!) {
+          c.cap[i] = capped;
+          this.blocker[i] = j;
         }
       }
     }

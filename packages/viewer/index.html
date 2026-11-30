@@ -69,6 +69,19 @@
     #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.6s ease-out;
       background: radial-gradient(ellipse at center, rgb(200 0 0 / 0) 40%, rgb(200 0 0 / 0.55) 100%); }
     #hurt.hit { opacity: 1; transition: none; }
+    #dev { position: fixed; top: 34px; right: 8px; width: 380px; max-height: calc(100vh - 50px); overflow: auto; padding: 8px 10px;
+      background: rgb(21 25 30 / 0.88); border-radius: 10px; font: 12px system-ui, sans-serif; color: #eef2f6; z-index: 9; }
+    #dev[hidden] { display: none; }
+    #dev h1 { margin: 0 0 4px; font-size: 14px; }
+    #dev h1 small { font-weight: normal; color: #9fb0c0; }
+    #dev .total { margin: 0 0 6px; color: #9fb0c0; }
+    #dev table { width: 100%; border-collapse: collapse; }
+    #dev td { padding: 1px 2px; white-space: nowrap; }
+    #dev td.ms { text-align: right; font-variant-numeric: tabular-nums; width: 3.5em; }
+    #dev td.worst { color: #e0a060; }
+    #dev th { font-weight: normal; color: #9fb0c0; text-align: right; }
+    #dev td:last-child { width: 80px; }
+    #dev .bar { height: 8px; background: #5aa0e0; border-radius: 2px; }
     #menu { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding-top: 6vh;
       background: rgb(10 16 24 / 0.55); font: 14px system-ui, sans-serif; color: #eef2f6; z-index: 10; }
     #menu[hidden] { display: none; }
