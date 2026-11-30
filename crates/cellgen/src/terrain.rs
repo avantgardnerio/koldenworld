@@ -25,6 +25,9 @@ pub struct Terrain {
 
 /// Ground pieces cut to terrain triangles, as columns: piece p is points start[p]..start[p + 1], of kind kind[p] in
 /// triangle tri[p] ((j·n + i)·2, + 1 for the upper-left one). A hole is wound clockwise and follows its outer ring.
+/// A deck piece (a road over water) is a slab, drawn with an underside and sides. A wall stands where a road meets
+/// water at a different height (no ground between them to slope): its ends' (s, t), the road's heights there and the
+/// water's.
 #[derive(Default)]
 pub struct Draped {
     pub kind: Vec<u8>,
@@ -33,6 +36,101 @@ pub struct Draped {
     pub start: Vec<u32>,
     pub st: Vec<DVec2>,
     pub h: Vec<f64>,
+    pub deck: Vec<bool>,
+    pub walls: Vec<([DVec2; 2], [f64; 2], [f64; 2])>,
+}
+
+/// A vertex this close (m) to another piece's edge is on it (conform).
+const ON_EDGE: f64 = 0.002;
+/// Bucket size of conform's vertex index, m.
+const CONFORM_BUCKET: f64 = 4.0;
+
+impl Draped {
+    /// Conforming: every other piece's vertex that lies on a piece's edge (within ON_EDGE, between its ends) put into
+    /// that edge, at its own (s, t) and the edge's height there, so pieces that meet share their vertices and move
+    /// together when heights change (pieces are cut apart by kind, each cut adding vertices only to its own outline).
+    /// Returns how many vertices went in.
+    pub fn conform(&mut self, metric: &Metric) -> usize {
+        use std::collections::HashMap;
+        let m: Vec<DVec2> = self.st.iter().map(|&s| metric.metres(s)).collect();
+        let cell = |p: DVec2| {
+            (
+                (p.x / CONFORM_BUCKET).floor() as i64,
+                (p.y / CONFORM_BUCKET).floor() as i64,
+            )
+        };
+        let mut index: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+        for (v, &p) in m.iter().enumerate() {
+            index.entry(cell(p)).or_default().push(v as u32);
+        }
+        let (mut st, mut h, mut start) = (Vec::new(), Vec::new(), vec![0u32]);
+        let mut inserted = 0;
+        let mut on: Vec<(f64, u32)> = Vec::new();
+        for p in 0..self.kind.len() {
+            let ring = self.start[p] as usize..self.start[p + 1] as usize;
+            for v in ring.clone() {
+                st.push(self.st[v]);
+                h.push(self.h[v]);
+                let w = if v + 1 < ring.end { v + 1 } else { ring.start };
+                let (a, b) = (m[v], m[w]);
+                let e = b - a;
+                let len2 = e.length_squared();
+                if len2 < ON_EDGE * ON_EDGE {
+                    continue;
+                }
+                // Other pieces' vertices on this edge, by how far along.
+                on.clear();
+                let (lo, hi) = (cell(a.min(b) - ON_EDGE), cell(a.max(b) + ON_EDGE));
+                for i in lo.0..=hi.0 {
+                    for j in lo.1..=hi.1 {
+                        for &u in index.get(&(i, j)).map_or(&[][..], |u| &u[..]) {
+                            if ring.contains(&(u as usize)) {
+                                continue;
+                            }
+                            let q = m[u as usize];
+                            let t = (q - a).dot(e) / len2;
+                            let len = len2.sqrt();
+                            if t * len <= ON_EDGE || (1.0 - t) * len <= ON_EDGE {
+                                continue;
+                            }
+                            if (a + e * t - q).length() <= ON_EDGE {
+                                on.push((t, u));
+                            }
+                        }
+                    }
+                }
+                on.sort_by(|x, y| x.0.total_cmp(&y.0));
+                let mut last: Option<DVec2> = None;
+                for &(t, u) in &on {
+                    let q = m[u as usize];
+                    if last.is_some_and(|l| (l - q).length() <= ON_EDGE) {
+                        continue;
+                    }
+                    last = Some(q);
+                    st.push(self.st[u as usize]);
+                    h.push(self.h[v] + (self.h[w] - self.h[v]) * t);
+                    inserted += 1;
+                }
+            }
+            start.push(st.len() as u32);
+        }
+        (self.st, self.h, self.start) = (st, h, start);
+        inserted
+    }
+
+    /// Another's pieces after these, as decks or not.
+    pub fn append(&mut self, other: Draped, deck: bool) {
+        let (pieces, points) = (self.kind.len() as u32, self.st.len() as u32);
+        self.kind.extend(other.kind);
+        self.tri.extend(other.tri);
+        self.outer.extend(other.outer.iter().map(|&o| o + pieces));
+        self.start
+            .extend(other.start[1..].iter().map(|&s| s + points));
+        self.st.extend(other.st);
+        self.h.extend(other.h);
+        self.deck.extend(other.deck.iter().map(|&d| d || deck));
+        self.walls.extend(other.walls);
+    }
 }
 
 impl Terrain {
@@ -198,6 +296,7 @@ impl Terrain {
         out.kind.push(kind);
         out.tri.push(tri);
         out.outer.push(outer.unwrap_or(index));
+        out.deck.push(false);
         out.start.push(out.st.len() as u32);
         Some(index)
     }

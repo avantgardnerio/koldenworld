@@ -7,7 +7,8 @@
 //! its roads' heights NODE_SAMPLE m out from it, flat for its first FLAT m (at most a quarter of the edge) and eased
 //! into the road's own profile over the next EASE m (at most what's left of its first half); where two meet, the same
 //! without the flat. Everything here is local (within about 60 m), so neighboring cells, each with its own graph of the
-//! ways around it, agree where they meet. Bridges and tunnels have no level: the ground under them is the terrain's.
+//! ways around it, agree where they meet. A bridge runs straight between the level roads at its ends (a chain of bridge
+//! edges, by length along it); a tunnel has no level (the ground over it is the terrain's).
 //!
 //! A point takes the height of the nearest centerline (within REACH), interpolated along its segment.
 
@@ -28,16 +29,19 @@ const FLAT: f64 = 10.0;
 const EASE: f64 = 40.0;
 /// A point's nearest centerline counts this far out, m: past the widest road's pavement, grass and sidewalk.
 const REACH: f64 = 40.0;
+/// Rounds of settling the heights along chains of bridge edges.
+const RELAX: usize = 200;
 /// Bucket size of the segment index, m.
 const BUCKET: f64 = 25.0;
 
-/// Centerline segments with heights at their ends, bucketed (CSR). A segment of a bridge or tunnel has no level
-/// (NaN heights): near one, the ground keeps the terrain's.
+/// Centerline segments with heights at their ends, bucketed (CSR). A tunnel's have no level (NaN heights); a bridge's
+/// are only for its deck and what drives on it: the ground knows nothing of bridges.
 pub struct RoadHeights {
     a: Vec<DVec2>,
     b: Vec<DVec2>,
     ha: Vec<f64>,
     hb: Vec<f64>,
+    bridge: Vec<bool>,
     origin: DVec2,
     nx: usize,
     ny: usize,
@@ -112,12 +116,41 @@ pub fn build(
             if count > 0.0 { sum / count } else { f64::NAN }
         })
         .collect();
+    // Nodes only bridges reach: between the level roads at the chain's ends, by length (relaxed: each the average of
+    // its neighbors along bridges, weighted by nearness, till it settles).
+    let mut node_h = node_h;
+    let bridge = |e: usize| ways.structure[g.edge_way[e] as usize] == 1;
+    let free: Vec<usize> = (0..g.node_count())
+        .filter(|&n| node_h[n].is_nan())
+        .collect();
+    for _ in 0..RELAX {
+        for &n in &free {
+            let (mut sum, mut weight) = (0.0, 0.0);
+            for &end in g.ends_at(n) {
+                let e = (end / 2) as usize;
+                let other = if end % 2 == 0 {
+                    g.edge_to[e]
+                } else {
+                    g.edge_from[e]
+                } as usize;
+                if bridge(e) && other != n && !node_h[other].is_nan() {
+                    let w = 1.0 / lines[e].1.last().unwrap().max(1.0);
+                    sum += w * node_h[other];
+                    weight += w;
+                }
+            }
+            if weight > 0.0 {
+                node_h[n] = sum / weight;
+            }
+        }
+    }
     // Each level edge's profile pinned to its nodes: flat at a junction, then eased into its own.
     let mut out = RoadHeights {
         a: Vec::new(),
         b: Vec::new(),
         ha: Vec::new(),
         hb: Vec::new(),
+        bridge: Vec::new(),
         origin: DVec2::ZERO,
         nx: 0,
         ny: 0,
@@ -153,6 +186,15 @@ pub fn build(
                     w0 * ends[0].0 + w1 * ends[1].0 + (1.0 - w0 - w1) * own
                 })
                 .collect()
+        } else if bridge(e) {
+            let (h0, h1) = (
+                node_h[g.edge_from[e] as usize],
+                node_h[g.edge_to[e] as usize],
+            );
+            along
+                .iter()
+                .map(|&s| h0 + (h1 - h0) * s / len.max(1e-9))
+                .collect()
         } else {
             smooth.clone()
         };
@@ -161,6 +203,7 @@ pub fn build(
             out.b.push(pts[i]);
             out.ha.push(h[i - 1]);
             out.hb.push(h[i]);
+            out.bridge.push(bridge(e));
         }
     }
     out.index();
@@ -168,8 +211,9 @@ pub fn build(
 }
 
 impl RoadHeights {
-    /// The height of the centerline nearest `p` (metres around the cell), if one is within REACH and it's level.
-    pub fn at(&self, p: DVec2) -> Option<f64> {
+    /// The height of the centerline nearest `p` (metres around the cell), if one is within REACH and it's level; on a
+    /// bridge, only for a `deck` (the ground under and beside it keeps the terrain's).
+    pub fn at(&self, p: DVec2, deck: bool) -> Option<f64> {
         if self.nx == 0 {
             return None;
         }
@@ -194,6 +238,9 @@ impl RoadHeights {
             }
         }
         let (s, t) = best?;
+        if self.bridge[s] && !deck {
+            return None;
+        }
         let h = self.ha[s] + (self.hb[s] - self.ha[s]) * t;
         (!h.is_nan()).then_some(h)
     }
@@ -245,35 +292,59 @@ impl RoadHeights {
 
 /// Two vertices this close (m) are one: the same point of a boundary two pieces share, cut apart.
 const SAME: f64 = 0.002;
+/// Pieces meeting directly this far apart in height (m) get a wall between them.
+const WALL: f64 = 0.05;
 
-/// The draped ground leveled with the roads: every vertex of a piece of a road's kind (`road`: by kind) at the height
-/// of its road, where it has one; then every other piece's vertex that's one of those (on a road's edge) at the same
-/// height, so the ground meets the road with no step (the rest of the piece slopes to the terrain). Returns how many
-/// vertices moved, and the most any did, m.
+/// Draped ground leveled with something (roads, water): every vertex of a piece it owns (`own`: by kind) at its
+/// `height` there, where it has one; then every vertex of the other pieces (but those `keep` leaves be) that's one of
+/// those (on its edge; a deck's don't count, it's over the ground) at the same height, so the ground meets it with no
+/// step (the rest of the piece slopes to the terrain); but a point of a piece `keep` leaves be (a road, for water)
+/// stays where it is in every piece. So where another piece meets it directly at another height (a road against water,
+/// or the ground at a point it shares with both: an edge whose ends are both its vertices; pieces share them,
+/// Draped::conform), a wall stands between them along that edge (Draped's walls). Returns how many vertices moved,
+/// and the most any did, m.
 pub fn level(
     d: &mut crate::terrain::Draped,
-    roads: &RoadHeights,
     metric: &Metric,
-    road: impl Fn(u8) -> bool,
+    own: impl Fn(u8) -> bool,
+    keep: impl Fn(u8) -> bool,
+    mut height: impl FnMut(DVec2, bool) -> Option<f64>,
 ) -> (usize, f64) {
     use std::collections::HashMap;
     let key = |p: DVec2| ((p.x / SAME).round() as i64, (p.y / SAME).round() as i64);
     let mut edge: HashMap<(i64, i64), f64> = HashMap::new();
     let (mut moved, mut most) = (0, 0.0f64);
     let pieces = d.kind.len();
+    // The kept pieces' points: no other piece's copy of one moves.
+    let mut kept: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    for p in (0..pieces).filter(|&p| keep(d.kind[p]) && !d.deck[p]) {
+        for v in d.start[p] as usize..d.start[p + 1] as usize {
+            kept.insert(key(metric.metres(d.st[v])));
+        }
+    }
+    let is_kept =
+        |(i, j): (i64, i64)| (-1..=1).any(|a| (-1..=1).any(|b| kept.contains(&(i + a, j + b))));
     for pass in 0..2 {
         for p in 0..pieces {
-            if road(d.kind[p]) != (pass == 0) {
+            let k = d.kind[p];
+            if (pass == 0) != own(k) || (pass == 1 && keep(k)) {
                 continue;
             }
             for v in d.start[p] as usize..d.start[p + 1] as usize {
                 let m = metric.metres(d.st[v]);
                 let h = if pass == 0 {
-                    let Some(h) = roads.at(m) else { continue };
-                    edge.insert(key(m), h);
+                    let Some(h) = height(m, d.deck[p]) else {
+                        continue;
+                    };
+                    if !d.deck[p] {
+                        edge.insert(key(m), h);
+                    }
                     h
                 } else {
                     let (i, j) = key(m);
+                    if is_kept((i, j)) {
+                        continue;
+                    }
                     let near = (-1..=1).flat_map(|a| (-1..=1).map(move |b| (i + a, j + b)));
                     let Some(h) = near.filter_map(|k| edge.get(&k)).next() else {
                         continue;
@@ -284,6 +355,62 @@ pub fn level(
                 moved += 1;
                 d.h[v] = h;
             }
+        }
+    }
+    let shared = |m: DVec2| {
+        let (i, j) = key(m);
+        (-1..=1)
+            .flat_map(|a| (-1..=1).map(move |b| (i + a, j + b)))
+            .find_map(|k| edge.get(&k).copied())
+    };
+    for p in (0..pieces).filter(|&p| !own(d.kind[p]) && !d.deck[p]) {
+        let ring = d.start[p] as usize..d.start[p + 1] as usize;
+        for v in ring.clone() {
+            let w = if v + 1 < ring.end { v + 1 } else { ring.start };
+            let (Some(hv), Some(hw)) = (
+                shared(metric.metres(d.st[v])),
+                shared(metric.metres(d.st[w])),
+            ) else {
+                continue;
+            };
+            if (hv - d.h[v]).abs().max((hw - d.h[w]).abs()) > WALL {
+                d.walls
+                    .push(([d.st[v], d.st[w]], [d.h[v], d.h[w]], [hv, hw]));
+            }
+        }
+    }
+    (moved, most)
+}
+
+/// Draped ground brought to meet something it doesn't own (buildings' pads): every vertex of an `eligible` piece (not a
+/// deck) at `height` there, where it has one, except at a point of a piece `keep` leaves be (a road keeps its height
+/// where it touches a building). Returns how many vertices moved, and the most any did, m.
+pub fn snap(
+    d: &mut crate::terrain::Draped,
+    metric: &Metric,
+    eligible: impl Fn(u8) -> bool,
+    keep: impl Fn(u8) -> bool,
+    mut height: impl FnMut(DVec2) -> Option<f64>,
+) -> (usize, f64) {
+    let key = |p: DVec2| ((p.x / SAME).round() as i64, (p.y / SAME).round() as i64);
+    let mut kept = std::collections::HashSet::new();
+    for p in (0..d.kind.len()).filter(|&p| keep(d.kind[p]) && !d.deck[p]) {
+        for v in d.start[p] as usize..d.start[p + 1] as usize {
+            kept.insert(key(metric.metres(d.st[v])));
+        }
+    }
+    let (mut moved, mut most) = (0, 0.0f64);
+    for p in (0..d.kind.len()).filter(|&p| eligible(d.kind[p]) && !d.deck[p]) {
+        for v in d.start[p] as usize..d.start[p + 1] as usize {
+            let m = metric.metres(d.st[v]);
+            let (i, j) = key(m);
+            if (-1..=1).any(|a| (-1..=1).any(|b| kept.contains(&(i + a, j + b)))) {
+                continue;
+            }
+            let Some(h) = height(m) else { continue };
+            most = most.max((h - d.h[v]).abs());
+            moved += 1;
+            d.h[v] = h;
         }
     }
     (moved, most)

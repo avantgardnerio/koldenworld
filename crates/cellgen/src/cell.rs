@@ -15,19 +15,25 @@
 
 use crate::building_inputs::{self, BuildingInputs};
 use crate::pois::PoiInputs;
+use crate::polygon::MADE;
 use crate::ways::{ROAD_CLASSES, RoadWays};
 use crate::{
     aeroways, building_table, buildings, clip, crossings, draw, elevation, faces, geodesy, geom,
     graph, ground_arrow, markings, mesh, poi_table, polygon, road_heights, road_table, s2,
-    simplify, terrain, terrain_arrow, water, ways, widths,
+    simplify, terrain, terrain_arrow, water, water_levels, ways, widths,
 };
-use clipper2_rust::{FillRule, Paths64, difference_64, intersect_64, union_subjects_64};
+use clipper2_rust::{
+    EndType, FillRule, JoinType, Path64, Paths64, difference_64, inflate_paths_64, intersect_64,
+    union_subjects_64,
+};
 use glam::DVec2;
 use std::path::Path;
 use std::time::Instant;
 
 /// The kinds a road owns (KINDS up to this one): pavement, its markings, its grass and its sidewalks.
 const ROAD_KINDS: u8 = 4;
+/// Water's kind (KINDS).
+const WATER: u8 = 6;
 /// The kinds of ground, in material order.
 pub const KINDS: [&str; 13] = [
     "asphalt", "yellow", "white", "grass", "sidewalk", "lot", "water", "runway", "taxiway",
@@ -39,6 +45,7 @@ const COVERS: mesh::Covers = mesh::Covers {
     forest: 10,
     rock: 11,
     snow: 12,
+    deck: 9,
 };
 const COLORS: [[u8; 3]; 13] = [
     [72, 72, 76],
@@ -62,7 +69,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 5;
+pub const GROUND_VERSION: u32 = 15;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -453,6 +460,13 @@ pub fn build(
     if options.simplify > 0.0 {
         ways = simplify::simplify(&ways, &metric, options.simplify);
     }
+    log.push(format!(
+        "water: {} waterway lines ({:.0}–{:.0} m wide), {} area rings",
+        water.width.len(),
+        water.width.iter().copied().fold(f64::INFINITY, f64::min),
+        water.width.iter().copied().fold(0.0, f64::max),
+        water.ring_start.len().saturating_sub(1)
+    ));
     let (water, aeroways) = if options.simplify > 0.0 {
         (
             simplify::simplify_water(&water, face, &metric, options.simplify),
@@ -615,14 +629,56 @@ pub fn build(
         taken = union_subjects_64(&[taken.clone(), mine.clone()].concat(), nonzero);
         mine
     });
-    // Water takes what road and airports don't; buildings on the ground what's left of those (their walls and floors
-    // cover it: no ground drawn under them); grass and lots the rest.
-    let water = difference_64(
-        &intersect_64(&water.paths(face, &metric, arc), &square, nonzero),
-        &taken,
+    // Water takes what airports don't, under roads too. A road over water, and every bridge (its strip, kerb to
+    // sidewalk, either side of its centerline), is a deck over the ground, its pieces apart from the ground's; the land
+    // under a bridge is lot. Buildings on the ground take what's left of road, airports and water (their walls and
+    // floors cover it: no ground drawn under them); grass and lots the rest.
+    let airports = union_subjects_64(
+        &[runway.clone(), taxiway.clone(), apron.clone()].concat(),
         nonzero,
     );
-    let covered = union_subjects_64(&[taken, water.clone()].concat(), nonzero);
+    let all_water = water.paths(face, &metric, arc);
+    let water = difference_64(
+        &intersect_64(&all_water, &square, nonzero),
+        &airports,
+        nonzero,
+    );
+    let bridges: Paths64 = (0..graph.edge_count())
+        .filter(|&e| ways.structure[graph.edge_way[e] as usize] == 1)
+        .flat_map(|e| {
+            let line: Path64 = ways.st[graph.edge_first[e] as usize..=graph.edge_last[e] as usize]
+                .iter()
+                .map(|&p| clip::point(metric.metres(DVec2::from_array(p)), MADE))
+                .collect();
+            let half = (0..2)
+                .map(|s| dart_widths[2 * e + s].iter().sum::<f64>())
+                .fold(0.0, f64::max);
+            inflate_paths_64(
+                &vec![line],
+                half * clip::UNITS,
+                JoinType::Round,
+                EndType::Butt,
+                4.0,
+                arc * clip::UNITS,
+            )
+        })
+        .collect();
+    let bridges = intersect_64(&union_subjects_64(&bridges, nonzero), &square, nonzero);
+    let under = union_subjects_64(&[water.clone(), bridges.clone()].concat(), nonzero);
+    let over = |k: &Paths64| intersect_64(k, &under, nonzero);
+    let decks = [
+        over(&asphalt),
+        over(&yellow),
+        over(&white),
+        Paths64::new(),
+        over(&sidewalk),
+    ];
+    let [asphalt, yellow, white, sidewalk] =
+        [&asphalt, &yellow, &white, &sidewalk].map(|k| difference_64(k, &under, nonzero));
+    let covered = union_subjects_64(
+        &[difference_64(&taken, &bridges, nonzero), water.clone()].concat(),
+        nonzero,
+    );
     let buildings = match &fine_buildings {
         Some(b) => difference_64(
             &intersect_64(&b.footprints(face, &metric), &square, nonzero),
@@ -632,8 +688,16 @@ pub fn build(
         None => Paths64::new(),
     };
     let covered = union_subjects_64(&[covered, buildings.clone()].concat(), nonzero);
-    let grass = difference_64(&merge(1), &covered, nonzero);
-    let lots = difference_64(&merge(3), &covered, nonzero);
+    let grass = difference_64(
+        &difference_64(&merge(1), &covered, nonzero),
+        &bridges,
+        nonzero,
+    );
+    let lots = difference_64(
+        &difference_64(&[merge(3), bridges.clone()].concat(), &covered, nonzero),
+        &grass,
+        nonzero,
+    );
 
     // 4. The check: every kind and the buildings summing to the square with nothing uncovered, so nothing overlapping.
     let kinds = [
@@ -666,6 +730,8 @@ pub fn build(
     let lost = (0..kinds.len())
         .map(|k| (clip::area(kinds[k]) - terrain.area(&draped, k as u8, &metric)).abs())
         .fold(0.0, f64::max);
+    draped.append(terrain.cut(&decks.each_ref(), &metric), true);
+    let conformed = draped.conform(&metric);
     // Roads level across on smooth profiles, on the drawn ground here and in the neighbors (the ways reach past the
     // cell); their pieces (pavement, markings, grass, sidewalk) at their heights, and the ground meeting their edges.
     let roads = {
@@ -675,12 +741,59 @@ pub fn build(
             ground.at(lat, lon)
         })
     };
-    let (leveled, most) = road_heights::level(&mut draped, &roads, &metric, |k| k <= ROAD_KINDS);
+    let (leveled, most) = road_heights::level(
+        &mut draped,
+        &metric,
+        |k| k <= ROAD_KINDS,
+        |_| false,
+        |m, deck| roads.at(m, deck),
+    );
+    // Buildings on the ground on their pads (the ground averaged around them), the ground (but roads and water) meeting
+    // them there: cut into a slope or filled under it, so none floats or sinks.
+    let (padded, steepest) = match &fine_buildings {
+        Some(b) => {
+            let mut ground = Ground::new(|lat, lon| heights.height(lat, lon), c.level, n);
+            let pads = b.pads(face, &metric, |lat, lon| ground.at(lat, lon));
+            road_heights::snap(
+                &mut draped,
+                &metric,
+                |k| k > ROAD_KINDS && k != WATER,
+                |k| k <= ROAD_KINDS,
+                |m| pads.at(m),
+            )
+        }
+        None => (0, 0.0),
+    };
+    // Water flat at its level, and the ground (but roads) meeting its shore.
+    let (watered, deepest) = {
+        let mut levels = water_levels::WaterLevels::new(
+            |lat, lon| heights.height(lat, lon),
+            &all_water,
+            face,
+            cell,
+            &metric,
+        );
+        road_heights::level(
+            &mut draped,
+            &metric,
+            |k| k == WATER,
+            |k| k <= ROAD_KINDS,
+            |m, _| Some(levels.at(m)),
+        )
+    };
+    let (wet_lo, wet_hi) = (0..draped.kind.len())
+        .filter(|&p| draped.kind[p] == WATER)
+        .flat_map(|p| draped.start[p] as usize..draped.start[p + 1] as usize)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
+            (a.min(draped.h[v]), b.max(draped.h[v]))
+        });
     let mesh = mesh::build(&draped, &terrain, &rim, face, cell, c.level, &COVERS);
     let (flat, cell_m2) = mesh_check(&mesh, &terrain, face, cell);
     log.push(format!(
-        "terrain and mesh in {:.0?}: {} heights ({} without data), {} pieces (area lost at most {lost:.3} m² a kind), \
-         {leveled} vertices leveled with the roads (moved at most {most:.2} m), {} vertices, {} triangles ({} failed); \
+        "terrain and mesh in {:.0?}: {} heights ({} without data), {} pieces (area lost at most {lost:.3} m² a kind), {conformed} vertices put into neighbors' edges, \
+         {leveled} vertices leveled with the roads (moved at most {most:.2} m), {padded} with buildings' pads (at \
+         most {steepest:.2} m), {watered} with the water (at most \
+         {deepest:.2} m; the water {wet_lo:.1}–{wet_hi:.1} m up), {} vertices, {} triangles ({} failed); \
          top-down {flat:.2} m², the cell at the ground's height {cell_m2:.2} m²",
         started.elapsed(),
         terrain.heights.len(),
@@ -729,7 +842,7 @@ pub fn build(
             let (edges, before) = (g.from.len(), g.points.len());
             let mut g = road_table::drape(g, &c.frame(), |lat, lon| {
                 let m = metric.metres(DVec2::from_array(s2::face_st(face, lat, lon)));
-                roads.at(m).unwrap_or_else(|| ground.at(lat, lon))
+                roads.at(m, true).unwrap_or_else(|| ground.at(lat, lon))
             });
             // Who lives along each edge (none known: as anywhere, the viewer's default).
             match crate::demographics::people(&g.points, &g.point_start, &c.frame()) {
@@ -761,8 +874,15 @@ pub fn build(
         Some(b) => {
             let started = Instant::now();
             let simple = simplify::simplify_buildings(b, face, &metric, buildings::SIMPLIFY);
-            let m = buildings::massing(&simple, face, &metric, buildings::GAP, buildings::OUTLINE);
-            let prisms = buildings::extrude(&m, &terrain, &metric, face, cell, c.level);
+            let m = buildings::massing(
+                &simple,
+                face,
+                &metric,
+                buildings::GAP,
+                buildings::OUTLINE,
+                c.level,
+            );
+            let prisms = buildings::extrude(&m, &terrain, &metric, face, cell);
             log.push(format!(
                 "buildings in {:.0?}: {} buildings, {} massing rings, {} vertices, {} triangles ({} roofs failed)",
                 started.elapsed(),

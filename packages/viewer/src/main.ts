@@ -449,7 +449,16 @@ async function start(): Promise<void> {
       return terrainHeightAt(cell, terrain, lat, lon) - (x * x + y * y) / (2 * 6371000);
     };
     const shops = businessSigns(c.buildings, c.pois, c.graph, groundIn);
-    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level);
+    // The lowest and highest drawn ground around each building (at its outer ring's points), for its walls to reach.
+    const low = new Float32Array(c.buildings.count).fill(Infinity), high = new Float32Array(c.buildings.count).fill(-Infinity);
+    for (let i = 0; i < c.buildings.count; i++) {
+      const r = c.buildings.ringStart[i]!;
+      for (let q = c.buildings.pointStart[r]!; q < c.buildings.pointStart[r + 1]!; q++) {
+        const z = groundIn(c.buildings.points[2 * q]!, c.buildings.points[2 * q + 1]!);
+        [low[i], high[i]] = [Math.min(low[i]!, z), Math.max(high[i]!, z)];
+      }
+    }
+    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level, low, high);
     const signTable = streetSigns(c.graph, (x, y) => {
       const [lon, lat] = enuUnprojection(frame)(x, y);
       return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;

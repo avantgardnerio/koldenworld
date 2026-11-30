@@ -33,7 +33,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The TS BUILDINGS_VERSION.
-pub const BUILDINGS_VERSION: u32 = 3;
+pub const BUILDINGS_VERSION: u32 = 4;
 /// OSM element types, as the TS OSM_TYPES; a row's osm_type is an index into this.
 const OSM_TYPES: [&str; 2] = ["way", "relation"];
 /// OSM roof:shape values told apart ("" for none or another), as the TS ROOF_SHAPES.
@@ -155,22 +155,35 @@ pub fn build(b: &BuildingInputs, owns: impl Fn(f64, f64) -> bool, frame: &Frame)
     t
 }
 
-/// The table draped on `ground` (lat, lon → m above the ellipsoid; the drawn ground's, cell::Ground), as the TS
-/// drapeBuildings: each row's points at the lowest ground under its outer ring, placed at their true height, and its
-/// base that height in the frame (at the outer ring's first point).
+/// A building's pad: the ground (`ground` at each point, degrees lat, lon) averaged around its outer ring (a closed
+/// ring's repeated last point once). The ground around it is brought to this height and its walls stand on it.
+pub fn pad(ring: &[[f64; 2]], mut ground: impl FnMut(f64, f64) -> f64) -> f64 {
+    let n = if ring.len() > 1 && ring[0] == ring[ring.len() - 1] {
+        ring.len() - 1
+    } else {
+        ring.len()
+    };
+    ring[..n]
+        .iter()
+        .map(|&[lon, lat]| ground(lat, lon))
+        .sum::<f64>()
+        / n.max(1) as f64
+}
+
+/// The table draped on `ground` (lat, lon → m above the ellipsoid; the drawn ground's, cell::Ground): each row's points
+/// at its pad (the ground averaged around its outer ring: pad), placed at their true height, and its base that height
+/// in the frame (at the outer ring's first point).
 pub fn drape(mut t: Table, frame: &Frame, mut ground: impl FnMut(f64, f64) -> f64) -> Table {
     let mut points = Vec::with_capacity(t.points.len());
     let mut base = Vec::with_capacity(t.base.len());
     for r in 0..t.osm_id.len() {
         let rings = t.ring_start[r] as usize..t.ring_start[r + 1] as usize;
         let outer = t.point_start[rings.start] as usize..t.point_start[rings.start + 1] as usize;
-        let low = t.points[outer.clone()]
+        let ring: Vec<[f64; 2]> = t.points[outer.clone()]
             .iter()
-            .map(|&[x, y]| {
-                let [lon, lat] = frame.lon_lat(x as f64, y as f64);
-                ground(lat, lon)
-            })
-            .fold(f64::INFINITY, f64::min);
+            .map(|&[x, y]| frame.lon_lat(x as f64, y as f64))
+            .collect();
+        let low = pad(&ring, &mut ground);
         let place = |[x, y]: [f32; 2]| {
             let [lon, lat] = frame.lon_lat(x as f64, y as f64);
             frame.local(geodesy::ecef(lat, lon, low))

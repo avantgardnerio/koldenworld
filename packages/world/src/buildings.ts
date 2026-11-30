@@ -8,7 +8,7 @@
 
 import type { Projection } from "./projection.ts";
 
-export const BUILDINGS_VERSION = 3;
+export const BUILDINGS_VERSION = 4;
 
 /** Where a building's height came from. */
 export const HEIGHT_SOURCES = ["height", "levels", "default"] as const;

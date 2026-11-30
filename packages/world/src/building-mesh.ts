@@ -26,6 +26,11 @@
 // buildings, small parts on top of others (air conditioners, stair housings),
 // and domes. Floors come from building:levels where tagged.
 //
+// Where two buildings overlap (OSM has some drawn over each other, and
+// outlines over others' parts), the one with the lower roof yields: its walls
+// pulled in YIELD m, so where their walls coincide the taller's is in front
+// instead of the two fighting for the same pixels.
+//
 // Houses (and buildings tagged roof:shape=gabled|hipped|pyramidal) get pitched
 // roofs (roofs.ts): untagged ones gabled or hipped by their OSM id (hipped on a
 // square footprint is pyramidal). Their walls rise to meet the roof (gable ends filled in), the
@@ -94,6 +99,11 @@ export const AO_BAND = 5;
  * no crack shows where the ground between their corners dips lower. */
 export const SINK = 1;
 
+/** A building overlapping a taller one has its walls pulled in this far, m. */
+export const YIELD = 0.02;
+/** Overlap is looked for this far inside a building's edges, m: walls merely shared (terraced houses) don't count. */
+const PROBE = 0.1;
+
 /** A stable 0..255 value per OSM id, for color variation. */
 export function idShade(osmId: number): number {
   let h = Math.imul((osmId % 2 ** 31) | 0, 0x9e3779b1) ^ Math.floor(osmId / 2 ** 31);
@@ -104,9 +114,12 @@ export function idShade(osmId: number): number {
 /**
  * shopfront: per building row, 1 where it has businesses (its ground floor becomes a shopfront); doors: openings cut
  * into the walls (businesses' and front doors), each lined with a reveal; level: per building row, its floor level
- * (m in the frame; default its walls' bottom).
+ * (m in the frame; default its walls' bottom); low, high: per building row, the lowest and highest drawn ground around
+ * it (a road or water beside it keeps its own height, not its pad's), which its walls reach down and up to.
  */
-export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS, level?: Float32Array): BuildingMesh {
+export function buildingMesh(
+  b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS, level?: Float32Array, low?: Float32Array, high?: Float32Array,
+): BuildingMesh {
   const byBuilding = doorIndex(doors, b.count);
   const totalPoints = b.points.length / 2;
   // Room for 6 vertices per wall (with its dark band) and one per roof point; grown if pitched roofs need more.
@@ -157,6 +170,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
   };
 
   const groups = b.kinds.map((k) => BUILDING_GROUPS.indexOf(buildingGroup(k)));
+  const yields = overlapped(b);
 
   /** A pitched roof's faces over an outline (with its breaks), each the outline clipped to where it's the roof. */
   const pitched = (roof: PitchedRoof, ring: Float64Array, top: number, mat: number, sh: number) => {
@@ -192,8 +206,8 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     if (!(b.height[i]! > b.minHeight[i]!)) continue;
     // Heights are above the ground; base is the ground's lowest point under the building, so on a
     // slope the uphill walls run into the ground rather than the building floating.
-    const top = b.base[i]! + b.height[i]!, bottom = b.base[i]! + b.minHeight[i]!, lvl = level?.[i] ?? bottom;
-    const foot = b.minHeight[i]! > 0 ? bottom : bottom - SINK;  // where the walls start
+    const top = Math.max(b.base[i]! + b.height[i]!, b.minHeight[i]! > 0 ? -Infinity : high?.[i] ?? -Infinity), bottom = b.base[i]! + b.minHeight[i]!, lvl = level?.[i] ?? bottom;
+    const foot = b.minHeight[i]! > 0 ? bottom : Math.min(bottom, low?.[i] ?? bottom) - SINK;  // where the walls start
     const wallMat = groups[b.kind[i]!]! * 2, roofMat = wallMat + 1;
     const sh = idShade(b.osmId[i]!);
     const r0 = b.ringStart[i]!, r1 = b.ringStart[i + 1]!;
@@ -219,6 +233,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     const outlines: Float64Array[] = [];
     for (let r = r0; r < r1; r++) {
       const ring = outline(b.points, b.pointStart[r]!, b.pointStart[r + 1]!, roof);
+      if (yields[i]) pullIn(ring, YIELD);
       outlines.push(ring);
       const n = ring.length / 2;
       room(6 * n, 12 * n);
@@ -443,6 +458,76 @@ function wallNormals(points: Float32Array | Float64Array, a: number, n: number):
     }
   }
   return out;
+}
+
+/**
+ * Per building row, 1 where it overlaps another (one's point just inside an edge's middle or a corner is inside the
+ * other's outer ring, where their heights overlap too) whose roof is higher (on a tie, whose row comes later).
+ */
+export function overlapped(b: Buildings): Uint8Array {
+  const out = new Uint8Array(b.count);
+  const box = new Float64Array(4 * b.count), probes: Float64Array[] = [];
+  for (let i = 0; i < b.count; i++) {
+    const r = b.ringStart[i]!, a = b.pointStart[r]!, n = b.pointStart[r + 1]! - a;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let k = a; k < a + n; k++) {
+      [x0, y0] = [Math.min(x0, b.points[2 * k]!), Math.min(y0, b.points[2 * k + 1]!)];
+      [x1, y1] = [Math.max(x1, b.points[2 * k]!), Math.max(y1, b.points[2 * k + 1]!)];
+    }
+    box.set([x0, y0, x1, y1], 4 * i);
+    // Inward is left of each edge (rings counterclockwise): at its middle, and at each corner (both edges' inward).
+    const edges = n >= 3 ? wallNormals(b.points, a, n) : new Float64Array(0), p: number[] = [];
+    for (let k = 0; k < edges.length / 2; k++) {
+      const [px, py, qx, qy] = [b.points[2 * (a + k)]!, b.points[2 * (a + k) + 1]!, b.points[2 * (a + (k + 1) % n)]!, b.points[2 * (a + (k + 1) % n) + 1]!];
+      const [nx, ny] = [edges[2 * k]!, edges[2 * k + 1]!], [mx, my] = [edges[2 * ((k + n - 1) % n)]!, edges[2 * ((k + n - 1) % n) + 1]!];
+      p.push((px + qx) / 2 - nx * PROBE, (py + qy) / 2 - ny * PROBE, px - (nx + mx) * PROBE, py - (ny + my) * PROBE);
+    }
+    probes.push(Float64Array.from(p));
+  }
+  const inside = (j: number, x: number, y: number) => {
+    const r = b.ringStart[j]!, a = b.pointStart[r]!, e = b.pointStart[r + 1]!;
+    let w = false;
+    for (let p = a, q = e - 1; p < e; q = p++) {
+      const [xi, yi, xj, yj] = [b.points[2 * p]!, b.points[2 * p + 1]!, b.points[2 * q]!, b.points[2 * q + 1]!];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) w = !w;
+    }
+    return w;
+  };
+  const into = (i: number, j: number) => {
+    const p = probes[i]!;
+    for (let k = 0; k < p.length; k += 2) if (inside(j, p[k]!, p[k + 1]!)) return true;
+    return false;
+  };
+  // By the boxes' left edges, so each pair whose boxes overlap is met once.
+  const order = Array.from({ length: b.count }, (_, i) => i).sort((s, t) => box[4 * s]! - box[4 * t]!);
+  for (let s = 0; s < order.length; s++) {
+    const i = order[s]!;
+    for (let t = s + 1; t < order.length && box[4 * order[t]!]! <= box[4 * i + 2]!; t++) {
+      const j = order[t]!;
+      if (box[4 * j + 1]! > box[4 * i + 3]! || box[4 * j + 3]! < box[4 * i + 1]!) continue;
+      const [ti, tj] = [b.base[i]! + b.height[i]!, b.base[j]! + b.height[j]!];
+      if (Math.min(ti, tj) <= Math.max(b.base[i]! + b.minHeight[i]!, b.base[j]! + b.minHeight[j]!)) continue;
+      if (!into(i, j) && !into(j, i)) continue;
+      out[ti < tj || (ti === tj && i < j) ? i : j] = 1;
+    }
+  }
+  return out;
+}
+
+/** A ring (x, y pairs, counterclockwise) pulled in `d` m: each corner along its edges' inward normals' mean. */
+function pullIn(ring: Float64Array, d: number): void {
+  const n = ring.length / 2;
+  if (n < 3) return;
+  const edges = wallNormals(ring, 0, n);
+  const moved = new Float64Array(ring.length);
+  for (let k = 0; k < n; k++) {
+    const p = (k + n - 1) % n;
+    let [nx, ny] = [edges[2 * k]! + edges[2 * p]!, edges[2 * k + 1]! + edges[2 * p + 1]!];
+    const len = Math.hypot(nx, ny) || 1;
+    [nx, ny] = [nx / len, ny / len];
+    [moved[2 * k], moved[2 * k + 1]] = [ring[2 * k]! - nx * d, ring[2 * k + 1]! - ny * d];
+  }
+  ring.set(moved);
 }
 
 /**

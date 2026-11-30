@@ -4,7 +4,8 @@
 //! all; every vertex of a piece lies in one flat terrain triangle, and its normal is interpolated across that triangle
 //! from the lattice's smooth normals at its corners (central differences, from a lattice with a rim outside the cell,
 //! so neighbors agree along their edge). Vertices alike in all three (position, normal, material) are one vertex. Open ground (lots) takes its material from its triangle's land
-//! cover (grass, forest, rock, snow), so a lot's pieces can be any of four materials.
+//! cover (grass, forest, rock, snow), so a lot's pieces can be any of four materials. A deck's pieces (a road over
+//! water) are slabs: also an underside DECK m below, facing down, and sides facing out, in the deck material.
 
 use crate::geodesy::{self, Frame};
 use crate::landcover::{self, Cover};
@@ -24,12 +25,35 @@ pub struct Mesh {
     pub failed: usize,         // pieces earcut couldn't triangulate
 }
 
-/// The materials open ground becomes: the lot kind (grass) and the kinds for forest, rock and snow.
+/// The materials open ground becomes: the lot kind (grass) and the kinds for forest, rock and snow; decks' undersides
+/// and sides; and walls where a road meets water at another height (rock).
 pub struct Covers {
     pub lot: u8,
     pub forest: u8,
     pub rock: u8,
     pub snow: u8,
+    pub deck: u8,
+}
+
+/// How thick a deck is, m.
+const DECK: f64 = 1.0;
+
+/// A vertex, one per position, normal and material.
+fn weld(
+    mesh: &mut Mesh,
+    welded: &mut HashMap<([u32; 3], [i8; 3], u8), u32>,
+    at: [f32; 3],
+    nm: [i8; 3],
+    mat: u8,
+) -> u32 {
+    *welded
+        .entry((at.map(f32::to_bits), nm, mat))
+        .or_insert_with(|| {
+            mesh.positions.push(at);
+            mesh.normals.push([nm[0], nm[1], nm[2], 0]);
+            mesh.material.push(mat);
+            (mesh.positions.len() - 1) as u32
+        })
 }
 
 /// The draped ground triangulated, in the ENU frame at the cell's center. `face` and `cell` place (s, t).
@@ -182,17 +206,22 @@ pub fn build(
                 .iter()
                 .map(|&v| {
                     let at = local(d.st[v], d.h[v]).as_vec3().to_array();
-                    let nm = normal(tri, d.st[v]);
-                    *welded
-                        .entry((at.map(f32::to_bits), nm, mat))
-                        .or_insert_with(|| {
-                            mesh.positions.push(at);
-                            mesh.normals.push([nm[0], nm[1], nm[2], 0]);
-                            mesh.material.push(mat);
-                            (mesh.positions.len() - 1) as u32
-                        })
+                    weld(&mut mesh, &mut welded, at, normal(tri, d.st[v]), mat)
                 })
                 .collect();
+            let deck = d.deck[o];
+            // A deck's underside, facing down.
+            let under: Vec<u32> = if deck {
+                verts
+                    .iter()
+                    .map(|&v| {
+                        let at = local(d.st[v], d.h[v] - DECK).as_vec3().to_array();
+                        weld(&mut mesh, &mut welded, at, [0, 0, -127], covers.deck)
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             // Every triangle counterclockwise seen from above (the viewer culls back faces): (s, t) on an S2 face is
             // right-handed from outside the globe, so counterclockwise there is counterclockwise on the ground.
             for t in tris.chunks(3) {
@@ -203,12 +232,77 @@ pub fn build(
                 } else {
                     [t[0], t[2], t[1]]
                 };
-                let [a, b, c] = [a, b, c].map(|k| ids[k]);
+                let [ta, tb, tc] = [a, b, c].map(|k| ids[k]);
                 // Two corners at one point (earcut keeps a ring's repeated points): no triangle.
-                if a != b && b != c && a != c {
-                    buckets[child].extend([a, b, c]);
+                if ta != tb && tb != tc && ta != tc {
+                    buckets[child].extend([ta, tb, tc]);
+                    if deck {
+                        buckets[child].extend([under[a], under[c], under[b]]);
+                    }
                 }
             }
+            // A deck's sides: each edge of its rings (outward is right of travel, holes too) a quad facing out.
+            if deck {
+                let mut first = 0;
+                for &r in std::iter::once(&o).chain(&mine) {
+                    let count = ring(r).len();
+                    for k in 0..count {
+                        let (i, j) = (first + k, first + (k + 1) % count);
+                        let (v, w) = (verts[i], verts[j]);
+                        let (top_a, top_b) = (local(d.st[v], d.h[v]), local(d.st[w], d.h[w]));
+                        let e = top_b - top_a;
+                        let out = DVec3::new(e.y, -e.x, 0.0).normalize_or_zero() * 127.0;
+                        if out == DVec3::ZERO {
+                            continue;
+                        }
+                        let nm = [out.x, out.y, out.z].map(|c| c.round() as i8);
+                        let corner = |p: DVec3, mesh: &mut Mesh, welded: &mut HashMap<_, _>| {
+                            weld(mesh, welded, p.as_vec3().to_array(), nm, covers.deck)
+                        };
+                        let ta = corner(top_a, &mut mesh, &mut welded);
+                        let tb = corner(top_b, &mut mesh, &mut welded);
+                        let ba = corner(local(d.st[v], d.h[v] - DECK), &mut mesh, &mut welded);
+                        let bb = corner(local(d.st[w], d.h[w] - DECK), &mut mesh, &mut welded);
+                        buckets[child].extend([ba, bb, tb, ba, tb, ta]);
+                    }
+                    first += count;
+                }
+            }
+        }
+    }
+    // Walls where a road meets water at another height: between the road's edge and the water's, facing the lower
+    // side (right of the road's edge, out of its ring, when the road is the higher).
+    for &([a, b], road, water) in &d.walls {
+        let child =
+            ((s2::cell_id(face, ((a + b) / 2.0).to_array(), level + 3) >> shift) & 63) as usize;
+        let (ra, rb, wa, wb) = (
+            local(a, road[0]),
+            local(b, road[1]),
+            local(a, water[0]),
+            local(b, water[1]),
+        );
+        let e = rb - ra;
+        let right = DVec3::new(e.y, -e.x, 0.0).normalize_or_zero();
+        if right == DVec3::ZERO {
+            continue;
+        }
+        let higher = road[0] + road[1] >= water[0] + water[1];
+        let out = if higher { right } else { -right } * 127.0;
+        let nm = [out.x, out.y, 0.0].map(|c| c.round() as i8);
+        let [ra, rb, wa, wb] = [ra, rb, wa, wb].map(|c| {
+            weld(
+                &mut mesh,
+                &mut welded,
+                c.as_vec3().to_array(),
+                nm,
+                covers.rock,
+            )
+        });
+        // Counterclockwise seen from the lower side: from the right of a → b, a is on the left.
+        if higher {
+            buckets[child].extend([wa, wb, rb, wa, rb, ra]);
+        } else {
+            buckets[child].extend([ra, wb, rb, ra, wa, wb]);
         }
     }
     for (child, indices) in buckets.into_iter().enumerate() {

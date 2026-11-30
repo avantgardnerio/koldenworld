@@ -206,6 +206,43 @@ impl BuildingInputs {
         )
     }
 
+    /// Every building on the ground's (min_height 0) pad, by its rings' edges (metres around the cell on `face`, by
+    /// `metric`): each polygon's pad (building_table::pad, on `ground`: degrees lat, lon → m) for its outer ring and
+    /// its holes.
+    pub fn pads(
+        &self,
+        face: u32,
+        metric: &Metric,
+        mut ground: impl FnMut(f64, f64) -> f64,
+    ) -> Pads {
+        let mut pads = Pads::default();
+        let metres =
+            |[lon, lat]: [f64; 2]| metric.metres(DVec2::from_array(s2::face_st(face, lat, lon)));
+        for f in (0..self.osm_id.len()).filter(|&f| self.min_height[f] <= 0.0) {
+            let mut h = 0.0;
+            for (outer, ring) in self.shape.rings(f) {
+                if outer {
+                    h = crate::building_table::pad(ring, &mut ground);
+                }
+                for k in 0..ring.len() {
+                    let (a, b) = (metres(ring[k]), metres(ring[(k + 1) % ring.len()]));
+                    if a != b {
+                        pads.edges.push((a, b, h));
+                    }
+                }
+            }
+        }
+        for (e, &(a, b, _)) in pads.edges.iter().enumerate() {
+            let (lo, hi) = (Pads::bucket(a.min(b)), Pads::bucket(a.max(b)));
+            for i in lo.0..=hi.0 {
+                for j in lo.1..=hi.1 {
+                    pads.index.entry((i, j)).or_default().push(e as u32);
+                }
+            }
+        }
+        pads
+    }
+
     /// A string by index, for comparing two loads (whose strings are numbered differently).
     pub fn text(&self, s: Option<u32>) -> Option<&str> {
         s.map(|s| self.strings[s as usize].as_str())
@@ -337,4 +374,41 @@ fn parse_float(v: &str) -> Option<f64> {
         return None;
     }
     v[..end].parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// Buildings' pads by their rings' edges, bucketed: what height the ground meets a building at.
+#[derive(Default)]
+pub struct Pads {
+    edges: Vec<(DVec2, DVec2, f64)>,
+    index: HashMap<(i64, i64), Vec<u32>>,
+}
+
+/// A point this close (m) to a building's ring is on it.
+const ON_RING: f64 = 0.01;
+/// Bucket size of the pads' edges, m.
+const PAD_BUCKET: f64 = 10.0;
+
+impl Pads {
+    fn bucket(p: DVec2) -> (i64, i64) {
+        (
+            (p.x / PAD_BUCKET).floor() as i64,
+            (p.y / PAD_BUCKET).floor() as i64,
+        )
+    }
+
+    /// The pad of the building whose ring `p` (metres around the cell) is on, if any (the nearest).
+    pub fn at(&self, p: DVec2) -> Option<f64> {
+        let (mut best, mut best_d) = (None, ON_RING);
+        let (i, j) = Pads::bucket(p);
+        for &e in self.index.get(&(i, j)).map_or(&[][..], |e| &e[..]) {
+            let (a, b, h) = self.edges[e as usize];
+            let d = b - a;
+            let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+            let dist = (a + d * t - p).length();
+            if dist <= best_d {
+                (best, best_d) = (Some(h), dist);
+            }
+        }
+        best
+    }
 }

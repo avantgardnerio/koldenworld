@@ -41,6 +41,7 @@ mod simplify;
 mod terrain;
 mod terrain_arrow;
 mod water;
+mod water_levels;
 mod ways;
 mod widths;
 
@@ -196,7 +197,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let outline: f64 = flag("--outline")
                 .and_then(|i| args.get(i + 1))
                 .map_or(Ok(buildings::OUTLINE), |g| g.parse())?;
-            let m = buildings::massing(&b, c.face, &metric, gap, outline);
+            let m = buildings::massing(&b, c.face, &metric, gap, outline, c.level);
             let towers = m.tower.iter().filter(|t| t.is_some()).count();
             let vertices =
                 |paths: &[&clipper2_rust::Path64]| paths.iter().map(|p| p.len()).sum::<usize>();

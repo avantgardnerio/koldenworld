@@ -7,7 +7,9 @@
 //! as the TS (the area centroid of the first outer ring), so each building is in exactly one tile, the parent of its
 //! fine cell. Extruded as prisms (walls from just below the lowest ground under the outline, a flat roof at the mean
 //! ground height plus the height) in the tile's frame, sorted by which of the tile's 64 fine cells each shape is in (a
-//! range each), so a viewer draws only where it doesn't have the fine cells' own buildings. Shapes under MIN_AREA are
+//! range each), so a viewer draws only where it doesn't have the fine cells' own buildings. Buildings are merged only
+//! with others of the same fine cell (by their owner points, as the fine cells' tables own them), and each shape is
+//! that fine cell's: a fine cell drawn hides the massing of exactly the buildings it draws. Shapes under MIN_AREA are
 //! left out.
 
 use crate::boxes;
@@ -107,6 +109,7 @@ pub struct Massing {
     pub paths: Paths64,
     pub height: Vec<f64>,
     pub tower: Vec<Option<i64>>, // the building's OSM id, for a tower's paths
+    pub child: Vec<u8>, // which of the tile's 64 fine cells its buildings are in (by owner point)
 }
 
 /// The buildings of OSM loaded for a box (local::load_box) and extracted: outlines (not building:parts) whose bounding
@@ -172,14 +175,7 @@ pub fn owner_point(ring: &[[f64; 2]]) -> [f64; 2] {
 
 /// The massing as prisms in the frame at the tile's center (as the ground mesh): walls (material 0) and roofs (1),
 /// each vertex with its shape's fine cell (0..64 within the tile at `level`).
-pub fn extrude(
-    m: &Massing,
-    terrain: &Terrain,
-    metric: &Metric,
-    face: u32,
-    cell: [f64; 4],
-    level: u32,
-) -> Mesh {
+pub fn extrude(m: &Massing, terrain: &Terrain, metric: &Metric, face: u32, cell: [f64; 4]) -> Mesh {
     let (clat, clon) =
         s2::st_to_lat_lon(face, [(cell[0] + cell[2]) / 2.0, (cell[1] + cell[3]) / 2.0]);
     let frame = Frame::at(clat, clon, 0.0);
@@ -188,12 +184,6 @@ pub fn extrude(
         frame.local(geodesy::ecef(lat, lon, h))
     };
     let st_of = |p: Point64| metric.st(DVec2::new(p.x as f64, p.y as f64) / UNITS);
-    let shift = 61 - 2 * (level + 3);
-    let child_of = |path: &Path64| {
-        let b = bbox(path);
-        let mid = st_of(Point64::new((b[0] + b[2]) / 2, (b[1] + b[3]) / 2));
-        ((s2::cell_id(face, mid.to_array(), level + 3) >> shift) & 63) as u8
-    };
     let normal = |v: glam::DVec3, occluded: bool| {
         let n = v.normalize_or_zero() * 127.0;
         [
@@ -214,7 +204,7 @@ pub fn extrude(
         let ground: Vec<f64> = o.iter().map(|&p| terrain.height_at(st_of(p))).collect();
         let base = ground.iter().copied().fold(f64::MAX, f64::min) - 1.0;
         let roof = ground.iter().sum::<f64>() / ground.len() as f64 + m.height[outer];
-        let child = child_of(o);
+        let child = m.child[outer];
         let rings: Vec<&Path64> = std::iter::once(o)
             .chain(holes.iter().map(|&h| &m.paths[h]))
             .collect();
@@ -359,8 +349,52 @@ fn shapes(paths: &Paths64) -> Vec<(usize, Vec<usize>)> {
         .collect()
 }
 
-/// The buildings merged into massing, in the cell's metres.
-pub fn massing(b: &Buildings, face: u32, metric: &Metric, gap: f64, outline: f64) -> Massing {
+/// The buildings of a tile (level `level`) merged into massing, in the cell's metres: each of its 64 fine cells'
+/// buildings (by owner point) on their own.
+pub fn massing(
+    b: &Buildings,
+    face: u32,
+    metric: &Metric,
+    gap: f64,
+    outline: f64,
+    level: u32,
+) -> Massing {
+    let shift = 61 - 2 * (level + 3);
+    let mut by_child: Vec<Vec<usize>> = vec![Vec::new(); 64];
+    for k in 0..b.osm_id.len() {
+        let r = b.ring_of[k] as usize;
+        let ring = &b.lonlat[b.ring_start[r] as usize..b.ring_start[r + 1] as usize];
+        if ring.is_empty() {
+            continue;
+        }
+        let [lon, lat] = owner_point(ring);
+        let (f, st) = s2::lat_lon_to_face_st(lat, lon);
+        let child = if f == face {
+            (s2::cell_id(face, st, level + 3) >> shift) & 63
+        } else {
+            0
+        };
+        by_child[child as usize].push(k);
+    }
+    let mut out = Massing {
+        paths: Paths64::new(),
+        height: Vec::new(),
+        tower: Vec::new(),
+        child: Vec::new(),
+    };
+    for (child, which) in by_child.iter().enumerate().filter(|(_, w)| !w.is_empty()) {
+        let m = merged(&b.only(which), face, metric, gap, outline);
+        out.child
+            .extend(std::iter::repeat_n(child as u8, m.paths.len()));
+        out.paths.extend(m.paths);
+        out.height.extend(m.height);
+        out.tower.extend(m.tower);
+    }
+    out
+}
+
+/// Buildings merged into massing, in the cell's metres (child unset).
+fn merged(b: &Buildings, face: u32, metric: &Metric, gap: f64, outline: f64) -> Massing {
     let rings = |k: usize| -> Paths64 {
         (b.ring_of[k]..b.ring_of[k + 1])
             .map(|r| {
@@ -380,6 +414,7 @@ pub fn massing(b: &Buildings, face: u32, metric: &Metric, gap: f64, outline: f64
         paths: Paths64::new(),
         height: Vec::new(),
         tower: Vec::new(),
+        child: Vec::new(),
     };
 
     // Towers as they are; the rest closed into shapes.

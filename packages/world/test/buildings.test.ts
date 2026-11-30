@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AO_BAND, buildBuildings, buildingMesh, buildingsFromArrow, buildingsToArrow, idShade, signedArea2, SINK, WINDOW_STYLES,
+  AO_BAND, buildBuildings, buildingMesh, overlapped, buildingsFromArrow, buildingsToArrow, idShade, signedArea2, SINK, WINDOW_STYLES,
   type BuildingInput, type BuildingMesh,
   enuFrame, enuProjection, enuUnprojection,
 } from "../src/index.ts";
@@ -187,5 +187,15 @@ describe("buildingMesh", () => {
   it("is deterministic", () => {
     const t = buildBuildings([building(1, [[square(0, 0, 3), square(1, 1, 1)]])], origin);
     expect(buildingMesh(t)).toEqual(buildingMesh(t));
+  });
+
+  it("pulls in the walls of a building overlapping a taller one, not of buildings that only share a wall", () => {
+    // A tall block, a low one half inside it, and a house sharing the block's east wall.
+    const t = buildBuildings([
+      building(1, [[square(0, 0, 3)]], { height: 20 }),
+      building(2, [[square(-1, 0, 2)]], { height: 6 }),
+      building(3, [[square(3, 0, 3)]], { height: 8 }),
+    ], origin);
+    expect([...overlapped(t)]).toEqual([0, 1, 0]);
   });
 });
