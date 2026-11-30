@@ -45,6 +45,8 @@
 // way, not the one it had (as when it entered its road: what its lane allows,
 // not backed up; straight on, most likely), and again each time as long, so a
 // queue doesn't wait on one car's turn.
+// Along a road, a car stuck behind a slow lane moves one lane over to a clearly
+// better one that still allows its turn, if there's room (changeLanes).
 // A car on a road ranked below the junction's highest gives way: it comes up to
 // its line no faster than it could stop there.
 //
@@ -73,8 +75,8 @@ import { SEDAN } from "./vehicle.ts";
 export const MPH = 0.44704;               // m/s
 export const LANE_BONUS = 10 * MPH;       // per lane left of the rightmost
 export const ACCELERATION = 2.5;          // m/s²
-export const BRAKING = 4;                 // m/s², planned (comfortable)
-export const HARD_BRAKING = 8;            // m/s², when it must (something in the way)
+export const BRAKING = 6;                 // m/s², planned (firm)
+export const HARD_BRAKING = 14;           // m/s², when it must (something in the way): ~1.4 g, just past real tyres
 export const CAR_LENGTH = SEDAN.length;  // m, bumper to bumper
 export const GAP = 2;                     // m, kept behind the car ahead when stopped
 
@@ -102,6 +104,8 @@ export const CAR = {
   ndir: Int8Array,
   nlane: Uint8Array,
   wait: Float32Array,   // s stopped at the line of the junction ahead (0: not waiting)
+  shift: Float32Array,  // lanes it's still to slide into its lane (changing lanes): it's drawn in lane + shift
+  settle: Float32Array, // s before it may change lanes again
 } as const;
 export type Cars = Table<typeof CAR>;
 export const createCars = (capacity = 1024): Cars => new Table(CAR, capacity);
@@ -187,6 +191,8 @@ export function spawnCar(cars: Cars, net: RoadNet, a: CarStart, rng: Rng): numbe
   c.target[i] = laneSpeed(net.speedLimit(a.cell, a.edge), lanes, c.lane[i]!);
   c.cap[i] = Infinity;
   c.wait[i] = 0;
+  c.shift[i] = 0;
+  c.settle[i] = 0;
   c.pcell[i] = NONE;
   planNext(cars, net, i, rng);
   return i;
@@ -254,14 +260,17 @@ function pickExit(
   net.junction(cell, edge, dir, J);
   const here = J[JUNCTION.bearing]!, rank = Math.floor(J[JUNCTION.rank]! / 16), lanes = net.lanes(cell, edge, dir);
   const [right, left] = [lane === lanes - 1, lane === 0];
+  // Its lane's turns, open and new; else its lane's turns; else any.
   let total = 0;
-  for (let pass = 0; pass < 2 && total === 0; pass++) {
+  for (let pass = 0; pass < 3 && total === 0; pass++) {
     for (let k = 0; k < options; k++) {
       net.junction(exits[3 * k]!, exits[3 * k + 1]!, -exits[3 * k + 2]!, X);
       const t = deg360(X[JUNCTION.bearing]! - (here + 180)), turn = t > 180 ? t - 360 : t;
-      const fits = (lanes === 1 || Math.abs(turn) <= STRAIGHT || (turn > 0 ? right : left)) && !backedUp(net, c, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!)
+      const allowed = lanes === 1 || Math.abs(turn) <= STRAIGHT || (turn > 0 ? right : left);
+      const open = !backedUp(net, c, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!)
         && !(exits[3 * k] === avoid[0] && exits[3 * k + 1] === avoid[1] && exits[3 * k + 2] === avoid[2]);
-      const w = pass === 0 && !fits ? 0 : TURN_OFF ** Math.max(0, rank - Math.floor(X[JUNCTION.rank]! / 16));
+      const fits = pass === 0 ? allowed && open : pass === 1 ? allowed : true;
+      const w = fits ? TURN_OFF ** Math.max(0, rank - Math.floor(X[JUNCTION.rank]! / 16)) : 0;
       weights[k] = w;
       total += w;
     }
@@ -271,6 +280,87 @@ function pickExit(
   for (let k = 0; k < options; k++) if ((r -= weights[k]!) < 0) return k;
   return options - 1;
 }
+
+// Scratch for lane changes, grown as needed: the cars by lane and s, and where each lane starts in that order.
+let laneOrder = new Uint32Array(0), laneKeys = new Float64Array(0);
+const laneStart = new Map<number, number>();
+
+/**
+ * Lane changes along a road: a car (not within LANE_CLEAR m of either end, not changing lanes or just done) whose lane
+ * is slow ahead (its car ahead within LANE_LOOK m and slower than it'd go) moves one lane over to the better of its
+ * neighbors that still allows the turn it's taking (a right only from the rightmost lane, a left from the leftmost;
+ * straight on, any): one with room (a car and GAP ahead, that and a second of the car behind's speed behind) and its
+ * car ahead LANE_GAIN m further on, or none. It slides across over 1 / LANE_SLIDE s.
+ */
+function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
+  const n = cars.count, c = cars.c;
+  for (let i = 0; i < n; i++) {
+    c.shift[i] = Math.sign(c.shift[i]!) * Math.max(0, Math.abs(c.shift[i]!) - LANE_SLIDE * dt);
+    c.settle[i] = Math.max(0, c.settle[i]! - dt);
+  }
+  if (!net.junction) return;
+  if (laneOrder.length < n) [laneOrder, laneKeys] = [new Uint32Array(2 * n), new Float64Array(2 * n)];
+  for (let i = 0; i < n; i++) {
+    laneOrder[i] = i;
+    laneKeys[i] = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.lane[i]!);
+  }
+  const sorted = laneOrder.subarray(0, n).sort((a, b) => laneKeys[a]! - laneKeys[b]! || c.s[a]! - c.s[b]!);
+  laneStart.clear();
+  for (let k = n - 1; k >= 0; k--) laneStart.set(laneKeys[sorted[k]!]!, k);
+  // In lane `key`, the cars just ahead of and behind s (−1: none), by binary search.
+  const near = (key: number, s: number): [number, number] => {
+    const lo0 = laneStart.get(key);
+    if (lo0 === undefined) return [-1, -1];
+    let [lo, hi] = [lo0, lo0];
+    while (hi < n && laneKeys[sorted[hi]!] === key) hi++;
+    const end = hi;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (c.s[sorted[mid]!]! <= s) lo = mid + 1;
+      else hi = mid;
+    }
+    return [lo < end ? sorted[lo]! : -1, lo - 1 >= lo0 ? sorted[lo - 1]! : -1];
+  };
+  for (let k = 0; k < n; k++) {
+    const i = sorted[k]!;
+    const lanes = net.lanes(c.cell[i]!, c.edge[i]!, c.dir[i]!);
+    if (lanes < 2 || c.held[i] || c.settle[i]! > 0 || c.s[i]! < LANE_CLEAR || c.length[i]! - c.s[i]! < LANE_CLEAR) continue;
+    const ahead = k + 1 < n && laneKeys[sorted[k + 1]!] === laneKeys[i] ? sorted[k + 1]! : -1;
+    const gap = ahead < 0 ? Infinity : c.s[ahead]! - c.s[i]!;
+    if (gap > LANE_LOOK || c.speed[ahead]! > 0.8 * c.target[i]!) continue;
+    // The turn it's taking: which lanes allow it.
+    let turn = 0;
+    if (c.ncell[i] !== NONE) {
+      net.junction(c.cell[i]!, c.edge[i]!, c.dir[i]!, J);
+      net.junction(c.ncell[i]!, c.nedge[i]!, -c.ndir[i]!, X);
+      const t = deg360(X[JUNCTION.bearing]! - (J[JUNCTION.bearing]! + 180));
+      turn = t > 180 ? t - 360 : t;
+    }
+    let best = -1, bestGap = gap + LANE_GAIN;
+    for (const to of [c.lane[i]! - 1, c.lane[i]! + 1]) {
+      if (to < 0 || to >= lanes) continue;
+      if (turn > STRAIGHT && to !== lanes - 1) continue;
+      if (turn < -STRAIGHT && to !== 0) continue;
+      const [lead, follow] = near(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, to), c.s[i]!);
+      const room = lead < 0 ? Infinity : c.s[lead]! - c.s[i]!;
+      if (room < CAR_LENGTH + GAP) continue;
+      if (follow >= 0 && c.s[i]! - c.s[follow]! < CAR_LENGTH + GAP + c.speed[follow]!) continue;
+      if (room >= bestGap) [best, bestGap] = [to, room];
+    }
+    if (best < 0) continue;
+    c.shift[i]! += c.lane[i]! - best;
+    c.lane[i] = best;
+    c.target[i] = laneSpeed(net.speedLimit(c.cell[i]!, c.edge[i]!), lanes, best);
+    c.settle[i] = LANE_SETTLE;
+    // Straight on, the lane it'll take next keeps its place counted from the right.
+    if (c.ncell[i] !== NONE && Math.abs(turn) <= STRAIGHT) {
+      c.nlane[i] = Math.max(0, net.lanes(c.ncell[i]!, c.nedge[i]!, c.ndir[i]!) - lanes + best);
+    }
+  }
+}
+/** Lane changes: not within this far (m) of a road's ends; for a car ahead within LANE_LOOK m; to a lane whose car ahead
+ * is LANE_GAIN m further on; sliding LANE_SLIDE lanes a second; then not again for LANE_SETTLE s. */
+const LANE_CLEAR = 15, LANE_LOOK = 40, LANE_GAIN = 15, LANE_SLIDE = 0.5, LANE_SETTLE = 4;
 
 /** Whether every lane of (cell, edge, dir) has its last car (as the last right-of-way pass saw them) at its start, slow. */
 function backedUp(net: RoadNet, c: Cars["c"], cell: number, edge: number, dir: number): boolean {
@@ -286,6 +376,7 @@ export function stepTraffic(cars: Cars, net: RoadNet, dt: number, rng: Rng): voi
   // Batch: speed toward the lane's target (no faster than the car ahead allows), then distance.
   const { speed, target, cap, s, length } = cars.c;
   const n = cars.count, up = ACCELERATION * dt, down = -HARD_BRAKING * dt;  // caps plan with BRAKING; harder only if must
+  changeLanes(cars, net, dt);
   const follow = following(cars, dt);
   const yieldCap = rightOfWay(cars, net, dt, rng);
   for (let i = 0; i < n; i++) {
@@ -329,7 +420,7 @@ export function stepTraffic(cars: Cars, net: RoadNet, dt: number, rng: Rng): voi
 let order = new Uint32Array(0);
 let keys = new Float64Array(0);
 let limit = new Float32Array(0);
-const tail = new Map<number, number>(), before = new Map<number, number>();
+const tail = new Map<number, number>(), before = new Map<number, number>(), sortedAt = new Map<number, number>();
 let zipCar = new Uint32Array(0), zipKey = new Float64Array(0), zipFrom = new Float64Array(0), zipOrder = new Uint32Array(0);
 /** A car this far (m) into the road it took still counts as ahead of the lane it left (it's on its turn). */
 const TAIL = 15;
@@ -363,6 +454,8 @@ function following(cars: Cars, dt: number): Float32Array {
   // Where each lane's cars start in that order: the first car on a lane is the one behind looks for.
   const first = new Map<number, number>();
   for (let k = n - 1; k >= 0; k--) first.set(keys[sorted[k]!]!, sorted[k]!);
+  sortedAt.clear();
+  for (let k = n - 1; k >= 0; k--) sortedAt.set(keys[sorted[k]!]!, k);
   let i = 0;
   // Each road's lanes' front cars by the lane they take next, nearest the node first: each follows the one before it.
   let fronts = 0;
@@ -417,6 +510,19 @@ function following(cars: Cars, dt: number): Float32Array {
       if (g < gap) [ahead, gap] = [zipped, g];
     }
     limit[i] = ahead === undefined ? Infinity : allow(ahead, gap);
+  }
+  // A car still sliding over from another lane is ahead in that one too: the car behind it there keeps back.
+  for (let j = 0; j < n; j++) {
+    if (Math.abs(c.shift[j]!) < 0.05) continue;
+    const from = laneKey(c.cell[j]!, c.edge[j]!, c.dir[j]!, c.lane[j]! + Math.sign(c.shift[j]!));
+    const lo0 = sortedAt.get(from);
+    if (lo0 === undefined) continue;
+    // That lane's last car behind it.
+    let behind = -1;
+    for (let k = lo0; k < n && keys[sorted[k]!] === from && c.s[sorted[k]!]! < c.s[j]!; k++) behind = sorted[k]!;
+    if (behind < 0) continue;
+    i = behind;
+    limit[i] = Math.min(limit[i]!, allow(j, c.s[j]! - c.s[i]!));
   }
   return limit;
 }

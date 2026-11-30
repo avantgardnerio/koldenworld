@@ -529,7 +529,7 @@ export class TrafficView implements RoadNet {
     const c = this.cars.c;
     // (cell, edge, dir, lane) before, on and after the road the point is on; cell −1: none.
     let pc = c.pcell[i] === NONE ? -1 : c.pcell[i]!, pe = c.pedge[i]!, pd = c.pdir[i]!, pl = c.plane[i]!;
-    let cc = c.cell[i]!, ce = c.edge[i]!, cd = c.dir[i]!, cl = c.lane[i]!;
+    let cc = c.cell[i]!, ce = c.edge[i]!, cd = c.dir[i]!, cl = c.lane[i]! + c.shift[i]!;  // sliding over, changing lanes
     let nc = c.ncell[i] === NONE ? -1 : c.ncell[i]!, ne = c.nedge[i]!, nd = c.ndir[i]!, nl = c.nlane[i]!;
     let s = c.s[i]! + ds;
     if (s < 0 && pc >= 0) {
