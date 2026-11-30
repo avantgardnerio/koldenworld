@@ -4,8 +4,10 @@
 //! 1. The road graph of every way around the cell, each node's ends sorted counterclockwise, and its faces.
 //! 2. Regions (every block, with the road pieces inside it as holes, and the cell around the network), each split into
 //!    pavement, grass, sidewalk and lot by Clipper offsets of each road side to its own widths (clip.rs).
-//! 3. Markings cut out of the pavement (asphalt, yellow, white), and water, which road wins against.
-//! 4. Seven kinds partitioning the cell's square, checked: their sum is the square and nothing is left uncovered.
+//! 3. Markings cut out of the pavement (asphalt, yellow, white), and water, which road wins against; in a fine cell,
+//!    no ground under buildings standing on it (their walls and floors cover it), cut from grass and lots.
+//! 4. The kinds and the buildings partitioning the cell's square, checked: their sum is the square and nothing is
+//!    left uncovered.
 //! 5. The terrain lattice's heights, the ground cut by its triangles and draped (terrain.rs), and triangulated into
 //!    buffers in the cell's ENU frame (mesh.rs), checked against the cell's own area at the ground's height.
 
@@ -56,7 +58,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 3;
+pub const GROUND_VERSION: u32 = 4;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -609,26 +611,40 @@ pub fn build(
         taken = union_subjects_64(&[taken.clone(), mine.clone()].concat(), nonzero);
         mine
     });
-    // Water takes what road and airports don't; grass and lots what's left.
+    // Water takes what road and airports don't; buildings on the ground what's left of those (their walls and floors
+    // cover it: no ground drawn under them); grass and lots the rest.
     let water = difference_64(
         &intersect_64(&water.paths(face, &metric, arc), &square, nonzero),
         &taken,
         nonzero,
     );
     let covered = union_subjects_64(&[taken, water.clone()].concat(), nonzero);
+    let buildings = match &fine_buildings {
+        Some(b) => difference_64(
+            &intersect_64(&b.footprints(face, &metric), &square, nonzero),
+            &covered,
+            nonzero,
+        ),
+        None => Paths64::new(),
+    };
+    let covered = union_subjects_64(&[covered, buildings.clone()].concat(), nonzero);
     let grass = difference_64(&merge(1), &covered, nonzero);
     let lots = difference_64(&merge(3), &covered, nonzero);
 
-    // 4. The check: every kind summing to the square with nothing uncovered, so nothing overlapping.
+    // 4. The check: every kind and the buildings summing to the square with nothing uncovered, so nothing overlapping.
     let kinds = [
         &asphalt, &yellow, &white, &grass, &sidewalk, &lots, &water, &runway, &taxiway, &apron,
     ];
-    let [sum, uncovered] = clip::tally(&square, &kinds);
+    let [sum, uncovered] = clip::tally(&square, &[&kinds[..], &[&buildings]].concat());
     let square_m2 = clip::area(&square);
     let areas: Vec<String> = KINDS
         .iter()
         .zip(&kinds)
         .map(|(n, k)| format!("{n} {:.0}", clip::area(k)))
+        .chain(std::iter::once(format!(
+            "buildings {:.0}",
+            clip::area(&buildings)
+        )))
         .collect();
     log.push(format!(
         "kinds in {:.0?}: {} = {sum:.2} m²; square {square_m2:.2} m²; uncovered {uncovered:.3} m², overlapping at most {:.3} m²",

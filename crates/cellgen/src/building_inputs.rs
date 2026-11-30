@@ -7,8 +7,14 @@
 //! and a load over it (local::load_box) finds them.
 
 use crate::boxes;
+use crate::clip::point;
 use crate::extract::{self, Extracted, Polygons};
+use crate::geom::Metric;
 use crate::osm::{Osm, RELATION, WAY};
+use crate::polygon::MADE;
+use crate::s2;
+use clipper2_rust::{FillRule, Path64, Paths64, difference_64, union_subjects_64};
+use glam::DVec2;
 use std::collections::HashMap;
 
 /// Buildings as columns; strings (kinds, roof shapes) once each in `strings`; building b's polygons in `shape`
@@ -169,6 +175,35 @@ impl BuildingInputs {
         self.shape
             .poly_start
             .push((self.shape.ring_start.len() - 1) as u32);
+    }
+
+    /// The ground under every building whose walls reach it (min_height 0), in Clipper's integers on `face` (metres
+    /// by `metric`, as clip.rs): each polygon's outer ring less its holes (courtyards keep their ground).
+    pub fn footprints(&self, face: u32, metric: &Metric) -> Paths64 {
+        let path = |ring: &[[f64; 2]]| -> Path64 {
+            ring.iter()
+                .map(|&[lon, lat]| {
+                    point(
+                        metric.metres(DVec2::from_array(s2::face_st(face, lat, lon))),
+                        MADE,
+                    )
+                })
+                .collect()
+        };
+        let (mut outers, mut holes) = (Paths64::new(), Paths64::new());
+        for f in 0..self.osm_id.len() {
+            if self.min_height[f] > 0.0 {
+                continue;
+            }
+            for (outer, ring) in self.shape.rings(f) {
+                if outer { &mut outers } else { &mut holes }.push(path(ring));
+            }
+        }
+        difference_64(
+            &union_subjects_64(&outers, FillRule::NonZero),
+            &union_subjects_64(&holes, FillRule::NonZero),
+            FillRule::NonZero,
+        )
     }
 
     /// A string by index, for comparing two loads (whose strings are numbered differently).

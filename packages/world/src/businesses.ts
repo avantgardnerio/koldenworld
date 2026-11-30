@@ -228,19 +228,25 @@ function footprints(b: Buildings): Footprints {
   return { x0, y0, nx, ny, start, items };
 }
 
-/** Out from building i's wall at (x, y) (outward (ox, oy)): not inside another building at street level. */
+/**
+ * Out from building i's wall at (x, y) (outward (ox, oy)), every OUT_STEP m to OUT: not inside another building at
+ * street level.
+ */
 function outside(b: Buildings, fp: Footprints, i: number, x: number, y: number, ox: number, oy: number): boolean {
-  const [px, py] = [x + OUT * ox, y + OUT * oy];
-  const [cx, cy] = [Math.floor((px - fp.x0) / GRID), Math.floor((py - fp.y0) / GRID)];
-  if (cx < 0 || cy < 0 || cx >= fp.nx || cy >= fp.ny) return true;
-  for (let s = fp.start[cy * fp.nx + cx]!; s < fp.start[cy * fp.nx + cx + 1]!; s++) {
-    const j = fp.items[s]!;
-    if (j !== i && inRing(b, j, px, py)) return false;
+  for (let d = OUT_STEP; d <= OUT + 1e-9; d += OUT_STEP) {
+    const [px, py] = [x + d * ox, y + d * oy];
+    const [cx, cy] = [Math.floor((px - fp.x0) / GRID), Math.floor((py - fp.y0) / GRID)];
+    if (cx < 0 || cy < 0 || cx >= fp.nx || cy >= fp.ny) continue;
+    for (let s = fp.start[cy * fp.nx + cx]!; s < fp.start[cy * fp.nx + cx + 1]!; s++) {
+      const j = fp.items[s]!;
+      if (j !== i && inRing(b, j, px, py)) return false;
+    }
   }
   return true;
 }
-/** How far out from a wall outside looks, m: past a shared wall's slop, short of a building across an alley. */
-const OUT = 0.5;
+/** How far out from a wall outside looks, m: room to walk up to a door, so none opens onto a gap between buildings. */
+const OUT = 2;
+const OUT_STEP = 0.5;
 
 /** Whether (x, y) is inside building row j's outer ring (even–odd). */
 function inRing(b: Buildings, j: number, x: number, y: number): boolean {

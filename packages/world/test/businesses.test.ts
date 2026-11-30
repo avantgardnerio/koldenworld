@@ -278,6 +278,14 @@ describe("charities", () => {
     const { doors: d } = businessSigns(row, buildPois([poi(1, 29, 10, "Party Wall")], row, origin));
     expect(d.count).toBe(1);
     expect(d.x[0]).not.toBeCloseTo(30, 1);
+    // Nor onto a gap too narrow to walk up to it: a 1 m alley.
+    const alley = buildBuildings([
+      { osmType: "way", osmId: 1, kind: "retail", isPart: false, height: 8, minHeight: 0, heightSource: "height", polygons: [[rect(0, 0, 30, 20)]] },
+      { osmType: "way", osmId: 2, kind: "retail", isPart: false, height: 8, minHeight: 0, heightSource: "height", polygons: [[rect(31, 0, 60, 20)]] },
+    ] as BuildingInput[], origin);
+    const { doors: e } = businessSigns(alley, buildPois([poi(1, 29, 10, "Alley")], alley, origin));
+    expect(e.count).toBe(1);
+    expect(e.x[0]).not.toBeCloseTo(30, 1);
   });
 
   it("finds the unit a point is in, for standing on its floor", () => {
