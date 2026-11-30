@@ -22,7 +22,7 @@ export {
 export { Table, type Columns, type Cursor, type Schema } from "./table.ts";
 export {
   ACCELERATION, BRAKING, CAR, CAR_LENGTH, createCars, GAP, JUNCTION, LANE_BONUS, laneSpeed, LOOK, MPH, nextLane, NONE, removeCars,
-  HELD, junctionCaps, junctionHeldBy, spawnCar, stepTraffic, WAITED,
+  HELD, junctionAsks, junctionCaps, junctionHeldBy, spawnCar, stepTraffic,
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {

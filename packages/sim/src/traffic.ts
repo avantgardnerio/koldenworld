@@ -5,7 +5,9 @@
 // the center line), `s` meters past the node it entered at.
 //
 // Speed comes from the road, not the driver: the speed limit in the rightmost
-// lane, 10 mph faster for each lane to its left, as people actually drive.
+// lane, 10 mph faster in the lanes to its left, as people actually drive.
+// Speeds are planned braking at BRAKING; a car brakes up to HARD_BRAKING when it
+// must (something it has to yield to comes in its way).
 // Cars accelerate and brake toward that at fixed rates, never above their cap
 // (what something ahead of them, the player's car, allows: set from outside
 // each step; Infinity for nothing ahead), nor faster than lets them stop GAP
@@ -19,27 +21,32 @@
 // from its road's incoming side to its next road's outgoing side (right-hand
 // traffic keeps right: incoming just counterclockwise of a road's bearing out
 // of the junction, outgoing just clockwise). Two paths conflict if their chords cross or they
-// leave by the same road; opposite straights don't. Of two conflicting cars,
-// one yields, decided in order: one already in the junction (more than
-// OVERRUN past its stop line, or unable to stop within it) goes; the higher-ranked road goes; where every
-// road at the junction ranks the same, everyone stops at the line and the one
-// stopped longer (by WAITED s) goes, a car not yet stopped yielding to one
-// that has; oncoming, a left turn yields to a straight or right; crossing,
-// the one with the other on its right yields; else the smaller bearing goes.
-// A car that must yield stops at its line; if every car at a junction is
-// yielding to another, the one with the smallest bearing goes. A car on a road
-// ranked below the junction's highest gives way: it comes up to its line no
-// faster than it could stop there, so it's never too close to yield when a car
-// it must yield to comes in sight. And nobody blocks the box: a car not yet in
-// the junction goes only if the lane it's taking has room for it (ROOM m clear
-// at its start, or the car there moving). And it takes turns, as busy roads
-// without lights do, by two more rules ahead of the rest: a car stopped at its
-// line PATIENCE s outranks everyone not yet in the junction (forcing its way
-// out: the longest wait first, then the smaller bearing); then a car in a
-// flowing lane (one whose last car crossed under FLOW s ago) outranks one in a
-// lane that isn't. So once the impatient go, the queue behind them follows
-// through, the road they cut across waits, and in its turn runs out of
-// patience and takes over.
+// leave by the same road into the same lane; opposite straights don't. A car driving through a
+// junction (up to THROUGH m into its new road) is in it too.
+//
+// Who goes is one pass over a junction's cars in order of priority (byPriority):
+// those in the junction already (driving through, or unable to stop within
+// OVERRUN past their line); then, as busy roads without lights take turns, each
+// by road (a direction of one, all its lanes together): a road under PRESSURE
+// (its front cars' longest wait at their line times its cars stopped: a long
+// queue soon, one car after a while; the higher first), the road holding the
+// junction (one that forced its way out keeps it while it flows), a flowing road
+// (a car from any of its lanes crossed under FLOW s ago); then the higher-ranked
+// road, straight or right before a left turn, the longer wait, the smaller
+// bearing. Each car goes unless its path crosses a car already going that can
+// move (a car that waits is never a reason to wait), so the first always goes;
+// but where every road ranks the same, a car stops at its line first, and
+// nobody goes into a lane full at its start (ROOM m, or its car there moving):
+// they don't block the box. A car that doesn't go stops at its line. So once
+// the pressed go, the queues behind them follow through, the road they cut
+// across waits, and in its turn builds the pressure to take the junction back.
+// A car held at its line REROUTE s by its way on being backed up, or REROUTE_ANY
+// s for anything else (a turn across a stream that keeps coming), picks another
+// way, not the one it had (as when it entered its road: what its lane allows,
+// not backed up; straight on, most likely), and again each time as long, so a
+// queue doesn't wait on one car's turn.
+// A car on a road ranked below the junction's highest gives way: it comes up to
+// its line no faster than it could stop there.
 //
 // A car knows the road it came from and the one it takes next (decision 30):
 // the way onward is picked when it enters a road, so the renderer can draw it
@@ -50,8 +57,9 @@
 // lane, any) and not into a road backed up to its start (every lane's last car
 // within ROOM of it and slow); none fitting, any; each road weighted down TURN_OFF a class below
 // the one it's on (through traffic stays on through roads, out of parking
-// lots); the lane keeps its place counted from the right, spreading over lanes
-// the new road adds.
+// lots); straight on, the lane keeps its place counted from the right,
+// spreading over lanes the new road adds; turning, it takes the nearest (left
+// into the leftmost, right into the rightmost).
 //
 // The step is a batch pass over the columns (speed and distance for every
 // car) followed by a row pass with a cursor for the few cars that reached the
@@ -65,7 +73,8 @@ import { SEDAN } from "./vehicle.ts";
 export const MPH = 0.44704;               // m/s
 export const LANE_BONUS = 10 * MPH;       // per lane left of the rightmost
 export const ACCELERATION = 2.5;          // m/s²
-export const BRAKING = 4;                 // m/s²
+export const BRAKING = 4;                 // m/s², planned (comfortable)
+export const HARD_BRAKING = 8;            // m/s², when it must (something in the way)
 export const CAR_LENGTH = SEDAN.length;  // m, bumper to bumper
 export const GAP = 2;                     // m, kept behind the car ahead when stopped
 
@@ -122,25 +131,28 @@ export const JUNCTION = { id: 0, bearing: 1, rank: 2, stop: 3, top: 4, bottom: 5
 /** A car asks for a junction this many seconds (or LOOK_M m, whichever's further) before reaching it. */
 export const LOOK = 5;
 export const LOOK_M = 30;
-/** Stopped this much longer than another at an all-way junction (s) goes first; closer, the other rules decide. */
-export const WAITED = 0.75;
 /** A car may stop this far past its line (m); one that can't (or is further) is in the junction already. */
 const OVERRUN = 1;
 /** A car giving way comes to its line at most this much faster (m/s) than it could stop at it: rolling, if clear. */
 const GIVE_WAY = 3;
 /** The lane a car takes needs this much room (m) clear at its start, or it waits: a car and GAP, and a meter. */
 const ROOM = CAR_LENGTH + GAP + 1;
-/** Stopped at its line this long (s), a car forces its way through. */
-export const PATIENCE = 15;
-/** A lane counts as flowing this long (s) after a car from it crosses. */
+/** A road whose front car's wait (s) times its cars stopped passes this forces its way through (one car: 12 s). */
+export const PRESSURE = 12;
+/** A car this far (m) into its new road is still driving through the junction it left. */
+const THROUGH = 15;
+/** A road counts as flowing this long (s) after a car from any of its lanes crosses. */
 export const FLOW = 3;
+/** Held at its line this long (s), a car picks another way (and again each time as long): its way on backed up; else. */
+const REROUTE = 1;
+const REROUTE_ANY = 3;
 /** A car slower than this (m/s) at its line has stopped. */
 const STOPPED = 0.3;
 /** How far (degrees) a lane's side is from its road's bearing, for the chords. */
 const SIDE = 10;
 
 /** Target speed in a lane: the limit on the right, +10 mph per lane further left. */
-export const laneSpeed = (limit: number, lanes: number, lane: number) => limit + LANE_BONUS * (lanes - 1 - lane);
+export const laneSpeed = (limit: number, lanes: number, lane: number) => limit + LANE_BONUS * Math.min(1, lanes - 1 - lane);
 
 /**
  * The lane on the next road: the same place counted from the right (the
@@ -188,9 +200,10 @@ export function removeCars(cars: Cars, keepCell: (cell: number) => boolean): voi
 
 const exits: number[] = [];
 
-/** Picks car i's way onward from the end of its road (ncell NONE if there is none). */
-function planNext(cars: Cars, net: RoadNet, i: number, rng: Rng): void {
+/** Picks car i's way onward from the end of its road (ncell NONE if there is none); `other`: not the one it has. */
+function planNext(cars: Cars, net: RoadNet, i: number, rng: Rng, other = false): void {
   const c = cars.c, cell = c.cell[i]!, edge = c.edge[i]!, dir = c.dir[i]!;
+  avoid = other ? [c.ncell[i]!, c.nedge[i]!, c.ndir[i]!] : NO_AVOID;
   exits.length = 0;
   net.exits(cell, edge, dir, exits);
   // Onward, not back the way it came, unless that is the only way.
@@ -207,7 +220,16 @@ function planNext(cars: Cars, net: RoadNet, i: number, rng: Rng): void {
   c.ncell[i] = exits[k]!;
   c.nedge[i] = exits[k + 1]!;
   c.ndir[i] = exits[k + 2]!;
-  c.nlane[i] = nextLane(c.lane[i]!, net.lanes(cell, edge, dir), net.lanes(exits[k]!, exits[k + 1]!, exits[k + 2]!), rng);
+  const nextLanes = net.lanes(exits[k]!, exits[k + 1]!, exits[k + 2]!);
+  c.nlane[i] = nextLane(c.lane[i]!, net.lanes(cell, edge, dir), nextLanes, rng);
+  // Turning: into the nearest lane (left into the leftmost, right into the rightmost).
+  if (net.junction) {
+    net.junction(cell, edge, dir, J);
+    net.junction(exits[k]!, exits[k + 1]!, -exits[k + 2]!, X);
+    const t = deg360(X[JUNCTION.bearing]! - (J[JUNCTION.bearing]! + 180)), turn = t > 180 ? t - 360 : t;
+    if (turn < -STRAIGHT) c.nlane[i] = 0;
+    else if (turn > STRAIGHT) c.nlane[i] = nextLanes - 1;
+  }
 }
 
 /** Weight of a road one class below the one a car is on, as a way onward (squared two below, and so on). */
@@ -215,6 +237,9 @@ export const TURN_OFF = 0.4;
 /** A turn within this many degrees of straight on is straight. */
 const STRAIGHT = 30;
 let weights = new Float64Array(0);
+/** The way onward not to pick again (cell, edge, dir), as planNext sets it for pickExit. */
+const NO_AVOID: [number, number, number] = [-1, -1, 0];
+let avoid = NO_AVOID;
 
 /**
  * Which of the first `options` exits (triples in exits) a car in `lane` of (cell, edge, dir) takes: one its lane
@@ -234,7 +259,8 @@ function pickExit(
     for (let k = 0; k < options; k++) {
       net.junction(exits[3 * k]!, exits[3 * k + 1]!, -exits[3 * k + 2]!, X);
       const t = deg360(X[JUNCTION.bearing]! - (here + 180)), turn = t > 180 ? t - 360 : t;
-      const fits = (lanes === 1 || Math.abs(turn) <= STRAIGHT || (turn > 0 ? right : left)) && !backedUp(net, c, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!);
+      const fits = (lanes === 1 || Math.abs(turn) <= STRAIGHT || (turn > 0 ? right : left)) && !backedUp(net, c, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!)
+        && !(exits[3 * k] === avoid[0] && exits[3 * k + 1] === avoid[1] && exits[3 * k + 2] === avoid[2]);
       const w = pass === 0 && !fits ? 0 : TURN_OFF ** Math.max(0, rank - Math.floor(X[JUNCTION.rank]! / 16));
       weights[k] = w;
       total += w;
@@ -259,9 +285,9 @@ function backedUp(net: RoadNet, c: Cars["c"], cell: number, edge: number, dir: n
 export function stepTraffic(cars: Cars, net: RoadNet, dt: number, rng: Rng): void {
   // Batch: speed toward the lane's target (no faster than the car ahead allows), then distance.
   const { speed, target, cap, s, length } = cars.c;
-  const n = cars.count, up = ACCELERATION * dt, down = -BRAKING * dt;
+  const n = cars.count, up = ACCELERATION * dt, down = -HARD_BRAKING * dt;  // caps plan with BRAKING; harder only if must
   const follow = following(cars, dt);
-  const yieldCap = rightOfWay(cars, net, dt);
+  const yieldCap = rightOfWay(cars, net, dt, rng);
   for (let i = 0; i < n; i++) {
     const v = speed[i]!;
     const nv = Math.max(0, v + Math.min(up, Math.max(down, Math.min(target[i]!, cap[i]!, follow[i]!, yieldCap[i]!) - v)));
@@ -281,7 +307,7 @@ export function stepTraffic(cars: Cars, net: RoadNet, dt: number, rng: Rng): voi
         break;
       }
       car.s -= car.length;
-      flowing.set(laneKey(car.cell, car.edge, car.dir, car.lane), FLOW);  // its lane is moving through
+      flowing.set(laneKey(car.cell, car.edge, car.dir, 0), FLOW);  // its road is moving through, all lanes
       car.pcell = car.cell;
       car.pedge = car.edge;
       car.pdir = car.dir;
@@ -402,8 +428,15 @@ const J = new Float64Array(JUNCTION.size), X = new Float64Array(JUNCTION.size);
 let askCar = new Uint32Array(0), askNode = new Float64Array(0), askBearing = new Float64Array(0), askOut = new Float64Array(0);
 let askRank = new Float64Array(0), askStop = new Float64Array(0), askAllWay = new Uint8Array(0), askCommitted = new Uint8Array(0);
 let askLane = new Uint8Array(0), askTop = new Float64Array(0), askBlocked = new Uint8Array(0), askFlowing = new Uint8Array(0);
-/** Lanes a car just left through a junction, and for how many seconds more they count as flowing. */
+/** Roads (a direction of one, all its lanes) a car just left through a junction, and for how many seconds more. */
 const flowing = new Map<number, number>();
+/** Each asking road's patience: the longest its lanes' front cars have waited. */
+const patience = new Map<number, number>();
+let askPatience = new Float32Array(0), askHolds = new Uint8Array(0), askThrough = new Uint8Array(0), askHeld = new Uint8Array(0);
+/** Each road's cars stopped (all lanes). */
+const queued = new Map<number, number>();
+/** Junctions a road holds (it forced its way out, and keeps them while it flows): the road, and how long the hold has. */
+const holder = new Map<number, number>(), holdLeft = new Map<number, number>();
 const back = new Map<number, number>();
 let askOrder = new Uint32Array(0);
 const front = new Map<number, number>();
@@ -417,7 +450,8 @@ const within = (a: number, lo: number, hi: number) => deg360(a - lo) > 0 && deg3
 function conflict(a: number, b: number): boolean {
   // The same road in: only lanes merging into one (the one behind in a lane follows).
   if (askBearing[a] === askBearing[b]) return askOut[a] === askOut[b] && askLane[a] === askLane[b];
-  if (askOut[a] === askOut[b]) return true;
+  // Into the same road: only into the same lane (a left turn into the near lane, a right into the far, together).
+  if (askOut[a] === askOut[b]) return askLane[a] === askLane[b];
   // Right-hand traffic: in on the counterclockwise side of a road's bearing, out on the clockwise side.
   const [a0, a1, b0, b1] = [askBearing[a]! - SIDE, askOut[a]! + SIDE, askBearing[b]! - SIDE, askOut[b]! + SIDE];
   return within(b0, a0, a1) !== within(b1, a0, a1);
@@ -429,35 +463,17 @@ const turnOf = (a: number) => {
   return t > 180 ? t - 360 : t;
 };
 
-/** Whether ask a yields to ask b (they conflict). */
-function yields(a: number, b: number, wait: Float32Array): boolean {
-  if (askCommitted[a] !== askCommitted[b]) return askCommitted[b] === 1;
-  if (askCommitted[a]) return false;
-  // Out of patience: it goes; two of them, the one stopped longer, or the smaller bearing.
-  const [wa, wb] = [wait[askCar[a]!]!, wait[askCar[b]!]!], [ia, ib] = [wa > PATIENCE, wb > PATIENCE];
-  if (ia !== ib) return ib;
-  if (ia) return Math.abs(wa - wb) > WAITED ? wb > wa : askBearing[a]! > askBearing[b]!;
-  // A flowing lane keeps going.
-  if (askFlowing[a] !== askFlowing[b]) return askFlowing[b] === 1;
-  // Lanes of one road merging: the one nearer the junction goes.
-  if (askBearing[a] === askBearing[b]) return askStop[a]! > askStop[b]! || (askStop[a] === askStop[b] && askCar[a]! > askCar[b]!);
-  if (askRank[a] !== askRank[b]) return askRank[a]! < askRank[b]!;
-  if (askAllWay[a]) {
-    const [wa, wb] = [wait[askCar[a]!]!, wait[askCar[b]!]!];
-    if ((wa > 0) !== (wb > 0)) return wb > 0;
-    if (Math.abs(wa - wb) > WAITED) return wb > wa;
-  }
-  // Where b comes from, seen from a: its road's bearing from a's, clockwise.
-  const d = deg360(askBearing[b]! - askBearing[a]!);
-  if (d > 135 && d < 225) {
-    // Oncoming: a left turn yields to a straight or right.
-    const [la, lb] = [turnOf(a) < -45, turnOf(b) < -45];
-    if (la !== lb) return la;
-  } else {
-    // Crossing: b on a's right (its road 90° counterclockwise of a's, as bearings out of the junction go) goes.
-    return d >= 225;
-  }
-  return askBearing[a]! > askBearing[b]!;
+/**
+ * Asks in order of who goes first at their junction: in it already (driving through, or unable to stop); under
+ * pressure (the higher first); the road holding the junction; a flowing road; the higher-ranked road; straight or
+ * right before a left turn; the longer wait; the smaller bearing.
+ */
+function byPriority(a: number, b: number): number {
+  const tier = (x: number) =>
+    askThrough[x] || askCommitted[x] ? 0 : askPatience[x]! > PRESSURE ? 1 : askHolds[x] ? 2 : askFlowing[x] ? 3 : 4;
+  const left = (x: number) => (askThrough[x] ? 0 : turnOf(x) < -45 ? 1 : 0);
+  return tier(a) - tier(b) || (tier(a) === 1 ? askPatience[b]! - askPatience[a]! : 0) ||
+    askRank[b]! - askRank[a]! || left(a) - left(b) || askPatience[b]! - askPatience[a]! || askBearing[a]! - askBearing[b]!;
 }
 
 /** The last step's junction caps, by car row (for tools that ask why a car is stopped). */
@@ -465,15 +481,22 @@ export const junctionCaps = (): Float32Array => yieldCap;
 /** Why each car was held at its junction the last step: the car it yielded to (a row), or a HELD reason. */
 export const junctionHeldBy = (): Int32Array => heldBy;
 export const HELD = { free: -1, allWay: -2, blocked: -3 } as const;
+/** The last step's asks (for tools that ask why): how many, and their columns. */
+export const junctionAsks = () => ({
+  count: lastAsks, car: askCar, node: askNode, bearing: askBearing, out: askOut, committed: askCommitted,
+  through: askThrough, pressure: askPatience, holds: askHolds, flowing: askFlowing, rank: askRank, stop: askStop,
+});
+let lastAsks = 0;
 let heldBy = new Int32Array(0);
 
 /**
  * Each car's cap from the junctions ahead (Infinity: free to go): every lane's front car near a junction asks, and
  * one that must yield to another is capped to stop at its line. Cars stopped at their line count their wait.
  */
-function rightOfWay(cars: Cars, net: RoadNet, dt: number): Float32Array {
+function rightOfWay(cars: Cars, net: RoadNet, dt: number, rng: Rng): Float32Array {
   const n = cars.count, c = cars.c;
-  if (yieldCap.length < n) {
+  // Room for two asks a car (one ahead of a junction, one driving through the last).
+  if (yieldCap.length < n || askCar.length < 2 * n) {
     yieldCap = new Float32Array(2 * n);
     heldBy = new Int32Array(2 * n);
     [askCar, askOrder] = [new Uint32Array(2 * n), new Uint32Array(2 * n)];
@@ -481,6 +504,7 @@ function rightOfWay(cars: Cars, net: RoadNet, dt: number): Float32Array {
     [askRank, askStop] = [new Float64Array(2 * n), new Float64Array(2 * n)];
     [askAllWay, askCommitted, askLane] = [new Uint8Array(2 * n), new Uint8Array(2 * n), new Uint8Array(2 * n)];
     [askTop, askBlocked, askFlowing] = [new Float64Array(2 * n), new Uint8Array(2 * n), new Uint8Array(2 * n)];
+    [askPatience, askHolds, askThrough, askHeld] = [new Float32Array(2 * n), new Uint8Array(2 * n), new Uint8Array(2 * n), new Uint8Array(2 * n)];
   }
   yieldCap.fill(Infinity, 0, n);
   heldBy.fill(HELD.free, 0, n);
@@ -489,13 +513,26 @@ function rightOfWay(cars: Cars, net: RoadNet, dt: number): Float32Array {
     if (left <= dt) flowing.delete(lane);
     else flowing.set(lane, left - dt);
   }
-  // Each lane's front car (the one furthest along) and back car (the one least far).
+  // A junction's holder keeps it while its road flows; FLOW s after its last car crossed, the hold lapses.
+  for (const [node, road] of holder) {
+    const left = (flowing.get(road) ?? 0) > 0 ? FLOW : holdLeft.get(node)! - dt;
+    if (left <= 0) {
+      holder.delete(node);
+      holdLeft.delete(node);
+    } else holdLeft.set(node, left);
+  }
+  // Each lane's front car (the one furthest along) and back car (the one least far); each road's stopped cars.
   front.clear();
   back.clear();
+  queued.clear();
   for (let i = 0; i < n; i++) {
     const k = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.lane[i]!), f = front.get(k), b = back.get(k);
     if (f === undefined || c.s[i]! > c.s[f]!) front.set(k, i);
     if (b === undefined || c.s[i]! < c.s[b]!) back.set(k, i);
+    if (c.speed[i]! < STOPPED) {
+      const road = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0);
+      queued.set(road, (queued.get(road) ?? 0) + 1);
+    }
   }
   let asks = 0;
   for (const i of front.values()) {
@@ -522,42 +559,91 @@ function rightOfWay(cars: Cars, net: RoadNet, dt: number): Float32Array {
     askAllWay[asks] = J[JUNCTION.top] === J[JUNCTION.bottom] ? 1 : 0;
     askStop[asks] = stop;
     // In the junction: on a road inside it, or unable to stop within OVERRUN past its line.
-    askCommitted[asks] = J[JUNCTION.inside] === 1 || v * v > 2 * BRAKING * 1.5 * (stop + OVERRUN) ? 1 : 0;
+    askCommitted[asks] = J[JUNCTION.inside] === 1 || v * v > 2 * HARD_BRAKING * (stop + OVERRUN) ? 1 : 0;
     // The lane it's taking full at its start (its last car close and slow): it may not go in.
     const last = back.get(laneKey(c.ncell[i]!, c.nedge[i]!, c.ndir[i]!, c.nlane[i]!));
     askBlocked[asks] = last !== undefined && last !== i && c.s[last]! < ROOM && c.speed[last]! < 2 ? 1 : 0;
-    askFlowing[asks] = (flowing.get(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.lane[i]!)) ?? 0) > 0 ? 1 : 0;
+    askFlowing[asks] = (flowing.get(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0)) ?? 0) > 0 ? 1 : 0;
     askOrder[asks] = asks;
+    askThrough[asks] = 0;
     if (stop < 2 && v < STOPPED) c.wait[i]! += dt;
     asks++;
   }
+  // Each road's pressure: the longest any of its lanes' front cars has waited, times its cars stopped (all lanes
+  // together: a long queue runs out of patience fast, one car slowly).
+  patience.clear();
+  for (let a = 0; a < asks; a++) {
+    const i = askCar[a]!, road = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0);
+    patience.set(road, Math.max(patience.get(road) ?? 0, c.wait[i]! * (queued.get(road) ?? 1)));
+  }
+  for (let a = 0; a < asks; a++) {
+    const i = askCar[a]!;
+    askPatience[a] = patience.get(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0))!;
+    askHolds[a] = holder.get(askNode[a]!) === laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0) ? 1 : 0;
+  }
+  // Cars driving through a junction now (just past it, on their new road): in it, everyone crossing their path yields.
+  for (let i = 0; i < n; i++) {
+    if (c.pcell[i] === NONE || c.s[i]! > THROUGH || c.held[i]) continue;
+    net.junction(c.pcell[i]!, c.pedge[i]!, c.pdir[i]!, J);
+    if (J[JUNCTION.roads]! < 3) continue;
+    net.junction(c.cell[i]!, c.edge[i]!, -c.dir[i]!, X);
+    askCar[asks] = i;
+    askNode[asks] = J[JUNCTION.id]!;
+    askBearing[asks] = J[JUNCTION.bearing]!;
+    askOut[asks] = X[JUNCTION.bearing]!;
+    askLane[asks] = c.lane[i]!;
+    askRank[asks] = J[JUNCTION.rank]!;
+    askCommitted[asks] = 1;
+    askThrough[asks] = 1;
+    askOrder[asks] = asks;
+    asks++;
+  }
+  lastAsks = asks;
   // By junction: who yields to whom.
   const order = askOrder.subarray(0, asks).sort((a, b) => askNode[a]! - askNode[b]!);
   for (let lo = 0; lo < asks;) {
     let hi = lo + 1;
     while (hi < asks && askNode[order[hi]!] === askNode[order[lo]!]) hi++;
-    let free = 0, first = -1;
+    // Who goes, in order of priority: each goes unless its path crosses one already going (a car that waits is never
+    // a reason to wait), so the first always goes, unless it has to stop first or its lane is full.
+    const group = order.subarray(lo, hi).sort(byPriority);
+    for (let k = 0; k < group.length; k++) {
+      const a = group[k]!;
+      let held = 0;
+      if (!askThrough[a] && !askCommitted[a]) {
+        for (let m = 0; m < k && !held; m++) {
+          const b = group[m]!;
+          // Going, and able to (in the junction already, or the car ahead of it lets it move): in the way.
+          const able = askThrough[b] || askCommitted[b] || limit[askCar[b]!]! > STOPPED;
+          if (!askHeld[b] && able && conflict(a, b)) [held, heldBy[askCar[a]!]] = [1, askCar[b]!];
+        }
+        // Where all ranks are the same, everyone stops at the line first; and nobody goes into a full lane.
+        if (!held && askAllWay[a] && c.wait[askCar[a]!] === 0) [held, heldBy[askCar[a]!]] = [1, HELD.allWay];
+        if (!held && askBlocked[a]) [held, heldBy[askCar[a]!]] = [1, HELD.blocked];
+      }
+      askHeld[a] = held;
+      if (!held) heldBy[askCar[a]!] = HELD.free;
+    }
     for (let k = lo; k < hi; k++) {
       const a = order[k]!;
-      let held = false;
-      for (let m = lo; m < hi && !held; m++) {
-        if (m !== k && conflict(a, order[m]!) && yields(a, order[m]!, c.wait)) [held, heldBy[askCar[a]!]] = [true, askCar[order[m]!]!];
-      }
-      // Where all ranks are the same, everyone stops at the line first; and nobody goes into a full lane.
-      if (!held && askAllWay[a] && !askCommitted[a] && c.wait[askCar[a]!] === 0) [held, heldBy[askCar[a]!]] = [true, HELD.allWay];
-      if (!held && askBlocked[a] && !askCommitted[a]) [held, heldBy[askCar[a]!]] = [true, HELD.blocked];
-      if (held) {
+      if (askThrough[a]) continue;
+      if (askHeld[a]) {
         yieldCap[askCar[a]!] = Math.sqrt(2 * BRAKING * Math.max(0, askStop[a]!));
-        if (first < 0 || askBearing[a]! < askBearing[first]!) first = a;
+        // Its way on backed up: after a moment at its line, another way (straight on, most likely), if there is one.
+        // Held at its line a while, whatever for (its way on backed up, a turn across a stream that keeps coming):
+        // another way, if its lane allows one.
+        const i = askCar[a]!, every = heldBy[i] === HELD.blocked ? REROUTE : REROUTE_ANY;
+        if (c.wait[i]! >= every && Math.floor(c.wait[i]! / every) > Math.floor((c.wait[i]! - dt) / every)) planNext(cars, net, i, rng, true);
       } else {
-        free++;
+        // Under pressure and going: its road takes the junction.
+        if (askPatience[a]! > PRESSURE) {
+          const i = askCar[a]!;
+          holder.set(askNode[a]!, laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0));
+          holdLeft.set(askNode[a]!, FLOW);
+        }
         // Giving way: able to stop at the line till it's there (then free, it goes).
         if (askRank[a]! < askTop[a]! && !askCommitted[a]) yieldCap[askCar[a]!] = Math.sqrt(2 * BRAKING * Math.max(0, askStop[a]!)) + GIVE_WAY;
       }
-    }
-    // Everyone yielding to someone (and stopped where they must): the smallest bearing goes.
-    if (free === 0 && first >= 0 && !askBlocked[first] && (!askAllWay[first] || c.wait[askCar[first]!]! > 0)) {
-      yieldCap[askCar[first]!] = Infinity;
     }
     lo = hi;
   }
