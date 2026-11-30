@@ -1,6 +1,6 @@
-// The game menu: the game pauses under it. Esc opens it (letting go of the
-// mouse, as browsers do: whenever the mouse is let go mid-game), M opens it
-// at its search. In it: Resume (taking the mouse back), Find (businesses
+// The game menu: the game pauses under it. M opens it, at its search,
+// letting go of the mouse; Esc only lets go of the mouse (as browsers do), and
+// in the menu closes it, leaving the mouse free (a click takes it back). In it: Resume (taking the mouse back), Find (businesses
 // near the player: pick one and the phone navigates there), Go to an address
 // (the place search), the job they're on (and dropping it), the controls, and the stats line. Keys typed in it stay
 // out of the game's own key handling (which listens on the window).
@@ -24,7 +24,8 @@ const CONTROLS: [mode: string, keys: [string, string][]][] = [
     ["W A S D", "move"], ["E or Space / Q or C", "up / down"], ["Shift", "fast"], ["Mouse", "look"], ["F", "on foot, on the ground below"],
     ["V", "drive from the ground below"],
   ]],
-  ["Anywhere", [["Esc", "this menu"], ["M", "find a place to go"], ["/", "go to an address"], ["G", "road graph"], ["`", "stats"]]],
+  ["Anywhere", [["Esc", "let go of the mouse (click to take it back)"], ["M", "this menu: find a place to go"], ["/", "go to an address"],
+    ["G", "road graph"], ["`", "stats"]]],
 ];
 
 export interface MenuHooks {
@@ -50,8 +51,6 @@ export class Menu {
   private results: HTMLOListElement;
   private canvas: HTMLCanvasElement;
   private hooks: MenuHooks;
-  private captured = false;  // had the mouse: letting it go means the menu
-  private quiet = false;     // letting go of the mouse on purpose (the place search)
   isOpen = false;
 
   constructor(canvas: HTMLCanvasElement, hooks: MenuHooks) {
@@ -111,20 +110,16 @@ export class Menu {
         hooks.go(found[0]);
         this.resume();
       }
-      if (e.code === "Escape" && this.isOpen) this.resume();
+      if (e.code === "Escape" && this.isOpen) this.close();
     });
 
-    // Opening: the mouse let go mid-game (Esc, as browsers do), or Esc / M while it's free.
-    document.addEventListener("pointerlockchange", () => {
-      const has = document.pointerLockElement === canvas;
-      if (!has && this.captured && !this.quiet) this.open();
-      this.captured = has;
-      this.quiet = false;
-    });
+    // Opening: M, mouse captured or not.
     addEventListener("keydown", (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
-      if (e.code === "Escape" && !this.isOpen) this.open();
-      if (e.code === "KeyM" && !this.isOpen) this.open(true);
+      if (e.code === "KeyM" && !this.isOpen) {
+        e.preventDefault();  // the search box takes focus now: the M itself isn't typed into it
+        this.open(true);
+      }
     });
   }
 
@@ -153,12 +148,9 @@ export class Menu {
     box.querySelector("p")!.textContent = text ?? "";
   }
 
-  /** Lets the mouse go without opening the menu (for the place search). */
+  /** Lets the mouse go (for the place search). */
   letGo(): void {
-    if (document.pointerLockElement === this.canvas) {
-      this.quiet = true;
-      document.exitPointerLock();
-    }
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
   /** Back to the game, taking the mouse again. */
