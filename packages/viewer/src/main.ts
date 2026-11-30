@@ -1239,7 +1239,7 @@ async function start(): Promise<void> {
   const contrails = emptyContrails();
   const contrailLayer = showPlanes ? createContrailLayer(gl) : undefined;
   const sunLayer = createSunLayer(gl);
-  const skyLayer = createSkyLayer(gl);
+  const skyLayer = createSkyLayer(gl, [GROUND[3 * 3]!, GROUND[3 * 3 + 1]!, GROUND[3 * 3 + 2]!]);  // grass: KINDS' 4th
   // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
   const weather = fixedSun ? undefined : new Weather();
   air.onUpdate = () => wake();
@@ -1349,7 +1349,7 @@ async function start(): Promise<void> {
     // Each cell's frame → the view frame, computed in f64, then cast (decision 20).
     // Frustum culling: a cell's frame origin lands at the model matrix's translation.
     const vf = viewFrame(camera);
-    skyLayer.drawSky(f, vf, sun, clouds);
+    skyLayer.drawSky(f, vf, sun, clouds, ground);
     const planes = frustumPlanes(f.view);
     refreshCells(planes, vf);
     visible.length = 0;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildBuildings, buildingMesh, buildPois, businessSigns, enuFrame, enuProjection, enuUnprojection, poisFromArrow, poisToArrow,
-  charityWeight, DOOR, furnish, interiorMesh, layoutFor, placeVagrants, PROP, PROP_SIZE, PROPS, SHOPFRONT, shopUnits, SIGN,
+  charityWeight, DOOR, SINK, furnish, interiorMesh, layoutFor, placeVagrants, PROP, PROP_SIZE, PROPS, SHOPFRONT, shopUnits, SIGN,
   UNIT, unitAt, VAGRANTS, wallGrid, buildRoadGraph, streetTop, floorHeight, type Furniture, type BuildingInput, type PoiInput,
 } from "../src/index.ts";
 
@@ -73,12 +73,13 @@ describe("businesses", () => {
     const { signs, doors } = businessSigns(buildings, p);
     expect(doors.count).toBe(1);
     expect([doors.building[0], doors.x[0], doors.y[0], doors.ux[0], doors.uy[0]]).toEqual([0, signs[0]!.x, 0, 1, 0]);
-    // The south wall's area facing out (−y), and the reveal's faces (into the opening ±x, the lintel down).
+    // The south wall's area facing out (−y), and the reveal's faces (into the opening ±x, the lintel down); the walls
+    // go on SINK m into the ground.
     const m = buildingMesh(buildings, undefined, doors);
     const facing = (n: [number, number, number]) => areaFacing(m, n, (x) => x < 50);
-    expect(facing([0, -1, 0])).toBeCloseTo(30 * 8 - DOOR.width * DOOR.height, 4);
-    expect(facing([1, 0, 0]) - 20 * 8).toBeCloseTo(DOOR.reveal * DOOR.height, 4);  // the east wall, and a jamb
-    expect(facing([-1, 0, 0]) - 20 * 8).toBeCloseTo(DOOR.reveal * DOOR.height, 4);
+    expect(facing([0, -1, 0])).toBeCloseTo(30 * (8 + SINK) - DOOR.width * DOOR.height, 4);
+    expect(facing([1, 0, 0]) - 20 * (8 + SINK)).toBeCloseTo(DOOR.reveal * DOOR.height, 4);  // the east wall, and a jamb
+    expect(facing([-1, 0, 0]) - 20 * (8 + SINK)).toBeCloseTo(DOOR.reveal * DOOR.height, 4);
     expect(facing([0, 0, -1])).toBeCloseTo(DOOR.reveal * DOOR.width, 4);
   });
 

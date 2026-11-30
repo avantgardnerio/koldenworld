@@ -1,5 +1,7 @@
 // The sky, full screen, in two passes. First, before anything else: a gradient from the horizon's color (the color
-// fog fades to) to a deeper blue overhead, warmer toward the sun. Then, after the scene: the cumulus layer
+// fog fades to) to a deeper blue overhead, warmer toward the sun; below the horizon, grass, lit as the ground is and
+// fogged by how far off the ray meets the Earth (at the height of the ground under the camera), so a gap anywhere in
+// what's drawn (a crack at a wall's foot, a seam between tiles, ground not loaded yet) shows ground, not sky. Then, after the scene: the cumulus layer
 // (weather.ts), where each pixel's ray meets the layer's height (the Earth's curve counted), with that point's depth,
 // so terrain and buildings in front hide it and, from above, it hides the ground. Bases grey where thick, a bright
 // rim toward the sun; tops white; faded into the horizon far off. Blended, without writing depth. Holds GPU handles
@@ -31,6 +33,9 @@ uniform vec3 u_sun;      // toward the sun, view frame
 uniform vec3 u_origin;   // the view frame's origin, ECEF
 uniform mat3 u_axes;     // its east, north, up
 uniform bool u_clouds;   // the cloud pass (else the gradient)
+uniform float u_ground;  // the ground under the camera, m above the ellipsoid
+uniform vec3 u_grass;    // its color (the ground's grass)
+uniform vec2 u_fog;      // start, end (m), as the scene's
 ${CLOUD_GLSL}
 in vec2 v_ndc;
 out vec4 color;
@@ -42,6 +47,14 @@ void main() {
   vec3 sun = length(u_sun) > 0.0 ? normalize(u_sun) : vec3(0.0, 0.0, 1.0);
   float toSun = max(dot(dir, sun), 0.0);
   if (!u_clouds) {
+    // The ground: where the ray meets the Earth at the ground's height (as the clouds' layer below), if it does.
+    float ga = (1.0 - dir.z * dir.z) / (2.0 * R), gc = u_eye.z - u_ground, gd = dir.z * dir.z - 4.0 * ga * gc;
+    if (gc > 0.0 && dir.z < 0.0 && gd >= 0.0) {
+      float t = 2.0 * gc / (-dir.z + sqrt(gd));
+      vec3 lit = u_grass * (0.63 + 0.45 * max(u_sun.z, 0.0));  // solid-layer's light, facing up
+      color = vec4(mix(lit, u_sky, smoothstep(u_fog.x, u_fog.y, t)), 1.0);
+      return;
+    }
     vec3 c = mix(u_sky, ZENITH, smoothstep(0.0, 0.7, dir.z));
     color = vec4(c + vec3(1.0, 0.94, 0.78) * 0.16 * pow(toSun, 6.0), 1.0);
     return;
@@ -75,13 +88,14 @@ void main() {
 }`;
 
 export interface SkyLayer {
-  /** The gradient: first, over the cleared screen. */
-  drawSky(f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds): void;
+  /** The gradient, and grass below the horizon (the ground under the camera `ground` m up): first, over the cleared screen. */
+  drawSky(f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds, ground: number): void;
   /** The cloud layer: after the scene, before what's blended over everything. */
   drawClouds(f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds): void;
 }
 
-export function createSkyLayer(gl: WebGL2RenderingContext): SkyLayer {
+/** grass: the ground's grass color (rgb, 0..1). */
+export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [number, number, number]): SkyLayer {
   const p = gl.createProgram()!;
   for (const [type, src] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
     const s = gl.createShader(type)!;
@@ -95,9 +109,10 @@ export function createSkyLayer(gl: WebGL2RenderingContext): SkyLayer {
   const u = (name: string) => gl.getUniformLocation(p, name);
   const uView = u("u_view"), uUnview = u("u_unview"), uEye = u("u_eye"), uSky = u("u_sky"), uSun = u("u_sun");
   const uOrigin = u("u_origin"), uAxes = u("u_axes"), uClouds = u("u_clouds");
+  const uGround = u("u_ground"), uGrass = u("u_grass"), uFog = u("u_fog");
   const unview = new Float32Array(16), axes = new Float32Array(9);
 
-  const draw = (f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds, pass: boolean) => {
+  const draw = (f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds, pass: boolean, ground = 0) => {
     gl.useProgram(p);
     invert(f.view, unview);
     gl.uniformMatrix4fv(uView, false, f.view);
@@ -109,16 +124,19 @@ export function createSkyLayer(gl: WebGL2RenderingContext): SkyLayer {
     axes.set([...vf.east, ...vf.north, ...vf.up]);
     gl.uniformMatrix3fv(uAxes, false, axes);
     gl.uniform1i(uClouds, pass ? 1 : 0);
+    gl.uniform1f(uGround, ground);
+    gl.uniform3f(uGrass, grass[0], grass[1], grass[2]);
+    gl.uniform2f(uFog, f.fog[0], f.fog[1]);
     setCloudUniforms(gl, p, clouds);
     gl.bindVertexArray(null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
   return {
-    drawSky(f, vf, sun, clouds) {
+    drawSky(f, vf, sun, clouds, ground) {
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
-      draw(f, vf, sun, clouds, false);
+      draw(f, vf, sun, clouds, false, ground);
       gl.depthMask(true);
       gl.enable(gl.DEPTH_TEST);
     },

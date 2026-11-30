@@ -90,6 +90,9 @@ export const BUILDING_MATERIALS = BUILDING_GROUPS.length * 2;
 export const CREASE = (30 * Math.PI) / 180;
 /** The bottom of a wall this high, m, darkens toward the ground. */
 export const AO_BAND = 5;
+/** Walls standing on the ground go on this far below its lowest point under them (m; as cellgen's massing does), so
+ * no crack shows where the ground between their corners dips lower. */
+export const SINK = 1;
 
 /** A stable 0..255 value per OSM id, for color variation. */
 export function idShade(osmId: number): number {
@@ -190,6 +193,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     // Heights are above the ground; base is the ground's lowest point under the building, so on a
     // slope the uphill walls run into the ground rather than the building floating.
     const top = b.base[i]! + b.height[i]!, bottom = b.base[i]! + b.minHeight[i]!, lvl = level?.[i] ?? bottom;
+    const foot = b.minHeight[i]! > 0 ? bottom : bottom - SINK;  // where the walls start
     const wallMat = groups[b.kind[i]!]! * 2, roofMat = wallMat + 1;
     const sh = idShade(b.osmId[i]!);
     const r0 = b.ringStart[i]!, r1 = b.ringStart[i + 1]!;
@@ -305,17 +309,17 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
           if (stepped) {
             const mid = o === 0 ? from : o === m ? to : (from + to) / 2;
             at.start = sill(Math.max(0, o - 1)) - lvl;
-            if (mid > from) column(from, mid, bottom);
+            if (mid > from) column(from, mid, foot);
             at.start = sill(Math.min(m - 1, o)) - lvl;
-            if (to > mid) column(mid, to, bottom);
+            if (to > mid) column(mid, to, foot);
           } else {
             at.start = plain;
-            if (to > from || o === m) column(from, to, bottom);
+            if (to > from || o === m) column(from, to, foot);
           }
           if (o === m) break;
           const [d0, d1, s] = [openings[3 * o]!, openings[3 * o + 1]!, sill(o)];
           if (stepped) at.start = s - lvl;
-          if (s > bottom) column(d0, d1, bottom, s);
+          if (s > foot) column(d0, d1, foot, s);
           column(d0, d1, s + DOOR.height);
           reveal(d0, d1, s);
           from = d1;

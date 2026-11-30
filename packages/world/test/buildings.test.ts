@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AO_BAND, buildBuildings, buildingMesh, buildingsFromArrow, buildingsToArrow, idShade, signedArea2, WINDOW_STYLES,
+  AO_BAND, buildBuildings, buildingMesh, buildingsFromArrow, buildingsToArrow, idShade, signedArea2, SINK, WINDOW_STYLES,
   type BuildingInput, type BuildingMesh,
   enuFrame, enuProjection, enuUnprojection,
 } from "../src/index.ts";
@@ -146,7 +146,7 @@ describe("buildingMesh", () => {
     for (let v = 0; v < m.material.length; v++) {
       const z = m.positions[3 * v + 2]!, occluded = m.normals[4 * v + 3]!;
       const roof = m.normals[4 * v + 2] !== 0;
-      expect(occluded).toBe(!roof && z === 0 ? 127 : 0);
+      expect(occluded).toBe(!roof && z === -SINK ? 127 : 0);  // the walls' foot, SINK m into the ground
     }
   });
 
@@ -167,9 +167,9 @@ describe("buildingMesh", () => {
   it("measures each wall's façade from its first whole bay, centered", () => {
     const m = buildingMesh(buildBuildings([building(1, [[square(0, 0, 3)]])], origin));
     const len = 3 * M, bay = WINDOW_STYLES.residential!.bay, bays = Math.floor(len / bay);
-    const first = 4 * 0;  // the first wall's first vertex: its start, at the base
+    const first = 4 * 0;  // the first wall's first vertex: its start, at its foot SINK m into the ground
     expect(m.facade[first]).toBeCloseTo(-(len - bays * bay) / 2, 4);
-    expect(m.facade[first + 1]).toBe(0);
+    expect(m.facade[first + 1]).toBe(-SINK);
     expect(m.facade[first + 2]).toBeCloseTo(bays * bay, 4);
     expect(m.facade[first + 3]).toBe(10);
   });

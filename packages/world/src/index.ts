@@ -31,7 +31,7 @@ export {
 } from "./buildings.ts";
 export { buildingsFromArrow, buildingsToArrow } from "./buildings-arrow.ts";
 export {
-  AO_BAND, BUILDING_MATERIALS, buildingMesh, CREASE, floorHeight, idShade, ROOF_PAINTS, SHOPFRONT, streetTop, WALL_PAINTS,
+  AO_BAND, BUILDING_MATERIALS, buildingMesh, SINK, CREASE, floorHeight, idShade, ROOF_PAINTS, SHOPFRONT, streetTop, WALL_PAINTS,
   WINDOW_STYLES, type BuildingMesh,
   type WindowStyle,
 } from "./building-mesh.ts";

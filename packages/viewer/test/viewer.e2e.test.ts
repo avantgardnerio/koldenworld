@@ -111,8 +111,9 @@ afterAll(async () => {
 describe("viewer", () => {
   it("loads the fixture cell, and the cells around it as bare ground", async () => {
     const s = await viewer.status();
-    expect(s).toMatchObject({ state: "ready", nodes: 5, edges: 4, buildings: 2, buildingTriangles: 2 * (4 * 4 + 2 + 14), graphOverlay: false });
-    // Walls: dark band and above; each a front door, its wall split around it (+8) and its opening lined (+6).
+    expect(s).toMatchObject({ state: "ready", nodes: 5, edges: 4, buildings: 2, buildingTriangles: 2 * (4 * 4 + 2 + 16), graphOverlay: false });
+    // Walls: dark band and above; each a front door, its wall split around it (+8), wall under it down to the walls'
+    // foot below the ground (+2), and its opening lined (+6).
     expect(s.cells.ready).toBeGreaterThan(1);
     expect(s.cells.coarse).toBeGreaterThan(0);
     expect(s.cells).toMatchObject({ missing: s.cells.ready - s.cells.coarse - 1, failed: 0, loading: 0, queued: 0 });
