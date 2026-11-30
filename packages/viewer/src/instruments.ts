@@ -1,13 +1,13 @@
 // Instruments: overlays drawn on a 2D canvas over the view, like a car's
-// dashboard or an aircraft's head-up display.
+// dashboard: small round gauges at the bottom, the view left clear.
 //
-// - Flying: a heading tape across the top (compass, degrees clockwise from
-//   north), a pitch ladder (10° rungs, true to the view's field of view) with
-//   the boresight in the middle, a speed tape on the left (ground speed, m/s)
-//   and an altitude tape on the right (m above the ellipsoid), with the
-//   height above the ground (RA), the ground's height, the climb rate, and the
-//   position under it. The tapes' scale follows the value (a speed of 8 m/s
-//   and of 8,000 m/s both read).
+// - Flying: a row of gauges, a light aircraft's panel: ground speed (m/s, a
+//   needle on a log dial from 1 to 10,000, the value in it), attitude (sky and
+//   ground split by the horizon, moved by the pitch), heading (a compass rose
+//   turning under a fixed pointer, the bearing in it), height above the
+//   ground (a log dial; the altitude above the ellipsoid and the ground's
+//   height in it), and the climb rate (a needle up or down, log, to 1,000
+//   m/s); the position under them.
 // - Driving: a speedometer (km/h; R in reverse) with the heading above it,
 //   and the wheel (left–right) and pedal (throttle up, brake down) beside it.
 // - On foot: the inventory along the bottom (what's in hand outlined, a gun's
@@ -140,76 +140,107 @@ export class Instruments {
   // --- flying ------------------------------------------------------------------------
 
   private hud(w: number, h: number, d: FlightData): void {
-    const cx = w / 2, cy = h / 2;
-    this.ladder(cx, cy, h, d.pitch);
-    this.headingTape(cx, 40, Math.min(480, w * 0.5), d.bearing);
-    const tapeH = Math.min(320, h * 0.45);
-    const sx = Math.max(70, cx - Math.min(360, w * 0.32)), ax = Math.min(w - 70, cx + Math.min(360, w * 0.32));
-    this.tape(sx, cy, tapeH, d.speed, "left", "GS m/s");
-    this.tape(ax, cy, tapeH, d.altitude, "right", "ALT m");
-    // Under the altitude tape: radio altitude, the ground, the climb rate; under that, where.
-    const y = cy + tapeH / 2 + 22;
-    this.text(`RA ${fmt(d.agl)}`, ax, y, 13, "center");
-    this.text(`GND ${fmt(d.ground)}`, ax, y + 18, 12, "center");
-    this.text(`VS ${d.climb >= 0 ? "▲" : "▼"} ${Math.abs(d.climb).toFixed(Math.abs(d.climb) < 10 ? 1 : 0)}`, ax, y + 36, 12, "center");
+    const r = Math.min(46, h * 0.07, (w - 40) / 12), gap = r * 2 + 18, cy = h - r - 40;
+    const x = (k: number) => w / 2 + (k - 2) * gap;
+    // Ground speed: 1 to 10,000 m/s, a decade every 67.5°.
+    this.gauge(x(0), cy, r, logDial(d.speed, 4), ["1", "10", "100", "1k", "10k"], "GS m/s", fmt(d.speed));
+    this.attitude(x(1), cy, r, d.pitch);
+    this.compass(x(2), cy, r, d.bearing);
+    // Above the ground: 1 to 100,000 m.
+    this.gauge(x(3), cy, r, logDial(d.agl, 5), ["1", "10", "100", "1k", "10k", "100k"], "AGL m", fmt(d.agl),
+      [`ALT ${fmt(d.altitude)}`, `GND ${fmt(d.ground)}`]);
+    this.climb(x(4), cy, r, d.climb);
     const lat = `${Math.abs(d.lat).toFixed(5)}°${d.lat >= 0 ? "N" : "S"}`, lon = `${Math.abs(d.lon).toFixed(5)}°${d.lon >= 0 ? "E" : "W"}`;
-    this.text(`${lat}  ${lon}`, cx, h - 44, 12, "center");
+    this.text(`${lat}  ${lon}`, w / 2, h - 14, 11, "center", "rgb(244 251 255 / 0.75)");
   }
 
-  /** The horizon and a rung every 10° of pitch, placed as the view projects them; the boresight at the center. */
-  private ladder(cx: number, cy: number, h: number, pitch: number): void {
-    const f = h / 2 / Math.tan(FOV_Y / 2);  // px per unit of tan(angle) off the view's axis
+  /** A gauge's face: a dark disc and its rim. */
+  private face(cx: number, cy: number, r: number): void {
     const ctx = this.ctx;
-    for (let deg = -90; deg <= 90; deg += 10) {
-      const off = deg * (Math.PI / 180) - pitch;
-      if (Math.abs(off) > FOV_Y / 2) continue;
-      const y = cy - f * Math.tan(off);
-      const half = deg === 0 ? 150 : 60, gap = deg === 0 ? 40 : 24;
-      ctx.setLineDash(deg < 0 ? [6, 5] : []);
-      for (const s of [-1, 1]) {
-        // A rung: from the gap out, with a tick toward the horizon at its outer end.
-        const tick = deg === 0 ? 0 : deg > 0 ? 7 : -7;
-        this.stroke([[cx + s * gap, y], [cx + s * half, y], [cx + s * half, y + tick]], deg === 0 ? 2 : 1.5);
-      }
-      ctx.setLineDash([]);
-      if (deg !== 0) for (const s of [-1, 1]) this.text(String(Math.abs(deg)), cx + s * (half + 16), y + 4, 11, "center");
-    }
-    // The boresight: where the view points.
-    this.stroke([[cx - 22, cy], [cx - 9, cy], [cx - 4, cy + 6], [cx, cy], [cx + 4, cy + 6], [cx + 9, cy], [cx + 22, cy]], 2, ACCENT);
+    ctx.fillStyle = "rgb(10 20 30 / 0.5)";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 6, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = "rgb(244 251 255 / 0.35)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
-  /** Degrees on a strip `width` wide centered on the bearing, 4 px per degree, with the bearing boxed under a caret. */
-  private headingTape(cx: number, y: number, width: number, bearing: number): void {
-    const ppd = 4, half = width / 2 / ppd;
-    this.stroke([[cx - width / 2, y], [cx + width / 2, y]], 1);
-    for (let deg = Math.ceil((bearing - half) / 5) * 5; deg <= bearing + half; deg += 5) {
-      const x = cx + (deg - bearing) * ppd, b = ((deg % 360) + 360) % 360;
-      const major = b % 10 === 0;
-      this.stroke([[x, y], [x, y - (major ? 9 : 5)]], 1.5);
-      if (b % 45 === 0) this.text(COMPASS[b / 45]!, x, y - 14, 13, "center", b === 0 ? ACCENT : INK);
-      else if (b % 30 === 0) this.text(String(b / 10).padStart(2, "0"), x, y - 14, 11, "center");
+  /**
+   * A dial over 270° (from lower left, clockwise through the top): its labels evenly along it, the needle at `t`
+   * (0..1 of the sweep), the reading and its unit in it, and lines under it.
+   */
+  private gauge(cx: number, cy: number, r: number, t: number, labels: string[], unit: string, reading: string, under: string[] = []): void {
+    this.face(cx, cy, r);
+    const angle = (f: number) => ((225 - 270 * Math.min(1, Math.max(0, f))) * Math.PI) / 180;
+    const at = (a: number, rr: number): [number, number] => [cx + rr * Math.cos(a), cy - rr * Math.sin(a)];
+    const n = labels.length - 1;
+    for (let k = 0; k <= 4 * n; k++) {
+      const a = angle(k / (4 * n)), major = k % 4 === 0;
+      this.stroke([at(a, r), at(a, r - (major ? 8 : 4))], major ? 1.5 : 1);
+      if (major) this.text(labels[k / 4]!, ...at(a, r - 17), 9, "center", INK, 3);
     }
-    const shown = Math.round(((bearing % 360) + 360) % 360) % 360;
-    this.stroke([[cx - 6, y + 9], [cx, y + 2], [cx + 6, y + 9]], 2, ACCENT);
-    this.box(cx, y + 24, 46, 20);
-    this.text(`${String(shown).padStart(3, "0")}°`, cx, y + 29, 14, "center");
+    this.stroke([at(angle(t), -6), at(angle(t), r - 4)], 2.5, ACCENT);
+    this.text(reading, cx, cy + r * 0.5, 13, "center");
+    this.text(unit, cx, cy + r * 0.5 + 11, 8, "center", "rgb(244 251 255 / 0.7)");
+    under.forEach((line, k) => this.text(line, cx, cy + r + 18 + 12 * k, 10, "center", "rgb(244 251 255 / 0.8)"));
   }
 
-  /** A vertical tape `height` tall at x, ticks at a nice step for the value's size, the value boxed at the middle. */
-  private tape(x: number, cy: number, height: number, value: number, side: "left" | "right", label: string): void {
-    const step = niceStep(Math.max(10, Math.abs(value)) / 4), ppu = height / (8 * step);
-    const dir = side === "left" ? -1 : 1;  // ticks point toward the center of the screen, labels away from it
-    this.stroke([[x, cy - height / 2], [x, cy + height / 2]], 1);
-    for (let v = Math.ceil((value - 4 * step) / step) * step; v <= value + 4 * step; v += step) {
-      const y = cy - (v - value) * ppu;
-      this.stroke([[x, y], [x - dir * 10, y]], 1.5);
-      const half = y - (step / 2) * ppu;
-      if (half > cy - height / 2) this.stroke([[x, half], [x - dir * 5, half]], 1);
-      if (Math.abs(y - cy) > 14) this.text(fmt(v), x + dir * 8, y + 4, 11, side === "left" ? "right" : "left");
+  /** The attitude: sky over ground in the disc, the horizon moved down by the pitch (90° to the rim), a fixed aircraft. */
+  private attitude(cx: number, cy: number, r: number, pitch: number): void {
+    const ctx = this.ctx;
+    this.face(cx, cy, r);
+    const y = cy + (pitch / (Math.PI / 2)) * r;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.clip();
+    ctx.fillStyle = "rgb(70 130 200 / 0.7)";
+    ctx.fillRect(cx - r, cy - r, 2 * r, Math.max(0, y - (cy - r)));
+    ctx.fillStyle = "rgb(120 90 55 / 0.75)";
+    ctx.fillRect(cx - r, y, 2 * r, Math.max(0, cy + r - y));
+    // Rungs every 10°, short ones every 5°.
+    for (let deg = -80; deg <= 80; deg += 5) {
+      if (deg === 0) continue;
+      const ry = y - (deg / 90) * r, half = deg % 10 === 0 ? r * 0.3 : r * 0.15;
+      if (Math.abs(ry - cy) < r - 4) this.stroke([[cx - half, ry], [cx + half, ry]], 1, "rgb(244 251 255 / 0.8)");
     }
-    this.box(x + dir * 30, cy, 64, 24);
-    this.text(fmt(value), x + dir * 30, cy + 5, 15, "center");
-    this.text(label, x, cy - height / 2 - 10, 11, "center");
+    this.stroke([[cx - r, y], [cx + r, y]], 1.5);
+    ctx.restore();
+    this.stroke([[cx - r * 0.55, cy], [cx - r * 0.18, cy], [cx, cy + r * 0.12], [cx + r * 0.18, cy], [cx + r * 0.55, cy]], 2.5, ACCENT);
+    this.text(`${Math.round((pitch * 180) / Math.PI)}°`, cx, cy + r + 18, 10, "center", "rgb(244 251 255 / 0.8)");
+  }
+
+  /** The heading: a compass rose turned so the bearing is up, under a fixed pointer; the bearing in the middle. */
+  private compass(cx: number, cy: number, r: number, bearing: number): void {
+    this.face(cx, cy, r);
+    const at = (deg: number, rr: number): [number, number] => {
+      const a = ((deg - bearing) * Math.PI) / 180;
+      return [cx + rr * Math.sin(a), cy - rr * Math.cos(a)];
+    };
+    for (let deg = 0; deg < 360; deg += 10) {
+      const major = deg % 30 === 0;
+      this.stroke([at(deg, r), at(deg, r - (major ? 7 : 4))], major ? 1.5 : 1);
+      if (deg % 45 === 0) this.text(COMPASS[deg / 45]!, ...at(deg, r - 16), deg % 90 === 0 ? 11 : 9, "center", deg === 0 ? ACCENT : INK, 4);
+    }
+    this.stroke([[cx - 6, cy - r - 3], [cx, cy - r + 6], [cx + 6, cy - r - 3]], 2, ACCENT);
+    const b = ((Math.round(bearing) % 360) + 360) % 360;
+    this.text(`${String(b).padStart(3, "0")}°`, cx, cy + 5, 13, "center");
+  }
+
+  /** The climb rate: a needle from 9 o'clock, up for climbing, down for sinking, log to 1,000 m/s either way (at ±135°). */
+  private climb(cx: number, cy: number, r: number, climb: number): void {
+    this.face(cx, cy, r);
+    const angle = (v: number) => Math.PI - Math.sign(v) * logDial(Math.abs(v), 3) * (Math.PI * 0.75);
+    const at = (a: number, rr: number): [number, number] => [cx + rr * Math.cos(a), cy - rr * Math.sin(a)];
+    for (const [v, label] of [[0, "0"], [10, "10"], [100, "100"], [1000, "1k"], [-10, "10"], [-100, "100"], [-1000, "1k"]] as const) {
+      const a = angle(v);
+      this.stroke([at(a, r), at(a, r - 8)], 1.5);
+      this.text(label, ...at(a, r - 17), 9, "center", INK, 3);
+    }
+    this.stroke([at(angle(climb), -6), at(angle(climb), r - 4)], 2.5, climb < -0.05 ? BRAKE : ACCENT);
+    this.text(`${climb >= 0 ? "▲" : "▼"} ${Math.abs(climb).toFixed(Math.abs(climb) < 10 ? 1 : 0)}`, cx + r * 0.25, cy + r * 0.5, 12, "center");
+    this.text("VS m/s", cx + r * 0.25, cy + r * 0.5 + 11, 8, "center", "rgb(244 251 255 / 0.7)");
   }
 
   // --- driving -----------------------------------------------------------------------
@@ -333,10 +364,10 @@ export class Instruments {
   }
 }
 
-/** 1, 2 or 5 times a power of ten, at least x. */
-export function niceStep(x: number): number {
-  const p = 10 ** Math.floor(Math.log10(x)), m = x / p;
-  return p * (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10);
+/** Where `v` falls on a log dial marked 1, 10, … 10^decades evenly, 0..1 (1 and under at the start). */
+export function logDial(v: number, decades: number): number {
+  const a = Math.abs(v);
+  return a <= 1 ? 0 : Math.min(1, Math.log10(a) / decades);
 }
 
 /** A reading: whole meters, thousands grouped by a thin space. */
