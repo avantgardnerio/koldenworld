@@ -16,18 +16,32 @@
 //   the path, facing from a point half a wheelbase behind to one half a
 //   wheelbase ahead, so it turns smoothly through bends and junctions alike.
 //   Path points on different cells' roads meet in the view frame.
+// - Right of way: junction() tells the sim what's at the end of a road (the
+//   OSM node, the road's bearing out of it, its rank by class and lanes, the
+//   stop line where the turn curves start, the ranks there), and the sim
+//   settles who goes (stepTraffic).
 // - Cars notice the player's car (yieldTo): one with it ahead in its path
 //   slows to stop short of it, and the cars near it are handed back as
 //   rectangles for its collisions.
 
-import { BRAKING, CAR_LENGTH, createCars, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet } from "@game/sim";
 import {
-  BROKEN, brokenModel, CAR_MODEL_COUNT, edgeLanes, isPolice, junctionReach, laneGeometry, lanePoint, turnPoint,
+  BRAKING, CAR_LENGTH, createCars, GAP, JUNCTION, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet,
+} from "@game/sim";
+import {
+  BROKEN, brokenModel, CAR_MODEL_COUNT, edgeHalfWidth, edgeLanes, isPolice, junctionReach, laneGeometry, lanePoint, ROAD_CLASSES, turnPoint,
   type LaneGeometry, type RoadGraph, type VehiclePlacements,
 } from "@game/world";
 import type { CarInstances } from "./car-layer.ts";
 
 const STEP = 1 / 30;     // s
+/** Nodes of three or more roads this close (m) are one junction. */
+const CLUSTER = 25;
+/** A stop line at most this far (m) before its junction, however shallow the roads meet. */
+const STOP_MAX = 40;
+/** The safety net's grid: buckets this many meters square. */
+const SAFETY_BUCKET = 10;
+/** And how much wider (m) than two cars side by side counts as in the way. */
+const SAFETY_MARGIN = 0.2;
 const MAX_STEPS = 6;     // per frame: a stalled tab doesn't try to catch up
 const HALF_WHEELBASE = 1.35;  // m
 /**
@@ -51,6 +65,7 @@ export interface TrafficCell {
   model: Float32Array;     // the cell's live cell → view transform (owned by the renderer)
   populated: boolean;
   visible: boolean;        // set by the renderer each frame
+  cluster: Float64Array;   // per node: its junction's id (nodes of three or more roads within CLUSTER m are one)
 }
 
 export class TrafficView implements RoadNet {
@@ -78,7 +93,7 @@ export class TrafficView implements RoadNet {
     const lanes = laneGeometry(graph);
     const lengths = new Float32Array(graph.edges.count);
     for (let e = 0; e < graph.edges.count; e++) lengths[e] = lanes.cum[graph.edges.pointStart[e + 1]! - 1]!;
-    const tc: TrafficCell = { slot, graph, lanes, lengths, placements, model, populated: false, visible: false };
+    const tc: TrafficCell = { slot, graph, lanes, lengths, placements, model, populated: false, visible: false, cluster: clusters(graph) };
     this.slots[slot] = tc;
     for (let n = 0; n < graph.nodes.count; n++) {
       const id = graph.nodes.osmId[n]!;
@@ -123,6 +138,49 @@ export class TrafficView implements RoadNet {
 
   lanes(cell: number, edge: number, dir: number): number {
     return edgeLanes(this.slots[cell]!.graph, edge, dir);
+  }
+
+  /**
+   * The junction at the end of (cell, edge) in dir: its OSM node; the road's bearing out of it (its first segment from
+   * the node, in its cell's frame: east x, north y); its rank (road class, then lanes); its stop line (where the turn
+   * curves start and a meter more, or where its lanes part from another road's meeting it at a shallow angle, their
+   * half widths over the sine of the angle, at most STOP_MAX); the highest and lowest rank of the roads there, and how
+   * many, in every loaded cell.
+   */
+  junction(cell: number, edge: number, dir: number, out: Float64Array): void {
+    const tc = this.slots[cell]!, g = tc.graph, atTo = dir > 0, node = atTo ? g.edges.to[edge]! : g.edges.from[edge]!;
+    const p0 = g.edges.pointStart[edge]!, p1 = g.edges.pointStart[edge + 1]! - 1;
+    const [a, b] = atTo ? [p1, p1 - 1] : [p0, p0 + 1];
+    const dx = g.points[2 * b]! - g.points[2 * a]!, dy = g.points[2 * b + 1]! - g.points[2 * a + 1]!;
+    out[JUNCTION.id] = tc.cluster[node]!;
+    // Inside the junction: both its ends in one.
+    const other = atTo ? g.edges.from[edge]! : g.edges.to[edge]!;
+    out[JUNCTION.inside] = tc.cluster[other] === tc.cluster[node] && other !== node ? 1 : 0;
+    out[JUNCTION.bearing] = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+    out[JUNCTION.rank] = rank(g, edge);
+    const bearing = out[JUNCTION.bearing]!, hw = edgeHalfWidth(g, edge);
+    let stop = junctionReach(tc.lanes, edge, dir, "exit") + 1;
+    let [top, bottom, roads] = [-Infinity, Infinity, 0];
+    const here = this.nodes.get(g.nodes.osmId[node]!) ?? [];
+    for (let k = 0; k < here.length; k += 2) {
+      const h = this.slots[here[k]!]?.graph, n = here[k + 1]!;
+      if (!h) continue;
+      for (let j = h.nodes.edgeStart[n]!; j < h.nodes.edgeStart[n + 1]!; j++) {
+        const e = h.nodes.edgeList[j]!, r = rank(h, e);
+        [top, bottom, roads] = [Math.max(top, r), Math.min(bottom, r), roads + 1];
+        if (h === g && e === edge) continue;
+        // Another road's bearing out of the node: how far its lanes run alongside this one's.
+        const q0 = h.edges.pointStart[e]!, q1 = h.edges.pointStart[e + 1]! - 1, atEnd = h.edges.to[e] === n;
+        const [ea, eb] = atEnd ? [q1, q1 - 1] : [q0, q0 + 1];
+        const other = Math.atan2(h.points[2 * eb]! - h.points[2 * ea]!, h.points[2 * eb + 1]! - h.points[2 * ea + 1]!) * 180 / Math.PI;
+        const apart = Math.abs(((bearing - other) % 360 + 540) % 360 - 180) * Math.PI / 180;
+        if (apart < Math.PI / 2) stop = Math.max(stop, Math.min(STOP_MAX, (hw + edgeHalfWidth(h, e)) / Math.max(Math.sin(apart), 1e-3)));
+      }
+    }
+    out[JUNCTION.top] = top;
+    out[JUNCTION.bottom] = bottom;
+    out[JUNCTION.roads] = roads;
+    out[JUNCTION.stop] = Math.min(stop, tc.lengths[edge]! - 1);
   }
 
   exits(cell: number, edge: number, dir: number, out: number[]): void {
@@ -181,6 +239,7 @@ export class TrafficView implements RoadNet {
     const { cap, cell, held } = this.cars.c;
     cap.fill(Infinity, 0, this.cars.count);
     for (let i = 0; i < this.cars.count; i++) if (held[i]) cap[i] = 0;
+    this.safety();
     if (!me) return 0;
     const { rear, mid, front } = this;
     let n = 0;
@@ -339,6 +398,81 @@ export class TrafficView implements RoadNet {
     return k;
   }
 
+  // Scratch for safety, grown as needed: each car's middle and level forward (view frame), and the grid of them.
+  private sx = new Float64Array(0);
+  private sy = new Float64Array(0);
+  private fx = new Float64Array(0);
+  private fy = new Float64Array(0);
+  private sorted = new Uint32Array(0);
+  private bucketOf = new Float64Array(0);
+  private buckets = new Map<number, number>();  // bucket → its first index in sorted
+  /** Per car row: the car the safety net last stopped it for (−1: none), for tools that ask why. */
+  blocker = new Int32Array(0);
+
+  /**
+   * The safety net, under the rules: a car with another in its path ahead (that car's footprint, as it's turned, across
+   * its own, within its stopping distance and a car and GAP) is capped to stop GAP short of it, the other's speed its
+   * way counting; but not for one standing at its own stop line (the rules hold it there and decide who goes: two
+   * waiting cars in each other's way would wait for good). Two each in the other's path, head on or converging: only
+   * one stops, the slower (on a tie, the lower row).
+   */
+  private safety(): void {
+    const c = this.cars.c, n = this.cars.count, [hl, hw] = CAR_HALF, { rear, mid, front } = this;
+    if (this.sx.length < n) {
+      [this.sx, this.sy, this.fx, this.fy, this.bucketOf] = [0, 0, 0, 0, 0].map(() => new Float64Array(2 * n)) as [
+        Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>, Float64Array<ArrayBuffer>,
+      ];
+      this.sorted = new Uint32Array(2 * n);
+      this.blocker = new Int32Array(2 * n);
+    }
+    this.blocker.fill(-1, 0, n);
+    const { sx, sy, fx, fy, bucketOf } = this;
+    const key = (x: number, y: number) => Math.floor(x / SAFETY_BUCKET) * 2 ** 26 + Math.floor(y / SAFETY_BUCKET);
+    let placed = 0;
+    for (let i = 0; i < n; i++) {
+      if (!this.slots[c.cell[i]!]?.model) continue;
+      this.pathPoint(i, -HALF_WHEELBASE, rear);
+      this.pathPoint(i, 0, mid);
+      this.pathPoint(i, HALF_WHEELBASE, front);
+      const l = Math.hypot(front[0]! - rear[0]!, front[1]! - rear[1]!) || 1;
+      [sx[i], sy[i], fx[i], fy[i]] = [mid[0]!, mid[1]!, (front[0]! - rear[0]!) / l, (front[1]! - rear[1]!) / l];
+      bucketOf[i] = key(sx[i]!, sy[i]!);
+      this.sorted[placed++] = i;
+    }
+    const sorted = this.sorted.subarray(0, placed).sort((a, b) => bucketOf[a]! - bucketOf[b]!);
+    this.buckets.clear();
+    for (let k = placed - 1; k >= 0; k--) this.buckets.set(bucketOf[sorted[k]!]!, k);
+    // Car j seen from car i: in its path ahead, and the gap between them (NaN: not in its path).
+    const ahead = (i: number, j: number, reach: number) => {
+      const dx = sx[j]! - sx[i]!, dy = sy[j]! - sy[i]!, along = dx * fx[i]! + dy * fy[i]!;
+      if (along <= 0 || along > reach + 2 * hl) return NaN;
+      const dot = Math.abs(fx[i]! * fx[j]! + fy[i]! * fy[j]!), cross = Math.abs(fx[i]! * fy[j]! - fy[i]! * fx[j]!);
+      if (Math.abs(dx * fy[i]! - dy * fx[i]!) > hw + hl * cross + hw * dot + SAFETY_MARGIN) return NaN;
+      return along - hl - (hl * dot + hw * cross);
+    };
+    for (let s = 0; s < placed; s++) {
+      const i = sorted[s]!, v = c.speed[i]!, reach = (v * v) / (2 * BRAKING) + CAR_LENGTH + GAP + SAFETY_MARGIN;
+      const r = Math.ceil((reach + 2 * hl) / SAFETY_BUCKET), bx = Math.floor(sx[i]! / SAFETY_BUCKET), by = Math.floor(sy[i]! / SAFETY_BUCKET);
+      for (let x = bx - r; x <= bx + r; x++) {
+        for (let y = by - r; y <= by + r; y++) {
+          const b = x * 2 ** 26 + y;
+          for (let k = this.buckets.get(b) ?? placed; k < placed && bucketOf[sorted[k]!] === b; k++) {
+            const j = sorted[k]!;
+            if (j === i || (c.wait[j]! > 0 && c.speed[j]! < 0.5)) continue;
+            const gap = ahead(i, j, reach);
+            if (Number.isNaN(gap)) continue;
+            // Each in the other's path (head on, or converging at an angle): only one stops; the faster goes (it's the
+            // harder to stop), on a tie the higher row.
+            if (!Number.isNaN(ahead(j, i, Infinity)) && (c.speed[i]! > c.speed[j]! || (c.speed[i] === c.speed[j] && i > j))) continue;
+            const vj = Math.max(0, c.speed[j]! * (fx[i]! * fx[j]! + fy[i]! * fy[j]!));
+            const capped = Math.sqrt(Math.max(0, vj * vj + 2 * BRAKING * (gap - GAP)));
+            if (capped < c.cap[i]!) [c.cap[i], this.blocker[i]] = [capped, j];
+          }
+        }
+      }
+    }
+  }
+
   /** Where car i is on the roads: cell, edge, dir, s. */
   private road(i: number): [number, number, number, number] {
     const c = this.cars.c;
@@ -445,3 +579,35 @@ export const emptyInstances = (): CarInstances => ({
   data: Array.from({ length: CAR_MODEL_COUNT }, () => new Float32Array(6 * 256)),
   count: Array.from({ length: CAR_MODEL_COUNT }, () => 0),
 });
+
+/**
+ * Each node's junction id: its OSM id, or for nodes of three or more roads within CLUSTER m of each other (a dual
+ * carriageway's crossing, turn lanes mapped apart), all of theirs the smallest of their OSM ids.
+ */
+function clusters(g: RoadGraph): Float64Array {
+  const n = g.nodes.count, parent = Uint32Array.from({ length: n }, (_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  const big: number[] = [];
+  for (let i = 0; i < n; i++) if (g.nodes.edgeStart[i + 1]! - g.nodes.edgeStart[i]! >= 3) big.push(i);
+  big.sort((a, b) => g.nodes.x[a]! - g.nodes.x[b]!);
+  for (let s = 0; s < big.length; s++) {
+    const a = big[s]!;
+    for (let t = s + 1; t < big.length && g.nodes.x[big[t]!]! - g.nodes.x[a]! <= CLUSTER; t++) {
+      const b = big[t]!;
+      if (Math.hypot(g.nodes.x[b]! - g.nodes.x[a]!, g.nodes.y[b]! - g.nodes.y[a]!) <= CLUSTER) parent[find(a)] = find(b);
+    }
+  }
+  const id = Float64Array.from(g.nodes.osmId);
+  for (let i = 0; i < n; i++) id[find(i)] = Math.min(id[find(i)]!, g.nodes.osmId[i]!);
+  for (let i = 0; i < n; i++) id[i] = id[find(i)]!;
+  return id;
+}
+
+/**
+ * A road's rank at junctions: its class (motorway highest), then its lanes, both ways; a one-way road's twice its own,
+ * as one carriageway of a road mapped as two (a dual carriageway's three lanes each way rank as six).
+ */
+function rank(g: RoadGraph, e: number): number {
+  const [fwd, back] = [g.edges.lanesFwd[e]!, g.edges.lanesBack[e]!];
+  return (ROAD_CLASSES.length - g.edges.class[e]!) * 16 + Math.min(15, fwd > 0 && back > 0 ? fwd + back : 2 * (fwd + back));
+}

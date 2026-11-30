@@ -21,7 +21,8 @@ export {
 } from "./vagrants.ts";
 export { Table, type Columns, type Cursor, type Schema } from "./table.ts";
 export {
-  ACCELERATION, BRAKING, CAR, CAR_LENGTH, createCars, GAP, LANE_BONUS, laneSpeed, MPH, nextLane, NONE, removeCars, spawnCar, stepTraffic,
+  ACCELERATION, BRAKING, CAR, CAR_LENGTH, createCars, GAP, JUNCTION, LANE_BONUS, laneSpeed, LOOK, MPH, nextLane, NONE, removeCars,
+  HELD, junctionCaps, junctionHeldBy, spawnCar, stepTraffic, WAITED,
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {

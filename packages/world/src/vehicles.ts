@@ -22,7 +22,7 @@ const WEIGHTS = [...PAINT_WEIGHTS, 2, ...PAINT_WEIGHTS.map((w) => w / 4)];
 const SPACING: Record<RoadClass, number> = {
   motorway: 60, motorway_link: 80, trunk: 60, trunk_link: 80, primary: 45, primary_link: 70,
   secondary: 55, secondary_link: 80, tertiary: 70, tertiary_link: 90,
-  unclassified: 150, residential: 110, living_street: 150, service: 250, road: 200,
+  unclassified: 150, residential: 110, living_street: 150, service: Infinity, road: 200,  // none in parking lots
 };
 const CLEAR = 4;  // m kept free beyond an intersection disc
 
