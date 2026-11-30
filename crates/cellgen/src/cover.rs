@@ -9,6 +9,9 @@
 
 use crate::s2;
 
+/// A way of covering a polygon (cover, cover_large): its rings, the finest level, its value, where to put the ranges.
+pub type Cover = fn(&[Vec<[f64; 2]>], u32, u32, &mut Ranges);
+
 /// Leaf cell id ranges (first, last, inclusive), each with its polygon's value; in no particular order.
 #[derive(Default)]
 pub struct Ranges {
@@ -25,41 +28,123 @@ pub fn cover(rings: &[Vec<[f64; 2]>], level: u32, value: u32, out: &mut Ranges) 
         faces[s2::lat_lon_to_face_st(p[1], p[0]).0 as usize] = true;
     }
     for face in (0..6).filter(|&f| faces[f as usize]) {
-        // The edges, (s0, t0, s1, t1), on this face.
-        let mut edges = Vec::new();
-        for ring in rings {
-            let st: Vec<[f64; 2]> = ring.iter().map(|p| s2::face_st(face, p[1], p[0])).collect();
-            for k in 0..st.len() {
-                let (a, b) = (st[k], st[(k + 1) % st.len()]);
-                if a != b {
-                    edges.push([a[0], a[1], b[0], b[1]]);
-                }
-            }
-        }
-        // Start at the level where its box spans a few cells, those the box meets (on the face).
-        let (mut lo, mut hi) = ([1.0f64, 1.0], [0.0f64, 0.0]);
-        for e in &edges {
-            for (s, t) in [(e[0], e[1]), (e[2], e[3])] {
-                (lo[0], lo[1], hi[0], hi[1]) =
-                    (lo[0].min(s), lo[1].min(t), hi[0].max(s), hi[1].max(t));
-            }
-        }
-        let (lo, hi) = (
-            [lo[0].max(0.0), lo[1].max(0.0)],
-            [hi[0].min(1.0), hi[1].min(1.0)],
+        let st: Vec<Vec<[f64; 2]>> = rings
+            .iter()
+            .map(|ring| ring.iter().map(|p| s2::face_st(face, p[1], p[0])).collect())
+            .collect();
+        cover_face(face, &st, level, value, out);
+    }
+}
+
+/// As cover, for a polygon of any size (a country: across faces, around a pole): cut into TILE° squares of lon and lat
+/// first (on the map: lon/lat are the source's own coordinates), its edges then split to no longer than DENSE°, so no
+/// piece reaches far past a face it's projected onto, and a long edge (a border along a parallel) bends as it should.
+/// Neighboring pieces share their cut's points, so they meet exactly.
+pub fn cover_large(rings: &[Vec<[f64; 2]>], level: u32, value: u32, out: &mut Ranges) {
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in rings.iter().flatten() {
+        (lo[0], lo[1], hi[0], hi[1]) = (
+            lo[0].min(p[0]),
+            lo[1].min(p[1]),
+            hi[0].max(p[0]),
+            hi[1].max(p[1]),
         );
-        if lo[0] >= hi[0] || lo[1] >= hi[1] {
-            continue;
-        }
-        let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
-        let start = ((1.0 / span).log2().floor() as u32).min(level);
-        let n = (1u64 << start) as f64;
-        let all: Vec<u32> = (0..edges.len() as u32).collect();
-        let last = |x: f64| ((x * n).floor() as u64).min((1u64 << start) - 1);
-        for i in last(lo[0])..=last(hi[0]) {
-            for j in last(lo[1])..=last(hi[1]) {
-                visit(face, start, i, j, &all, &edges, level, value, out);
+    }
+    let tile = |x: f64| (x / TILE).floor() as i32;
+    for i in tile(lo[0])..=tile(hi[0]) {
+        for j in tile(lo[1])..=tile(hi[1]) {
+            let (w, s) = (i as f64 * TILE, j as f64 * TILE);
+            let pieces: Vec<Vec<[f64; 2]>> = rings
+                .iter()
+                .map(|ring| {
+                    let mut ring = ring.clone();
+                    ring = clip(&ring, |p| p[0] - w);
+                    ring = clip(&ring, |p| w + TILE - p[0]);
+                    ring = clip(&ring, |p| p[1] - s);
+                    ring = clip(&ring, |p| s + TILE - p[1]);
+                    dense(&ring)
+                })
+                .filter(|ring| ring.len() >= 3)
+                .collect();
+            if !pieces.is_empty() {
+                cover(&pieces, level, value, out);
             }
+        }
+    }
+}
+
+/// How big cover_large's pieces are, degrees; how long their edges may be.
+const TILE: f64 = 30.0;
+const DENSE: f64 = 0.25;
+
+/// A ring clipped to where `side` is ≥ 0 (Sutherland–Hodgman, by a line). Where a ring leaves and comes back, its two
+/// crossings are joined along the line: edges there come in pairs, so even-odd still holds.
+fn clip(ring: &[[f64; 2]], side: impl Fn([f64; 2]) -> f64) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    for k in 0..ring.len() {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        let (da, db) = (side(a), side(b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+    }
+    out
+}
+
+/// A ring with its edges split evenly to no longer than DENSE.
+fn dense(ring: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(ring.len());
+    for k in 0..ring.len() {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        let n = ((b[0] - a[0]).abs().max((b[1] - a[1]).abs()) / DENSE)
+            .ceil()
+            .max(1.0) as usize;
+        for m in 0..n {
+            let t = m as f64 / n as f64;
+            out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+    }
+    out
+}
+
+/// The cells covering rings already on `face` (as (s, t)), down to `level` along their edges, onto `out`.
+fn cover_face(face: u32, rings: &[Vec<[f64; 2]>], level: u32, value: u32, out: &mut Ranges) {
+    // The edges, (s0, t0, s1, t1).
+    let mut edges = Vec::new();
+    for st in rings {
+        for k in 0..st.len() {
+            let (a, b) = (st[k], st[(k + 1) % st.len()]);
+            if a != b {
+                edges.push([a[0], a[1], b[0], b[1]]);
+            }
+        }
+    }
+    // Start at the level where its box spans a few cells, those the box meets (on the face).
+    let (mut lo, mut hi) = ([1.0f64, 1.0], [0.0f64, 0.0]);
+    for e in &edges {
+        for (s, t) in [(e[0], e[1]), (e[2], e[3])] {
+            (lo[0], lo[1], hi[0], hi[1]) = (lo[0].min(s), lo[1].min(t), hi[0].max(s), hi[1].max(t));
+        }
+    }
+    let (lo, hi) = (
+        [lo[0].max(0.0), lo[1].max(0.0)],
+        [hi[0].min(1.0), hi[1].min(1.0)],
+    );
+    if lo[0] >= hi[0] || lo[1] >= hi[1] {
+        return;
+    }
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let start = ((1.0 / span).log2().floor() as u32).min(level);
+    let n = (1u64 << start) as f64;
+    let all: Vec<u32> = (0..edges.len() as u32).collect();
+    let last = |x: f64| ((x * n).floor() as u64).min((1u64 << start) - 1);
+    for i in last(lo[0])..=last(hi[0]) {
+        for j in last(lo[1])..=last(hi[1]) {
+            visit(face, start, i, j, &all, &edges, level, value, out);
         }
     }
 }
@@ -197,5 +282,44 @@ mod tests {
         assert_eq!(at(-104.99, 39.71), None);
         assert_eq!(at(-104.97, 39.71), Some(2));
         assert_eq!(at(-104.9, 39.71), None);
+    }
+
+    /// A band across three faces, and a cap around the south pole drawn as a map draws it (down the antimeridian to
+    /// the pole, along it, back up): their insides in, outsides out, nothing claimed twice.
+    #[test]
+    fn large() {
+        let mut band = Vec::new();
+        for k in 0..=40 {
+            band.push([-100.0 + 5.0 * k as f64, -10.0]);
+        }
+        for k in 0..=40 {
+            band.push([100.0 - 5.0 * k as f64, 10.0]);
+        }
+        let mut cap = Vec::new();
+        for k in 0..=72 {
+            cap.push([-180.0 + 5.0 * k as f64, -70.0]);
+        }
+        cap.extend([[180.0, -90.0], [-180.0, -90.0]]);
+        let mut r = Ranges::default();
+        cover_large(&[band], 8, 1, &mut r);
+        cover_large(&[cap], 8, 2, &mut r);
+        let (r, twice) = merged(r);
+        assert_eq!(twice, 0);
+        let at = |lon: f64, lat: f64| {
+            let (face, st) = s2::lat_lon_to_face_st(lat, lon);
+            let id = s2::cell_id(face, st, 30);
+            let k = r.first.partition_point(|&f| f <= id);
+            (k > 0 && r.last[k - 1] >= id).then(|| r.value[k - 1])
+        };
+        for lon in [-95.0, -45.0, 0.0, 45.0, 90.0] {
+            assert_eq!(at(lon, 0.0), Some(1), "band at {lon}");
+        }
+        assert_eq!(at(180.0, 0.0), None);
+        assert_eq!(at(0.0, 30.0), None);
+        for lon in [-170.0, -60.0, 0.0, 100.0] {
+            assert_eq!(at(lon, -80.0), Some(2), "cap at {lon}");
+        }
+        assert_eq!(at(0.0, -89.9), Some(2));
+        assert_eq!(at(0.0, -60.0), None);
     }
 }

@@ -27,7 +27,9 @@
 //!                                        point_drop  list<float32>  0
 //!
 //! The schema metadata (values JSON-encoded) holds the cell's token, ROAD_GRAPH_VERSION, and `people`: the mixes, as
-//! {groups: [names], mixes: [[count per group]]} (demographics.rs: US block groups' 2020 Census counts).
+//! {groups: [names], mixes: [mix]} (demographics.rs), a mix either a US block group's 2020 Census counts ([count per
+//! group], or {counts, splits: {group: [[weight, ancestry, ancestry]]}} with its tract's split of its groups: acs.rs)
+//! or a country's ({country: UN code, rows: [[share, ancestry, ancestry, hispanic 0/1]]}: migrants.rs).
 
 use crate::geodesy::{self, Frame};
 use crate::s2;
@@ -43,8 +45,9 @@ use arrow_schema::{DataType, Field, Schema};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground, then for who lives along each edge.
-pub const ROAD_GRAPH_VERSION: u32 = 7;
+/// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground, then for who lives along each edge (in the US),
+/// then the world over.
+pub const ROAD_GRAPH_VERSION: u32 = 8;
 /// Edge structure, as the TS ROAD_STRUCTURES.
 const ROAD_STRUCTURES: [&str; 3] = ["ground", "bridge", "tunnel"];
 /// Lattice squares across a fine cell's ground (cell::TERRAIN_N): the grid the crossings are found on.
@@ -73,9 +76,9 @@ pub struct Graph {
     pub osm_way: Vec<f64>,
     pub point_start: Vec<i32>,
     pub points: Vec<[f32; 2]>,
-    /// Who lives along each edge: an index into `mixes` (u16::MAX: unknown); the mixes (demographics::GROUPS' counts).
+    /// Who lives along each edge: an index into `mixes` (u16::MAX: unknown); the mixes (as the metadata has them).
     pub mix: Vec<u16>,
-    pub mixes: Vec<[u32; 12]>,
+    pub mixes: Vec<serde_json::Value>,
     pub point_z: Vec<f32>,
     pub names: Vec<String>,
 }

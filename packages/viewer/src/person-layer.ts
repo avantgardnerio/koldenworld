@@ -16,7 +16,7 @@
 // lighting and fog as the cars (car-layer's fragment shader). Holds GPU
 // handles only.
 
-import { drawAncestry, HAIR, HAIR_COLORS, SKIN_COLORS } from "@game/sim";
+import { drawAncestry, HAIR, HAIR_COLORS, lookOf, SKIN_TONES, skinLab } from "@game/sim";
 import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PEOPLE_PALETTE, PEOPLE_SWATCH, PORT, SHOULDER, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
@@ -27,19 +27,26 @@ const LEG_SWING = 0.45, ARM_SWING = 0.35;
 const KNEE_BEND = 0.9, ELBOW_BEND = 0.15, ELBOW_RUN = 1.1;
 /** Floats per instance: position, forward, phase, gait, pose, aim (radians up, aiming), look (sim's ancestry). */
 export const PERSON_STRIDE = 11;
-/** The player's look: the figure's skin and hair as they always were (a light tone, brown). */
-export const PLAYER_LOOK = 3 + 16 * HAIR.brown;
+/** The player's look: the figure's skin and hair as they always were (light, brown). */
+export const PLAYER_LOOK = lookOf(66, 16, HAIR.brown);
 const SKIN_SWATCH = PEOPLE_SWATCH.skin, HAIR_SWATCH = PEOPLE_SWATCH.hair;
+/** The palette's width: a texel per skin (the mesh's 16 swatches each 16 wide, above them). */
+const WIDE = SKIN_TONES;
+/**
+ * How much lighter skin is drawn than measured (L*, at the lightest; none at the darkest): measured unlit on the inner
+ * arm, it looks dull in the scene's light (by eye, against the tones the figures had).
+ */
+const LIFT = 10;
 
 /**
- * A figure's uv, from its mesh's (row 0 of the palette: peoplePalette) and its look: its skin onto row 1 (the tones),
+ * A figure's uv, from its mesh's (row 0 of the palette: peoplePalette) and its look: its skin onto row 1 (the skins),
  * its hair onto row 2 (the colors).
  */
 export const LOOK_UV = `
 vec2 lookUv(vec2 uv, float look) {
   float swatch = floor(uv.x * 16.0);
-  if (swatch == ${SKIN_SWATCH}.0) return vec2((mod(look, 16.0) + 0.5) / 16.0, 1.5 / 3.0);
-  if (swatch == ${HAIR_SWATCH}.0) return vec2((floor(look / 16.0) + 0.5) / 16.0, 2.5 / 3.0);
+  if (swatch == ${SKIN_SWATCH}.0) return vec2((mod(look, ${WIDE}.0) + 0.5) / ${WIDE}.0, 1.5 / 3.0);
+  if (swatch == ${HAIR_SWATCH}.0) return vec2((floor(look / ${WIDE}.0) + 0.5) / ${WIDE}.0, 2.5 / 3.0);
   return vec2(uv.x, 0.5 / 3.0);
 }`;
 
@@ -50,15 +57,32 @@ export function lookFor(seed: number): number {
 }
 const drawn: number[] = [];
 
-/** The figures' palette, 16 × 3: the mesh's swatches (world's PEOPLE_PALETTE); the skin tones; the hair colors. */
+/**
+ * The figures' palette, WIDE × 3: the mesh's 16 swatches (world's PEOPLE_PALETTE), each 16 wide; the skins (sim's
+ * skinLab, lifted: LIFT); the hair colors.
+ */
 export function peoplePalette(): ImageData {
-  const out = new Uint8ClampedArray(4 * 16 * 3);
-  out.set(PEOPLE_PALETTE);
-  [SKIN_COLORS, HAIR_COLORS].forEach((row, r) => row.forEach((hex, i) => {
-    for (let c = 0; c < 3; c++) out[4 * (16 * (r + 1) + i) + c] = parseInt(hex.slice(1 + 2 * c, 3 + 2 * c), 16);
-    out[4 * (16 * (r + 1) + i) + 3] = 255;
-  }));
-  return new ImageData(out, 16, 3);
+  const out = new Uint8ClampedArray(4 * WIDE * 3);
+  for (let i = 0; i < WIDE; i++) out.set(PEOPLE_PALETTE.subarray(4 * Math.floor(i / (WIDE / 16)), 4 * Math.floor(i / (WIDE / 16)) + 4), 4 * i);
+  for (let i = 0; i < SKIN_TONES; i++) {
+    const [l, a, b] = skinLab(i);
+    out.set([...labRgb(l + (LIFT * (l - 24)) / 50, a, b), 255], 4 * (WIDE + i));
+  }
+  HAIR_COLORS.forEach((hex, i) => {
+    for (let c = 0; c < 3; c++) out[4 * (2 * WIDE + i) + c] = parseInt(hex.slice(1 + 2 * c, 3 + 2 * c), 16);
+    out[4 * (2 * WIDE + i) + 3] = 255;
+  });
+  return new ImageData(out, WIDE, 3);
+}
+
+/** A CIELAB color (D65) in sRGB, 0 .. 255 each. */
+function labRgb(l: number, a: number, b: number): [number, number, number] {
+  const fy = (l + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+  const inv = (t: number) => (t > 6 / 29 ? t ** 3 : 3 * (6 / 29) ** 2 * (t - 4 / 29));
+  const [x, y, z] = [0.95047 * inv(fx), inv(fy), 1.08883 * inv(fz)];
+  const lin = [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.204 * y + 1.057 * z];
+  const gamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  return lin.map((c) => Math.round(255 * Math.max(0, Math.min(1, gamma(c))))) as [number, number, number];
 }
 /**
  * How a figure holds itself: upright, sitting, lying, shouting (arms up, waving), staggering (swaying side to side),

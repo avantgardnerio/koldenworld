@@ -72,10 +72,18 @@ export interface RoadEdges {
 /** An edge's mix: unknown (as anywhere: the sim's default). */
 export const NO_MIX = 0xffff;
 
-/** Who lives along a cell's roads: a census's groups, and mixes of them (a count per group each), as cellgen sends. */
+/**
+ * Who lives along a cell's roads, as cellgen sends: mixes, each either a US block group's counts by census group (a
+ * count per `groups`' group; or with its tract's split of its groups, by ancestries: {counts, splits}) or a country's
+ * rows ([share, ancestry, ancestry, Hispanic 0/1]: sim's ANCESTRY names; "us": the US's own mix).
+ */
 export interface RoadPeople {
   groups: string[];
-  mixes: number[][];
+  mixes: (
+    | number[]
+    | { counts: number[]; splits: Record<string, [number, string, string][]> }
+    | { country: number; rows: [number, string, string, number][] }
+  )[];
 }
 
 export interface RoadGraph {
@@ -85,7 +93,7 @@ export interface RoadGraph {
   pointZ: Float32Array;      // z per point (0 until draped on terrain)
   pointDrop: Float32Array;   // m from the road's edge down to the ground below its lower side (fill skirt) per point
   names: string[];           // names[0] = ""
-  people?: RoadPeople;       // the edges' mixes (cellgen's, from the census: the US's block groups)
+  people?: RoadPeople;       // the edges' mixes (cellgen's: the US's block groups, the world's countries)
 }
 
 /**

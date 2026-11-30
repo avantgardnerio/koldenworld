@@ -44,8 +44,10 @@ const LEVEL: u32 = 16;
 const ROW_GROUP: usize = 65_536;
 /// Where demographic tables are kept, unless CELLGEN_DEMOGRAPHICS_S3 says otherwise.
 pub const DEMOGRAPHICS_S3: &str = "s3://koldenworld-data-2/demographics";
-/// Where the source files are kept, as fetched.
-const CACHE: &str = "data/demographics/us-2020";
+/// Where the source files are kept, as fetched (a folder per dataset).
+const CACHE: &str = "data/demographics";
+/// This one's folder, here and in S3.
+const DATASET: &str = "us-2020";
 const PL_ROOT: &str =
     "https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171";
 /// The block groups' outlines, for the whole US.
@@ -154,7 +156,6 @@ pub async fn import(log: impl Fn(&str)) -> Result<(), String> {
         .user_agent("koldenworld-cellgen")
         .build()
         .map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(CACHE).map_err(|e| e.to_string())?;
     let mut t = BlockGroups {
         counts: vec![Vec::new(); COUNTS.len()],
         ..Default::default()
@@ -163,6 +164,7 @@ pub async fn import(log: impl Fn(&str)) -> Result<(), String> {
         let zip = fetched(
             &http,
             &format!("{PL_ROOT}/{state}/{code}2020.pl.zip"),
+            DATASET,
             &format!("{code}2020.pl.zip"),
         )
         .await?;
@@ -181,7 +183,7 @@ pub async fn import(log: impl Fn(&str)) -> Result<(), String> {
     log(&format!("{url}: {} KB", bytes.len() / 1024));
     crate::s3::put(&url, bytes, "application/vnd.apache.parquet", None, None).await?;
     // Their outlines (the Census Bureau's cartographic boundaries, 1:500,000), onto S2 cells.
-    let zip = fetched(&http, BOUNDARIES, "cb_2020_us_bg_500k.zip").await?;
+    let zip = fetched(&http, BOUNDARIES, DATASET, "cb_2020_us_bg_500k.zip").await?;
     let rows: HashMap<&str, u32> = t
         .geoid
         .iter()
@@ -191,20 +193,20 @@ pub async fn import(log: impl Fn(&str)) -> Result<(), String> {
     let outlines = outlines(&zip, &rows)?;
     log(&format!("{} outlines", outlines.len()));
     let started = std::time::Instant::now();
-    let (cells, twice) = cover::merged(cover_all(&outlines));
+    let (cells, twice) = cover::merged(cover_all(&outlines, cover::cover, LEVEL));
     log(&format!(
         "{} ranges of cells in {:.0} s; {twice} leaf cells claimed twice",
         cells.first.len(),
         started.elapsed().as_secs_f64()
     ));
-    let bytes = cells_parquet(&cells)?;
+    let bytes = cells_parquet(&cells, "block_group")?;
     let url = format!("{}/us-2020/cells.parquet", root());
     log(&format!("{url}: {} KB", bytes.len() / 1024));
     crate::s3::put(&url, bytes, "application/vnd.apache.parquet", None, None).await
 }
 
-/// A block group's row and its outline's rings ((lon, lat) degrees).
-type Outline = (u32, Vec<Vec<[f64; 2]>>);
+/// A polygon's value (a block group's row; a country's code) and its rings ((lon, lat) degrees).
+pub type Outline = (u32, Vec<Vec<[f64; 2]>>);
 
 /// The block groups' outlines (from the boundaries' zip, unpacked beside it): each one's row in `rows` (by GEOID), and
 /// its rings ((lon, lat) degrees). Those of block groups the counts lack are left out (there are none, in 2020).
@@ -239,18 +241,22 @@ fn outlines(zip: &PathBuf, rows: &HashMap<&str, u32>) -> Result<Vec<Outline>, St
     Ok(out)
 }
 
-/// Every outline onto cells (down to LEVEL), on every core.
-fn cover_all(outlines: &[Outline]) -> cover::Ranges {
+/// Every outline onto cells (by `cover`, down to `level`), on every core (the biggest first, so none is left last).
+pub fn cover_all(outlines: &[Outline], cover: cover::Cover, level: u32) -> cover::Ranges {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let chunk = outlines.len().div_ceil(threads).max(1);
+    let mut order: Vec<usize> = (0..outlines.len()).collect();
+    order.sort_by_key(|&k| std::cmp::Reverse(outlines[k].1.iter().map(Vec::len).sum::<usize>()));
+    let next = std::sync::atomic::AtomicUsize::new(0);
     let parts: Vec<cover::Ranges> = std::thread::scope(|scope| {
-        let handles: Vec<_> = outlines
-            .chunks(chunk)
-            .map(|part| {
-                scope.spawn(move || {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
                     let mut r = cover::Ranges::default();
-                    for (row, rings) in part {
-                        cover::cover(rings, LEVEL, *row, &mut r);
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(&o) = order.get(k) else { break };
+                        let (value, rings) = &outlines[o];
+                        cover(rings, level, *value, &mut r);
                     }
                     r
                 })
@@ -267,12 +273,13 @@ fn cover_all(outlines: &[Outline]) -> cover::Ranges {
     all
 }
 
-/// The cells as Parquet (zstd, sorted by first id, in row groups of ROW_GROUP: their stats find a cell's).
-fn cells_parquet(c: &cover::Ranges) -> Result<Vec<u8>, String> {
+/// The cells as Parquet (zstd, sorted by first id, in row groups of ROW_GROUP: their stats find a cell's), their
+/// values as the column `value`.
+pub fn cells_parquet(c: &cover::Ranges, value: &str) -> Result<Vec<u8>, String> {
     let schema = Arc::new(Schema::new(vec![
         Field::new("first", DataType::UInt64, false),
         Field::new("last", DataType::UInt64, false),
-        Field::new("block_group", DataType::UInt32, false),
+        Field::new(value, DataType::UInt32, false),
     ]));
     let props = WriterProperties::builder()
         .set_compression(Compression::ZSTD(
@@ -300,11 +307,18 @@ fn cells_parquet(c: &cover::Ranges) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// A source file (`name`, from `url`), kept here and in S3 (<DEMOGRAPHICS_S3>/us-2020/source/, as fetched: so a rerun
-/// needs nothing from the Census Bureau): here, or from S3, or fetched; wherever it came from, it's then in both.
-async fn fetched(http: &reqwest::Client, url: &str, name: &str) -> Result<PathBuf, String> {
-    let path = PathBuf::from(CACHE).join(name);
-    let kept = format!("{}/us-2020/source/{name}", root());
+/// A source file (`name`, from `url`), kept here and in S3 (<DEMOGRAPHICS_S3>/<dataset>/source/, as fetched: so a
+/// rerun needs nothing from its publisher): here, or from S3, or fetched; wherever it came from, it's then in both.
+pub async fn fetched(
+    http: &reqwest::Client,
+    url: &str,
+    dataset: &str,
+    name: &str,
+) -> Result<PathBuf, String> {
+    let dir = PathBuf::from(CACHE).join(dataset);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(name);
+    let kept = format!("{}/{dataset}/source/{name}", root());
     let bytes = if path.exists() {
         let url = kept.clone();
         if tokio::task::spawn_blocking(move || crate::s3::size(&url))
@@ -332,7 +346,7 @@ async fn fetched(http: &reqwest::Client, url: &str, name: &str) -> Result<PathBu
         keep(&path, &bytes)?;
         bytes
     };
-    crate::s3::put(&kept, bytes, "application/zip", None, None).await?;
+    crate::s3::put(&kept, bytes, "application/octet-stream", None, None).await?;
     Ok(path)
 }
 
@@ -456,6 +470,11 @@ fn parquet(t: &BlockGroups) -> Result<Vec<u8>, String> {
     }
     let batch =
         RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).map_err(|e| e.to_string())?;
+    batch_parquet(&batch)
+}
+
+/// A batch as Parquet (zstd, one row group).
+pub fn batch_parquet(batch: &RecordBatch) -> Result<Vec<u8>, String> {
     let props = WriterProperties::builder()
         .set_compression(Compression::ZSTD(
             ZstdLevel::try_new(9).map_err(|e| e.to_string())?,
@@ -464,7 +483,7 @@ fn parquet(t: &BlockGroups) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut w =
         ArrowWriter::try_new(&mut out, batch.schema(), Some(props)).map_err(|e| e.to_string())?;
-    w.write(&batch).map_err(|e| e.to_string())?;
+    w.write(batch).map_err(|e| e.to_string())?;
     w.close().map_err(|e| e.to_string())?;
     Ok(out)
 }
@@ -485,19 +504,26 @@ pub const GROUPS: [&str; 12] = [
     "multi",
 ];
 
-/// Every block group's counts (GROUPS'), by its row: block-groups.parquet, read once (whole: it's small) and kept;
-/// empty where there's no such file.
-static COUNTS_BY_ROW: std::sync::OnceLock<Result<Vec<[u32; 12]>, String>> =
+/// Every block group's counts (GROUPS') and tract (its GEOID's first 11 digits, as a number), by its row:
+/// block-groups.parquet, read once (whole: it's small) and kept; empty where there's no such file.
+static COUNTS_BY_ROW: std::sync::OnceLock<Result<Vec<Counted>, String>> =
+    std::sync::OnceLock::new();
+/// A block group's counts (GROUPS') and tract.
+type Counted = ([u32; 12], u64);
+/// Every country's mix (migrants.rs: world-2024/mixes.parquet), as a road graph's metadata has it, by UN code; read
+/// once and kept; empty where there's no such file.
+static COUNTRY_MIXES: std::sync::OnceLock<Result<HashMap<u32, serde_json::Value>, String>> =
     std::sync::OnceLock::new();
 
-/// Who lives along each of a road graph's edges (in `frame`): each edge's mix (by its midpoint: the block group its
-/// cell is in, as an index into the mixes; u16::MAX: none, outside the US or between them), and the mixes (GROUPS'
-/// counts).
+/// Who lives along each of a road graph's edges (in `frame`): each edge's mix, by its midpoint (the US block group its
+/// cell is in, else the country; as an index into the mixes; u16::MAX: none, at sea or where no country's counted),
+/// and the mixes (as road_table's metadata has them: a block group's GROUPS' counts, with its tract's splits where
+/// there are any; or a country's rows).
 pub fn people(
     points: &[[f32; 2]],
     point_start: &[i32],
     frame: &crate::geodesy::Frame,
-) -> Result<(Vec<u16>, Vec<[u32; 12]>), String> {
+) -> Result<(Vec<u16>, Vec<serde_json::Value>), String> {
     let edges = point_start.len().saturating_sub(1);
     let ids: Vec<u64> = (0..edges)
         .map(|e| {
@@ -508,19 +534,71 @@ pub fn people(
             crate::s2::cell_id(face, st, 30)
         })
         .collect();
-    let mut mix = vec![u16::MAX; edges];
-    let (Some(&lo), Some(&hi)) = (ids.iter().min(), ids.iter().max()) else {
-        return Ok((mix, Vec::new()));
-    };
+    let (mut mix, mut mixes) = (vec![u16::MAX; edges], Vec::new());
+    // A mix's index, by what it is (a block group's row; a country's code, apart).
+    let mut index: HashMap<(bool, u32), u16> = HashMap::new();
     let counts = COUNTS_BY_ROW
         .get_or_init(read_counts)
         .as_ref()
         .map_err(Clone::clone)?;
-    if counts.is_empty() {
-        return Ok((mix, Vec::new()));
+    if !counts.is_empty() {
+        let group = lookup(
+            &format!("{}/us-2020/cells.parquet", root()),
+            "block_group",
+            &ids,
+        )?;
+        let tracts: Vec<u64> = group
+            .iter()
+            .flatten()
+            .filter_map(|&row| Some(counts.get(row as usize)?.1))
+            .collect();
+        // A tract's groups' finer split, where the ACS says (else the viewer splits them as the nation's).
+        let splits = tract_splits(&tracts)?;
+        for (e, g) in group.into_iter().enumerate() {
+            let Some((row, (c, tract))) = g.and_then(|row| Some((row, counts.get(row as usize)?)))
+            else {
+                continue;
+            };
+            mix[e] = *index.entry((false, row)).or_insert_with(|| {
+                mixes.push(match splits.get(tract) {
+                    Some(s) => serde_json::json!({ "counts": c, "splits": s }),
+                    None => serde_json::json!(c),
+                });
+                (mixes.len() - 1) as u16
+            });
+        }
     }
-    // The ranges that might hold them: the row groups whose first ids reach to hi, and last ids from lo.
-    let url = format!("{}/us-2020/cells.parquet", root());
+    let countries = COUNTRY_MIXES
+        .get_or_init(read_country_mixes)
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let rest: Vec<usize> = (0..edges).filter(|&e| mix[e] == u16::MAX).collect();
+    if !countries.is_empty() && !rest.is_empty() {
+        let ids: Vec<u64> = rest.iter().map(|&e| ids[e]).collect();
+        let country = lookup(
+            &format!("{}/world-2024/cells.parquet", root()),
+            "country",
+            &ids,
+        )?;
+        for (&e, c) in rest.iter().zip(country) {
+            let Some((code, rows)) = c.and_then(|code| Some((code, countries.get(&code)?))) else {
+                continue;
+            };
+            mix[e] = *index.entry((true, code)).or_insert_with(|| {
+                mixes.push(serde_json::json!({ "country": code, "rows": rows }));
+                (mixes.len() - 1) as u16
+            });
+        }
+    }
+    Ok((mix, mixes))
+}
+
+/// Each id's value in a table of cell ranges (cells_parquet's: first, last, `value`), or none: reading only the row
+/// groups that might hold them (their first ids reaching to the highest, last ids from the lowest).
+fn lookup(url: &str, value: &str, ids: &[u64]) -> Result<Vec<Option<u32>>, String> {
+    let (Some(&lo), Some(&hi)) = (ids.iter().min(), ids.iter().max()) else {
+        return Ok(Vec::new());
+    };
     let stat = |rg: &parquet::file::metadata::RowGroupMetaData, name: &str| {
         let c = rg
             .columns()
@@ -533,13 +611,13 @@ pub fn people(
             _ => None,
         }
     };
-    let batches = crate::local::read_pruned(&url, |rg| {
+    let batches = crate::local::read_pruned(url, |rg| {
         stat(rg, "first").is_none_or(|(first, _)| first <= hi)
             && stat(rg, "last").is_none_or(|(_, last)| last >= lo)
     })
     .map_err(|e| e.to_string())?
     .unwrap_or_default();
-    let (mut first, mut last, mut group) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut first, mut last, mut values) = (Vec::new(), Vec::new(), Vec::new());
     for b in &batches {
         let col = |name: &str| b.column_by_name(name).ok_or(format!("{url}: no {name}"));
         let u64s = |name: &str| -> Result<Vec<u64>, String> {
@@ -552,34 +630,80 @@ pub fn people(
         };
         first.extend(u64s("first")?);
         last.extend(u64s("last")?);
-        let g = col("block_group")?
+        let v = col(value)?
             .as_any()
             .downcast_ref::<UInt32Array>()
-            .ok_or(format!("{url}: block_group"))?;
-        group.extend(g.values().iter().copied());
+            .ok_or(format!("{url}: {value}"))?;
+        values.extend(v.values().iter().copied());
     }
-    // Each edge's range (they're sorted, apart), its block group, that one's mix.
-    let mut mixes = Vec::new();
-    let mut index: HashMap<u32, u16> = HashMap::new();
-    for (e, &id) in ids.iter().enumerate() {
-        let k = first.partition_point(|&f| f <= id);
-        if k == 0 || last[k - 1] < id {
-            continue;
-        }
-        let row = group[k - 1];
-        let Some(c) = counts.get(row as usize) else {
-            continue;
+    // Each id's range (they're sorted by first id).
+    Ok(ids
+        .iter()
+        .map(|&id| {
+            let k = first.partition_point(|&f| f <= id);
+            (k > 0 && last[k - 1] >= id).then(|| values[k - 1])
+        })
+        .collect())
+}
+
+/// world-2024/mixes.parquet's mixes, by country: rows of [share (rounded), ancestry, ancestry, hispanic 0/1]; empty
+/// where there's no such file.
+fn read_country_mixes() -> Result<HashMap<u32, serde_json::Value>, String> {
+    let url = format!("{}/world-2024/mixes.parquet", root());
+    let Some(size) = crate::s3::size(&url)? else {
+        return Ok(HashMap::new());
+    };
+    let bytes = crate::s3::ranges(&url, &[(0, size)])?.remove(0);
+    let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(bytes)
+        .and_then(|b| b.build())
+        .map_err(|e| format!("{url}: {e}"))?;
+    let mut rows: HashMap<u32, Vec<serde_json::Value>> = HashMap::new();
+    for batch in reader {
+        let batch = batch.map_err(|e| format!("{url}: {e}"))?;
+        let col = |name: &str| {
+            batch
+                .column_by_name(name)
+                .ok_or(format!("{url}: no {name}"))
         };
-        mix[e] = *index.entry(row).or_insert_with(|| {
-            mixes.push(*c);
-            (mixes.len() - 1) as u16
-        });
+        let code = col("code")?
+            .as_any()
+            .downcast_ref::<arrow_array::UInt16Array>()
+            .ok_or("code")?;
+        let origin = col("origin")?
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or("origin")?;
+        let origin2 = col("origin2")?
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or("origin2")?;
+        let hispanic = col("hispanic")?
+            .as_any()
+            .downcast_ref::<arrow_array::BooleanArray>()
+            .ok_or("hispanic")?;
+        let share = col("share")?
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .ok_or("share")?;
+        for r in 0..batch.num_rows() {
+            rows.entry(code.value(r) as u32)
+                .or_default()
+                .push(serde_json::json!([
+                    (share.value(r) * 1e6).round() / 1e6,
+                    origin.value(r),
+                    origin2.value(r),
+                    hispanic.value(r) as u8
+                ]));
+        }
     }
-    Ok((mix, mixes))
+    Ok(rows
+        .into_iter()
+        .map(|(code, r)| (code, serde_json::Value::Array(r)))
+        .collect())
 }
 
 /// block-groups.parquet's counts (GROUPS'), by row; empty where there's no such file.
-fn read_counts() -> Result<Vec<[u32; 12]>, String> {
+fn read_counts() -> Result<Vec<Counted>, String> {
     let url = format!("{}/us-2020/block-groups.parquet", root());
     let Some(size) = crate::s3::size(&url)? else {
         return Ok(Vec::new());
@@ -600,9 +724,91 @@ fn read_counts() -> Result<Vec<[u32; 12]>, String> {
                     .ok_or(format!("{url}: no {name}"))
             })
             .collect::<Result<_, _>>()?;
+        let geoid = batch
+            .column_by_name("geoid")
+            .and_then(|c| c.as_any().downcast_ref::<StringArray>())
+            .ok_or(format!("{url}: no geoid"))?;
         for r in 0..batch.num_rows() {
-            out.push(std::array::from_fn(|k| cols[k].value(r)));
+            let tract = geoid
+                .value(r)
+                .get(..11)
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(0);
+            out.push((std::array::from_fn(|k| cols[k].value(r)), tract));
         }
     }
     Ok(out)
+}
+
+/// Each of `tracts`' splits (us-acs-2024/splits.parquet: acs.rs), as a block group's mix has them: {group: [[weight,
+/// ancestry, ancestry]]}; none for a tract without, or where there's no such file. Reads only the row groups that
+/// might hold them.
+fn tract_splits(tracts: &[u64]) -> Result<HashMap<u64, serde_json::Value>, String> {
+    let (Some(&lo), Some(&hi)) = (tracts.iter().min(), tracts.iter().max()) else {
+        return Ok(HashMap::new());
+    };
+    let url = format!("{}/us-acs-2024/splits.parquet", root());
+    let stat = |rg: &parquet::file::metadata::RowGroupMetaData| {
+        let c = rg
+            .columns()
+            .iter()
+            .find(|c| c.column_path().string() == "tract")?;
+        match c.statistics()? {
+            parquet::file::statistics::Statistics::Int64(s) => {
+                Some((*s.min_opt()? as u64, *s.max_opt()? as u64))
+            }
+            _ => None,
+        }
+    };
+    let batches = crate::local::read_pruned(&url, |rg| {
+        stat(rg).is_none_or(|(min, max)| min <= hi && max >= lo)
+    })
+    .map_err(|e| e.to_string())?
+    .unwrap_or_default();
+    let wanted: std::collections::HashSet<u64> = tracts.iter().copied().collect();
+    let mut out: HashMap<u64, serde_json::Map<String, serde_json::Value>> = HashMap::new();
+    for b in &batches {
+        let col = |name: &str| b.column_by_name(name).ok_or(format!("{url}: no {name}"));
+        let tract = col("tract")?
+            .as_any()
+            .downcast_ref::<UInt64Array>()
+            .ok_or("tract")?;
+        let group = col("group")?
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or("group")?;
+        let origin = col("origin")?
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or("origin")?;
+        let origin2 = col("origin2")?
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or("origin2")?;
+        let weight = col("weight")?
+            .as_any()
+            .downcast_ref::<arrow_array::Float32Array>()
+            .ok_or("weight")?;
+        for r in 0..b.num_rows() {
+            if !wanted.contains(&tract.value(r)) {
+                continue;
+            }
+            let rows = out
+                .entry(tract.value(r))
+                .or_default()
+                .entry(group.value(r))
+                .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+            if let serde_json::Value::Array(rows) = rows {
+                rows.push(serde_json::json!([
+                    (weight.value(r) as f64 * 1e4).round() / 1e4,
+                    origin.value(r),
+                    origin2.value(r)
+                ]));
+            }
+        }
+    }
+    Ok(out
+        .into_iter()
+        .map(|(t, m)| (t, serde_json::Value::Object(m)))
+        .collect())
 }

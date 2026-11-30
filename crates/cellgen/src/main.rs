@@ -1,3 +1,4 @@
+mod acs;
 mod aeroways;
 mod aircraft;
 mod auth;
@@ -26,6 +27,7 @@ mod landcover;
 mod local;
 mod markings;
 mod mesh;
+mod migrants;
 mod osm;
 mod poi_table;
 mod pois;
@@ -59,8 +61,11 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
-  cellgen demographics                          the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
-                                                not, by race), fetched and written to S3 (demographics.rs)
+  cellgen demographics [us | world | acs]       the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
+                                                not, by race; demographics.rs), the world's countries, who was
+                                                born where (UN International Migrant Stock 2024; migrants.rs), or
+                                                the US's tracts, each group's origins (ACS 2020-2024; acs.rs),
+                                                fetched and written to S3
   cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
                                                 fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
   cellgen cells                                 where the server keeps built cells (S3 URL; CELLGEN_OSM_S3 and
@@ -407,7 +412,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         }
         Some("demographics") => {
-            tokio::runtime::Runtime::new()?.block_on(demographics::import(|m| println!("{m}")))?;
+            let runtime = tokio::runtime::Runtime::new()?;
+            match args.get(1).map(String::as_str) {
+                None | Some("us") => runtime.block_on(demographics::import(|m| println!("{m}")))?,
+                Some("world") => runtime.block_on(migrants::import(|m| println!("{m}")))?,
+                Some("acs") => runtime.block_on(acs::import(|m| println!("{m}")))?,
+                _ => return Err(USAGE.into()),
+            }
             Ok(())
         }
         Some("gateways") => {

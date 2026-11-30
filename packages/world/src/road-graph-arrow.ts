@@ -144,7 +144,7 @@ export function roadGraphFromArrow(files: RoadGraphFiles): { graph: RoadGraph; m
     osmWayId: values(ec("osm_way_id"), edgeCount, Float64Array, "edges.osm_way_id"),
     pointStart: pts.offsets,
   };
-  // Who lives along each edge (cellgen's, since ROAD_GRAPH_VERSION 7), if it's said.
+  // Who lives along each edge (cellgen's, since its ROAD_GRAPH_VERSION 7; countries' since 8), if it's said.
   if (e.table.getChild("mix")) edges.mix = values(ec("mix"), edgeCount, Uint16Array, "edges.mix");
   const people = e.metadata.people as RoadPeople | undefined;
 

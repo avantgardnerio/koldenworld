@@ -1,0 +1,582 @@
+# Who the people born in each place are, by ancestry (the viewer's, sim/ancestry.ts ANCESTRY: populations as they look;
+# one, or two: between), and whether they're Hispanic (of Spanish-speaking Latin American culture: kept for the census
+# groups, not drawn). migrants.rs reads it: a place's people are its native-born, drawn from its row here, and those born
+# elsewhere (the UN's migrant stock), each drawn from their birthplace's row. So someone born in Japan is drawn from
+# Japan's wherever they live.
+#
+# code: a UN M49 subregion (a default, for its countries without their own) or a country. basis: native, the native-born
+# (migrants are added from the UN's table); total, everyone (a census of the whole population, migrants among them: the
+# UN's table isn't added). share: percent (a place's rows add up to 100, give or take 1: as published, rounded; they're
+# scaled to 100 when read). source: where the shares come from; "est": my estimate from what's published, where no
+# census counts it.
+#
+# Census groups onto ancestries: White, by where (Ireland and Scotland gaelic; Scandinavia, Finland and the Baltic
+# nordic; ...), in settler countries by their ancestry surveys; mestizo, Indigenous American and South European; mulatto,
+# pardo, creole, of West Africa and Europe (pardo partly Indigenous); Coloured (South Africa), Khoisan and European
+# mostly; Roma, north South Asian and East European; Chinese, northeast Asian, or northeast and southeast Asian (the
+# south's Han: Hong Kong, Taiwan, and most emigrants); Indians abroad (Caribbean, Fiji, Mauritius) from the north, South
+# Africa's from the south; Malay, Filipino, Indonesian, Austronesian; Kazakh, Kyrgyz, Mongol, Siberian, Central Asian;
+# Uzbek and Turkmen, West and Central Asian; Māori, Polynesian; Torres Strait, Melanesian.
+code,name,basis,share,origin,origin2,hispanic,source
+#
+# Subregion defaults.
+910,Eastern Africa,native,100,bantu,,0,
+911,Middle Africa,native,100,bantu,,0,
+912,Northern Africa,native,100,northAfrican,,0,
+913,Southern Africa,native,97,bantu,,0,est
+913,Southern Africa,native,3,khoisan,,0,est
+914,Western Africa,native,100,westAfrican,,0,
+5500,Central Asia,native,50,westAsian,centralAsian,0,est
+5500,Central Asia,native,30,westAsian,,0,est
+5500,Central Asia,native,20,eastEuropean,,0,est
+906,Eastern Asia,native,100,northeastAsian,,0,
+5501,Southern Asia,native,100,northSouthAsian,,0,
+920,South-Eastern Asia,native,100,southeastAsian,,0,
+922,Western Asia,native,100,westAsian,,0,
+923,Eastern Europe,native,100,eastEuropean,,0,
+924,Northern Europe,native,100,nordic,,0,
+925,Southern Europe,native,100,southEuropean,,0,
+926,Western Europe,native,100,northwestEuropean,,0,
+915,Caribbean,native,75,westAfrican,,0,est
+915,Caribbean,native,20,westAfrican,northwestEuropean,0,est
+915,Caribbean,native,5,northwestEuropean,,0,est
+916,Central America,native,75,indigenousAmerican,southEuropean,1,est
+916,Central America,native,12,southEuropean,,1,est
+916,Central America,native,10,indigenousAmerican,,1,est
+916,Central America,native,3,westAfrican,southEuropean,1,est
+931,South America,native,50,indigenousAmerican,southEuropean,1,est
+931,South America,native,40,southEuropean,,1,est
+931,South America,native,5,indigenousAmerican,,1,est
+931,South America,native,5,westAfrican,southEuropean,1,est
+905,Northern America,native,100,northwestEuropean,,0,
+927,Australia/New Zealand,native,100,northwestEuropean,,0,
+928,Melanesia,native,100,melanesian,,0,
+954,Micronesia,native,100,polynesian,,0,
+957,Polynesia,native,100,polynesian,,0,
+#
+# Eastern Africa.
+108,Burundi,native,100,bantu,,0,
+231,Ethiopia,native,90,hornAfrican,,0,est (Oromo, Amhara, Somali, Tigray, ...)
+231,Ethiopia,native,10,nilotic,,0,est (the west and south: Nuer, Anuak, Omotic)
+232,Eritrea,native,100,hornAfrican,,0,
+262,Djibouti,native,100,hornAfrican,,0,
+706,Somalia,native,95,hornAfrican,,0,est
+706,Somalia,native,5,bantu,,0,est (Somali Bantu)
+404,Kenya,native,65,bantu,,0,Census 2019 (Kikuyu, Luhya, Kamba, ...: est)
+404,Kenya,native,29,nilotic,,0,Census 2019 (Kalenjin, Luo, Maasai, Turkana, ...: est)
+404,Kenya,native,6,hornAfrican,,0,Census 2019 (Somali, Borana, ...: est)
+800,Uganda,native,75,bantu,,0,est (Baganda, ...)
+800,Uganda,native,25,nilotic,,0,est (Acholi, Lango, Teso, Karamojong, ...)
+834,United Republic of Tanzania,native,95,bantu,,0,est
+834,United Republic of Tanzania,native,4,nilotic,,0,est (Maasai, ...)
+834,United Republic of Tanzania,native,1,northSouthAsian,,0,est (Gujarati, ...)
+728,South Sudan,native,100,nilotic,,0,est (Dinka, Nuer, Shilluk, ...)
+450,Madagascar,native,96,bantu,austronesian,0,est (Malagasy: Austronesian and Bantu)
+450,Madagascar,native,2,northSouthAsian,,0,est
+450,Madagascar,native,1,northeastAsian,southeastAsian,0,est
+450,Madagascar,native,1,northwestEuropean,,0,est
+480,Mauritius,native,66,northSouthAsian,,0,est (Indo-Mauritian, mostly from Bihar)
+480,Mauritius,native,27,bantu,northwestEuropean,0,est (Creole)
+480,Mauritius,native,3,northeastAsian,southeastAsian,0,est
+480,Mauritius,native,2,northwestEuropean,,0,est
+480,Mauritius,native,2,bantu,northSouthAsian,0,est
+638,Réunion,native,40,bantu,northwestEuropean,0,est (Créole; France counts no ethnicity)
+638,Réunion,native,28,southSouthAsian,,0,est (Malbar: Tamil)
+638,Réunion,native,17,northwestEuropean,,0,est
+638,Réunion,native,9,bantu,,0,est
+638,Réunion,native,3,northeastAsian,southeastAsian,0,est
+638,Réunion,native,3,bantu,southSouthAsian,0,est
+690,Seychelles,native,80,bantu,northwestEuropean,0,est
+690,Seychelles,native,10,bantu,,0,est
+690,Seychelles,native,5,southSouthAsian,,0,est
+690,Seychelles,native,3,northwestEuropean,,0,est
+690,Seychelles,native,2,northeastAsian,southeastAsian,0,est
+#
+# Northern Africa.
+729,Sudan,native,60,northAfrican,nilotic,0,est (Sudanese Arabs)
+729,Sudan,native,20,nilotic,,0,est (Nuba, Fur, Dinka, ...)
+729,Sudan,native,10,northAfrican,,0,est (Nubian, ...)
+729,Sudan,native,10,hornAfrican,,0,est (Beja)
+#
+# Southern Africa.
+710,South Africa,total,81.4,bantu,,0,Census 2022 (Black African)
+710,South Africa,total,4.9,khoisan,northwestEuropean,0,Census 2022 (Coloured 8.2: split est)
+710,South Africa,total,1.6,khoisan,austronesian,0,Census 2022 (Coloured: Cape Malay)
+710,South Africa,total,1.7,bantu,northwestEuropean,0,Census 2022 (Coloured)
+710,South Africa,total,7.3,northwestEuropean,,0,Census 2022 (White: Afrikaner and English)
+710,South Africa,total,1.7,southSouthAsian,,0,Census 2022 (Indian/Asian 2.7: Tamil, Telugu)
+710,South Africa,total,1,northSouthAsian,,0,Census 2022 (Gujarati, Hindi)
+710,South Africa,total,0.4,northeastAsian,southeastAsian,0,Census 2022 (other)
+516,Namibia,native,84,bantu,,0,est (Ovambo, Herero, Kavango, ...)
+516,Namibia,native,6.5,khoisan,northwestEuropean,0,est (Coloured, Baster)
+516,Namibia,native,6,northwestEuropean,,0,est (German, Afrikaner)
+516,Namibia,native,3,khoisan,,0,est (San, Nama)
+516,Namibia,native,0.5,northeastAsian,,0,est
+72,Botswana,native,95,bantu,,0,est
+72,Botswana,native,3,khoisan,,0,est (San)
+72,Botswana,native,2,northwestEuropean,,0,est
+#
+# Western Africa.
+132,Cabo Verde,native,71,westAfrican,southEuropean,0,est
+132,Cabo Verde,native,28,westAfrican,,0,est
+132,Cabo Verde,native,1,southEuropean,,0,est
+478,Mauritania,native,40,westAfrican,northAfrican,0,est (Haratin)
+478,Mauritania,native,30,northAfrican,,0,est (Bidhan)
+478,Mauritania,native,30,westAfrican,,0,est
+466,Mali,native,90,westAfrican,,0,est
+466,Mali,native,10,northAfrican,,0,est (Tuareg, Moor)
+562,Niger,native,90,westAfrican,,0,est
+562,Niger,native,10,northAfrican,,0,est (Tuareg, Arab)
+654,Saint Helena,native,50,westAfrican,northwestEuropean,0,est
+654,Saint Helena,native,30,northwestEuropean,,0,est
+654,Saint Helena,native,10,westAfrican,,0,est
+654,Saint Helena,native,5,northSouthAsian,,0,est
+654,Saint Helena,native,5,northeastAsian,southeastAsian,0,est
+#
+# Central Asia.
+398,Kazakhstan,total,70.4,centralAsian,,0,Census 2021 (Kazakh)
+398,Kazakhstan,total,21.6,eastEuropean,,0,Census 2021 (Russian, Ukrainian, Tatar, German, other)
+398,Kazakhstan,total,8,westAsian,centralAsian,0,Census 2021 (Uzbek, Uyghur, other)
+417,Kyrgyzstan,total,77.8,centralAsian,,0,Census 2022 (Kyrgyz)
+417,Kyrgyzstan,total,17.3,westAsian,centralAsian,0,Census 2022 (Uzbek, other)
+417,Kyrgyzstan,total,3.8,eastEuropean,,0,Census 2022 (Russian)
+417,Kyrgyzstan,total,1.1,northeastAsian,,0,Census 2022 (Dungan)
+762,Tajikistan,native,84,westAsian,,0,Census 2010 (Tajik)
+762,Tajikistan,native,16,westAsian,centralAsian,0,Census 2010 (Uzbek, other)
+795,Turkmenistan,native,55,westAsian,,0,est
+795,Turkmenistan,native,40,westAsian,centralAsian,0,est
+795,Turkmenistan,native,5,eastEuropean,,0,est
+860,Uzbekistan,native,88,westAsian,centralAsian,0,est (Uzbek ~84)
+860,Uzbekistan,native,5,westAsian,,0,est (Tajik)
+860,Uzbekistan,native,5,centralAsian,,0,est (Kazakh, Karakalpak)
+860,Uzbekistan,native,2,eastEuropean,,0,est
+#
+# Eastern Asia.
+156,China,native,60,northeastAsian,,0,est (Han, north)
+156,China,native,32,northeastAsian,southeastAsian,0,est (Han, south)
+156,China,native,4,southeastAsian,,0,est (Zhuang, Dai, Miao, ...)
+156,China,native,2,centralAsian,,0,est (Tibetan, Mongol)
+156,China,native,2,westAsian,centralAsian,0,est (Uyghur)
+158,"China, Taiwan Province of China",native,90,northeastAsian,southeastAsian,0,est (Hokkien, Hakka)
+158,"China, Taiwan Province of China",native,7.5,northeastAsian,,0,est (mainlanders)
+158,"China, Taiwan Province of China",native,2.5,austronesian,,0,est (Austronesian peoples)
+344,"China, Hong Kong SAR",native,90,northeastAsian,southeastAsian,0,est (Cantonese)
+344,"China, Hong Kong SAR",native,9,northeastAsian,,0,est
+344,"China, Hong Kong SAR",native,1,northSouthAsian,,0,est
+446,"China, Macao SAR",native,95,northeastAsian,southeastAsian,0,est
+446,"China, Macao SAR",native,5,northeastAsian,southEuropean,0,est (Macanese)
+496,Mongolia,native,100,centralAsian,,0,
+#
+# Southern Asia.
+4,Afghanistan,native,44,westAsian,northSouthAsian,0,est (Pashtun, Baloch)
+4,Afghanistan,native,35,westAsian,,0,est (Tajik, Aimak, other)
+4,Afghanistan,native,21,westAsian,centralAsian,0,est (Hazara, Uzbek, Turkmen)
+50,Bangladesh,native,98,northSouthAsian,southSouthAsian,0,est (Bengali)
+50,Bangladesh,native,2,southeastAsian,,0,est (Chittagong Hill)
+64,Bhutan,native,50,centralAsian,,0,est (Ngalop, Sharchop)
+64,Bhutan,native,35,northSouthAsian,,0,est (Lhotshampa)
+64,Bhutan,native,15,centralAsian,northSouthAsian,0,est
+144,Sri Lanka,native,100,southSouthAsian,,0,
+356,India,native,55,northSouthAsian,,0,est (north and west)
+356,India,native,34,southSouthAsian,,0,est (south)
+356,India,native,7,northSouthAsian,southSouthAsian,0,est (east, centre)
+356,India,native,3,southeastAsian,northSouthAsian,0,est (Northeast)
+356,India,native,1,centralAsian,,0,est (Ladakh, Sikkim, ...)
+364,Iran (Islamic Republic of),native,98,westAsian,,0,est
+364,Iran (Islamic Republic of),native,2,westAsian,northSouthAsian,0,est (Baloch)
+462,Maldives,native,100,southSouthAsian,,0,
+524,Nepal,native,70,northSouthAsian,,0,est
+524,Nepal,native,22,centralAsian,northSouthAsian,0,est (Janajati)
+524,Nepal,native,8,centralAsian,,0,est (Sherpa, Tamang, other)
+586,Pakistan,native,75,northSouthAsian,,0,est
+586,Pakistan,native,25,westAsian,northSouthAsian,0,est (Pashtun, Baloch)
+#
+# South-Eastern Asia.
+96,Brunei Darussalam,native,86,austronesian,,0,est
+96,Brunei Darussalam,native,12,northeastAsian,southeastAsian,0,est
+96,Brunei Darussalam,native,2,southSouthAsian,,0,est
+360,Indonesia,native,97,austronesian,,0,est
+360,Indonesia,native,1.5,melanesian,,0,est (Papuan)
+360,Indonesia,native,1.2,northeastAsian,southeastAsian,0,est (Chinese Indonesian)
+360,Indonesia,native,0.3,southSouthAsian,,0,est
+458,Malaysia,native,69.4,austronesian,,0,Census 2020 (Bumiputera; citizens)
+458,Malaysia,native,23.2,northeastAsian,southeastAsian,0,Census 2020 (Chinese)
+458,Malaysia,native,6.7,southSouthAsian,,0,Census 2020 (Indian: mostly Tamil)
+458,Malaysia,native,0.7,southEuropean,austronesian,0,Census 2020 (other)
+104,Myanmar,native,93,southeastAsian,,0,est
+104,Myanmar,native,4,northSouthAsian,southSouthAsian,0,est (Rohingya, Indian)
+104,Myanmar,native,3,northeastAsian,southeastAsian,0,est
+608,Philippines,native,97,austronesian,,0,est
+608,Philippines,native,2,southEuropean,austronesian,0,est (Mestizo)
+608,Philippines,native,1,northeastAsian,southeastAsian,0,est
+626,Timor-Leste,native,90,austronesian,melanesian,0,est
+626,Timor-Leste,native,10,austronesian,,0,est
+702,Singapore,native,74.3,northeastAsian,southeastAsian,0,Census 2020 (residents: Chinese)
+702,Singapore,native,14.5,austronesian,,0,Census 2020 (Malay; others)
+702,Singapore,native,9,southSouthAsian,,0,Census 2020 (Indian: mostly Tamil)
+702,Singapore,native,1.2,northwestEuropean,austronesian,0,Census 2020 (others: Eurasian)
+702,Singapore,native,1,northwestEuropean,,0,Census 2020 (others)
+764,Thailand,native,88,southeastAsian,,0,est
+764,Thailand,native,10,northeastAsian,southeastAsian,0,est (Thai Chinese)
+764,Thailand,native,2,austronesian,,0,est (Malay south)
+704,Viet Nam,native,99,southeastAsian,,0,Census 2019 (Hoa ~0.8)
+704,Viet Nam,native,1,northeastAsian,southeastAsian,0,Census 2019
+#
+# Western Asia.
+268,Georgia,native,100,westAsian,eastEuropean,0,est
+196,Cyprus,native,70,southEuropean,,0,est
+196,Cyprus,native,20,southEuropean,westAsian,0,est
+196,Cyprus,native,10,westAsian,,0,est
+376,Israel,total,51.1,westAsian,,0,CBS 2023 (Arab 21.1; Mizrahi and Sephardi Jews: est)
+376,Israel,total,30.7,eastEuropean,,0,CBS 2023 (Ashkenazi Jews and others: est)
+376,Israel,total,16,eastEuropean,westAsian,0,est (Jews of both)
+376,Israel,total,2.2,hornAfrican,,0,est (Ethiopian Jews)
+792,Türkiye,native,80,westAsian,,0,est
+792,Türkiye,native,20,southEuropean,westAsian,0,est (Balkan, Rumelian)
+512,Oman,native,90,westAsian,,0,est
+512,Oman,native,5,westAsian,hornAfrican,0,est
+512,Oman,native,5,westAsian,northSouthAsian,0,est (Baloch)
+887,Yemen,native,90,westAsian,,0,est
+887,Yemen,native,10,westAsian,hornAfrican,0,est (Muwalladin, Akhdam)
+#
+# Eastern Europe.
+643,Russian Federation,native,86,eastEuropean,,0,Census 2021 (Russian 71.7 of those answering; Tatar, Chuvash, other)
+643,Russian Federation,native,6,eastEuropean,westAsian,0,Census 2021 (North Caucasus)
+643,Russian Federation,native,4,eastEuropean,centralAsian,0,Census 2021 (Bashkir, Kazakh, other)
+643,Russian Federation,native,2,centralAsian,,0,Census 2021 (Yakut, Buryat, Tuvan, other)
+643,Russian Federation,native,2,westAsian,,0,Census 2021 (Armenian, Azeri, other)
+642,Romania,native,60,eastEuropean,,0,Census 2021 (Romanian: est by region)
+642,Romania,native,36.6,eastEuropean,southEuropean,0,Census 2021
+642,Romania,native,3.4,northSouthAsian,eastEuropean,0,Census 2021 (Roma; undercounted)
+100,Bulgaria,native,95.6,eastEuropean,southEuropean,0,Census 2021
+100,Bulgaria,native,4.4,northSouthAsian,eastEuropean,0,Census 2021 (Roma; undercounted)
+348,Hungary,native,97.9,eastEuropean,,0,Census 2022
+348,Hungary,native,2.1,northSouthAsian,eastEuropean,0,Census 2022 (Roma; undercounted)
+703,Slovakia,native,98.8,eastEuropean,,0,Census 2021
+703,Slovakia,native,1.2,northSouthAsian,eastEuropean,0,Census 2021 (Roma; undercounted)
+#
+# Northern Europe.
+826,United Kingdom,total,69.4,northwestEuropean,,0,Census 2021 (White 81.7: England 85%)
+826,United Kingdom,total,12.3,gaelic,,0,Census 2021 (White: Scotland, Wales, Northern Ireland, Irish)
+826,United Kingdom,total,6.4,northSouthAsian,,0,Census 2021 (Indian 3.1, Pakistani 2.7, other)
+826,United Kingdom,total,1.1,northSouthAsian,southSouthAsian,0,Census 2021 (Bangladeshi)
+826,United Kingdom,total,2.5,westAfrican,,0,Census 2021 (Black African: Nigerian, Ghanaian, ...)
+826,United Kingdom,total,0.5,hornAfrican,,0,Census 2021 (Black African: Somali, Eritrean)
+826,United Kingdom,total,1,westAfrican,northwestEuropean,0,Census 2021 (Black Caribbean)
+826,United Kingdom,total,1.8,westAfrican,northwestEuropean,0,Census 2021 (Mixed)
+826,United Kingdom,total,1.2,westAsian,,0,Census 2021 (Arab, other)
+826,United Kingdom,total,1.1,northeastAsian,southeastAsian,0,Census 2021 (Chinese, other)
+826,United Kingdom,total,0.6,austronesian,,0,Census 2021 (other Asian)
+826,United Kingdom,total,0.6,northwestEuropean,northSouthAsian,0,Census 2021 (Mixed)
+826,United Kingdom,total,0.5,northwestEuropean,westAsian,0,Census 2021 (Mixed)
+826,United Kingdom,total,0.5,northwestEuropean,northeastAsian,0,Census 2021 (Mixed)
+826,United Kingdom,total,0.5,indigenousAmerican,southEuropean,1,Census 2021 (other: Latin American)
+372,Ireland,native,100,gaelic,,0,
+833,Isle of Man,native,70,gaelic,,0,est
+833,Isle of Man,native,30,northwestEuropean,,0,est
+830,Channel Islands,native,100,northwestEuropean,,0,
+752,Sweden,native,93,nordic,,0,est (native-born of foreign-born parents ~9%)
+752,Sweden,native,4,westAsian,,0,est
+752,Sweden,native,1.5,hornAfrican,,0,est (Somali, Eritrean)
+752,Sweden,native,1,nordic,westAsian,0,est
+752,Sweden,native,0.5,northSouthAsian,,0,est
+#
+# Southern Europe. Spain: of Spanish culture (OMB's Hispanic) but not Latin American: not Hispanic here.
+380,Italy,native,85,southEuropean,,0,est
+380,Italy,native,15,southEuropean,northwestEuropean,0,est (the north)
+705,Slovenia,native,100,eastEuropean,,0,est
+191,Croatia,native,100,eastEuropean,southEuropean,0,est
+70,Bosnia and Herzegovina,native,100,eastEuropean,southEuropean,0,est
+499,Montenegro,native,100,eastEuropean,southEuropean,0,est
+688,Serbia,native,97.9,eastEuropean,southEuropean,0,Census 2022
+688,Serbia,native,2.1,northSouthAsian,eastEuropean,0,Census 2022 (Roma; undercounted)
+807,North Macedonia,native,97.5,southEuropean,,0,Census 2021
+807,North Macedonia,native,2.5,northSouthAsian,eastEuropean,0,Census 2021 (Roma)
+#
+# Western Europe (France counts no ethnicity; INSEE counts descendants of immigrants: ~11%, half from Africa).
+250,France,native,55,northwestEuropean,,0,est (north)
+250,France,native,35,northwestEuropean,southEuropean,0,est (south)
+250,France,native,5,northAfrican,,0,est (INSEE: Maghreb)
+250,France,native,2.5,westAfrican,,0,est (INSEE)
+250,France,native,1,westAfrican,northwestEuropean,0,est
+250,France,native,0.5,southeastAsian,,0,est
+250,France,native,0.5,northeastAsian,southeastAsian,0,est
+250,France,native,0.5,southSouthAsian,,0,est
+276,Germany,native,85,northwestEuropean,,0,est (Destatis: native-born of immigrants)
+276,Germany,native,8,eastEuropean,,0,est (Polish, Russian-German, ...)
+276,Germany,native,5,westAsian,,0,est (Turkish, Kurdish, Arab)
+276,Germany,native,0.7,westAfrican,,0,est
+276,Germany,native,0.5,northeastAsian,southeastAsian,0,est
+276,Germany,native,0.5,northwestEuropean,westAsian,0,est
+276,Germany,native,0.3,northSouthAsian,,0,est
+40,Austria,native,60,northwestEuropean,,0,est
+40,Austria,native,35,eastEuropean,,0,est
+40,Austria,native,5,westAsian,,0,est (Turkish)
+528,Netherlands,native,90,northwestEuropean,,0,est (CBS: second generation)
+528,Netherlands,native,2,westAsian,,0,est (Turkish)
+528,Netherlands,native,2,northAfrican,,0,est (Moroccan)
+528,Netherlands,native,1.5,westAfrican,northwestEuropean,0,est (Surinamese, Antillean)
+528,Netherlands,native,1.5,westAfrican,,0,est
+528,Netherlands,native,1.5,northwestEuropean,austronesian,0,est (Indo)
+528,Netherlands,native,1,northSouthAsian,,0,est (Hindustani)
+528,Netherlands,native,0.5,northeastAsian,southeastAsian,0,est
+56,Belgium,native,92,northwestEuropean,,0,est
+56,Belgium,native,3,northAfrican,,0,est (Moroccan)
+56,Belgium,native,2,westAsian,,0,est (Turkish)
+56,Belgium,native,2,bantu,,0,est (Congolese)
+56,Belgium,native,1,bantu,northwestEuropean,0,est
+#
+# Caribbean.
+192,Cuba,native,64.1,southEuropean,,1,Census 2012
+192,Cuba,native,26.6,westAfrican,southEuropean,1,Census 2012 (mulato)
+192,Cuba,native,9.3,westAfrican,,1,Census 2012
+214,Dominican Republic,native,70,westAfrican,southEuropean,1,est
+214,Dominican Republic,native,18,southEuropean,,1,est
+214,Dominican Republic,native,12,westAfrican,,1,est
+630,Puerto Rico,native,55,westAfrican,southEuropean,1,est (Census 2020: mostly two or more or other)
+630,Puerto Rico,native,30,southEuropean,,1,est
+630,Puerto Rico,native,10,westAfrican,,1,est
+630,Puerto Rico,native,5,southEuropean,indigenousAmerican,1,est
+332,Haiti,native,95,westAfrican,,0,est
+332,Haiti,native,5,westAfrican,northwestEuropean,0,est
+388,Jamaica,native,92.4,westAfrican,,0,Census 2011
+388,Jamaica,native,6.1,westAfrican,northwestEuropean,0,Census 2011 (mixed)
+388,Jamaica,native,0.8,northSouthAsian,,0,Census 2011
+388,Jamaica,native,0.5,northwestEuropean,,0,Census 2011
+388,Jamaica,native,0.2,northeastAsian,southeastAsian,0,Census 2011
+780,Trinidad and Tobago,native,38,northSouthAsian,,0,Census 2011 (East Indian 35.4; not stated)
+780,Trinidad and Tobago,native,37,westAfrican,,0,Census 2011 (African 34.2; not stated)
+780,Trinidad and Tobago,native,15.5,westAfrican,northwestEuropean,0,Census 2011 (mixed other)
+780,Trinidad and Tobago,native,8,westAfrican,northSouthAsian,0,Census 2011 (Dougla 7.7)
+780,Trinidad and Tobago,native,1,northwestEuropean,,0,Census 2011
+780,Trinidad and Tobago,native,0.5,northeastAsian,southeastAsian,0,Census 2011
+52,Barbados,native,92.4,westAfrican,,0,Census 2010
+52,Barbados,native,3.1,westAfrican,northwestEuropean,0,Census 2010
+52,Barbados,native,2.7,northwestEuropean,,0,Census 2010
+52,Barbados,native,1.3,northSouthAsian,,0,Census 2010
+52,Barbados,native,0.5,westAsian,,0,Census 2010 (other)
+44,Bahamas,native,91,westAfrican,,0,Census 2010
+44,Bahamas,native,5,northwestEuropean,,0,Census 2010
+44,Bahamas,native,4,westAfrican,northwestEuropean,0,Census 2010
+312,Guadeloupe,native,60,westAfrican,northwestEuropean,0,est
+312,Guadeloupe,native,25,westAfrican,,0,est
+312,Guadeloupe,native,10,southSouthAsian,,0,est
+312,Guadeloupe,native,5,northwestEuropean,,0,est
+474,Martinique,native,60,westAfrican,northwestEuropean,0,est
+474,Martinique,native,25,westAfrican,,0,est
+474,Martinique,native,10,southSouthAsian,,0,est
+474,Martinique,native,5,northwestEuropean,,0,est
+533,Aruba,native,60,indigenousAmerican,southEuropean,0,est
+533,Aruba,native,25,westAfrican,northwestEuropean,0,est
+533,Aruba,native,10,northwestEuropean,,0,est
+533,Aruba,native,5,westAfrican,,0,est
+531,Curaçao,native,45,westAfrican,,0,est
+531,Curaçao,native,40,westAfrican,northwestEuropean,0,est
+531,Curaçao,native,10,northwestEuropean,,0,est
+531,Curaçao,native,5,indigenousAmerican,southEuropean,0,est
+136,Cayman Islands,native,40,westAfrican,northwestEuropean,0,est
+136,Cayman Islands,native,40,westAfrican,,0,est
+136,Cayman Islands,native,20,northwestEuropean,,0,est
+652,Saint Barthélemy,native,95,northwestEuropean,,0,est
+652,Saint Barthélemy,native,5,westAfrican,northwestEuropean,0,est
+850,United States Virgin Islands,total,70,westAfrican,,0,est (Census 2020)
+850,United States Virgin Islands,total,12,northwestEuropean,,0,est (Census 2020)
+850,United States Virgin Islands,total,10,westAfrican,northwestEuropean,0,est (Census 2020)
+850,United States Virgin Islands,total,8,westAfrican,southEuropean,1,est (Census 2020: Hispanic)
+#
+# Central America.
+84,Belize,native,50,indigenousAmerican,southEuropean,1,Census 2010 (Mestizo)
+84,Belize,native,25,westAfrican,northwestEuropean,0,Census 2010 (Creole)
+84,Belize,native,11,indigenousAmerican,,0,Census 2010 (Maya)
+84,Belize,native,6,westAfrican,indigenousAmerican,0,Census 2010 (Garifuna)
+84,Belize,native,4,northwestEuropean,,0,Census 2010 (Mennonite)
+84,Belize,native,3,northSouthAsian,,0,Census 2010 (East Indian)
+84,Belize,native,1,northeastAsian,southeastAsian,0,Census 2010
+188,Costa Rica,native,56,southEuropean,,1,Census 2011 (white or mestizo 83.6: split est)
+188,Costa Rica,native,33.6,indigenousAmerican,southEuropean,1,Census 2011
+188,Costa Rica,native,6.7,westAfrican,southEuropean,1,Census 2011 (mulato)
+188,Costa Rica,native,2.4,indigenousAmerican,,1,Census 2011
+188,Costa Rica,native,1.1,westAfrican,,1,Census 2011
+188,Costa Rica,native,0.2,northeastAsian,southeastAsian,1,Census 2011
+222,El Salvador,native,86.3,indigenousAmerican,southEuropean,1,Census 2007 (mestizo)
+222,El Salvador,native,12.7,southEuropean,,1,Census 2007
+222,El Salvador,native,0.8,westAfrican,southEuropean,1,Census 2007 (other)
+222,El Salvador,native,0.2,indigenousAmerican,,1,Census 2007
+320,Guatemala,native,56,indigenousAmerican,southEuropean,1,Census 2018 (Ladino)
+320,Guatemala,native,43.5,indigenousAmerican,,1,Census 2018 (Maya 41.7, Xinka, Garifuna)
+320,Guatemala,native,0.5,westAfrican,southEuropean,1,Census 2018
+340,Honduras,native,90,indigenousAmerican,southEuropean,1,est
+340,Honduras,native,7,indigenousAmerican,,1,est
+340,Honduras,native,2,westAfrican,indigenousAmerican,1,est (Garifuna)
+340,Honduras,native,1,southEuropean,,1,est
+484,Mexico,native,67,indigenousAmerican,southEuropean,1,est (mestizo)
+484,Mexico,native,15,indigenousAmerican,,1,est (Census 2020: 19.4% Indigenous by self-identification)
+484,Mexico,native,15,southEuropean,,1,est
+484,Mexico,native,2,westAfrican,southEuropean,1,Census 2020 (Afro-Mexican 2.0)
+484,Mexico,native,1,northeastAsian,,1,est
+558,Nicaragua,native,69,indigenousAmerican,southEuropean,1,est
+558,Nicaragua,native,17,southEuropean,,1,est
+558,Nicaragua,native,9,westAfrican,northwestEuropean,1,est (Creole)
+558,Nicaragua,native,5,indigenousAmerican,,1,est
+591,Panama,native,41,indigenousAmerican,southEuropean,1,Census 2023 (rest: split est)
+591,Panama,native,25,westAfrican,southEuropean,1,Census 2023 (Afro-descendant 31.7: split est)
+591,Panama,native,17.2,indigenousAmerican,,1,Census 2023
+591,Panama,native,10.1,southEuropean,,1,Census 2023
+591,Panama,native,6.7,westAfrican,,1,Census 2023
+#
+# South America.
+32,Argentina,native,77,southEuropean,,1,est (Italian, Spanish)
+32,Argentina,native,20,indigenousAmerican,southEuropean,1,est
+32,Argentina,native,2.4,indigenousAmerican,,1,Census 2022 (Indigenous 2.9)
+32,Argentina,native,0.6,westAfrican,southEuropean,1,Census 2022 (Afro 0.7)
+68,Bolivia (Plurinational State of),native,50,indigenousAmerican,southEuropean,1,est
+68,Bolivia (Plurinational State of),native,41,indigenousAmerican,,1,Census 2012 (Indigenous 41)
+68,Bolivia (Plurinational State of),native,8,southEuropean,,1,est
+68,Bolivia (Plurinational State of),native,1,westAfrican,southEuropean,1,est
+76,Brazil,native,37.5,southEuropean,,0,Census 2022 (branca 43.5: Portuguese, Italian, Spanish)
+76,Brazil,native,6,northwestEuropean,southEuropean,0,Census 2022 (branca: German, ...)
+76,Brazil,native,30,westAfrican,southEuropean,0,Census 2022 (parda 45.3: split est)
+76,Brazil,native,10,indigenousAmerican,southEuropean,0,Census 2022 (parda)
+76,Brazil,native,5.3,westAfrican,indigenousAmerican,0,Census 2022 (parda)
+76,Brazil,native,10.2,westAfrican,,0,Census 2022 (preta)
+76,Brazil,native,0.6,indigenousAmerican,,0,Census 2022 (indígena)
+76,Brazil,native,0.4,northeastAsian,,0,Census 2022 (amarela: Japanese)
+152,Chile,native,52,southEuropean,,1,est
+152,Chile,native,36,indigenousAmerican,southEuropean,1,est
+152,Chile,native,12,indigenousAmerican,,1,Census 2017 (Indigenous 12.8)
+170,Colombia,native,55,indigenousAmerican,southEuropean,1,est
+170,Colombia,native,33.9,southEuropean,,1,est
+170,Colombia,native,4.4,indigenousAmerican,,1,Census 2018
+170,Colombia,native,4,westAfrican,southEuropean,1,Census 2018 (NARP 6.7: split est)
+170,Colombia,native,2.7,westAfrican,,1,Census 2018
+218,Ecuador,native,85.2,indigenousAmerican,southEuropean,1,Census 2022 (mestizo 77.5, montubio 7.7)
+218,Ecuador,native,7.7,indigenousAmerican,,1,Census 2022
+218,Ecuador,native,2.8,westAfrican,southEuropean,1,Census 2022 (Afro 4.8: split est)
+218,Ecuador,native,2,westAfrican,,1,Census 2022
+218,Ecuador,native,2.3,southEuropean,,1,Census 2022
+238,Falkland Islands (Malvinas),native,100,northwestEuropean,,0,
+254,French Guiana,native,50,westAfrican,northwestEuropean,0,est (Creole)
+254,French Guiana,native,22,westAfrican,,0,est (Maroon)
+254,French Guiana,native,12,northwestEuropean,,0,est
+254,French Guiana,native,6,northeastAsian,southeastAsian,0,est (Chinese, Hmong)
+254,French Guiana,native,5,indigenousAmerican,,0,est
+254,French Guiana,native,3,northSouthAsian,,0,est
+254,French Guiana,native,2,westAsian,,0,est
+328,Guyana,native,39.8,northSouthAsian,,0,Census 2012 (East Indian)
+328,Guyana,native,29.3,westAfrican,,0,Census 2012
+328,Guyana,native,10.5,indigenousAmerican,,0,Census 2012 (Amerindian)
+328,Guyana,native,10,westAfrican,northSouthAsian,0,Census 2012 (mixed 19.9: split est)
+328,Guyana,native,9.9,westAfrican,northwestEuropean,0,Census 2012 (mixed)
+328,Guyana,native,0.3,northwestEuropean,,0,Census 2012
+328,Guyana,native,0.2,northeastAsian,southeastAsian,0,Census 2012
+600,Paraguay,native,90,indigenousAmerican,southEuropean,1,est
+600,Paraguay,native,8,southEuropean,,1,est
+600,Paraguay,native,2,indigenousAmerican,,1,Census 2022 (Indigenous 2.3)
+604,Peru,native,65,indigenousAmerican,southEuropean,1,Census 2017 (mestizo 60.2; other, unknown)
+604,Peru,native,25.3,indigenousAmerican,,1,Census 2017 (Quechua 22.3, Aymara 2.4, Amazonian, other)
+604,Peru,native,5.9,southEuropean,,1,Census 2017
+604,Peru,native,2.6,westAfrican,southEuropean,1,Census 2017 (Afro 3.6: split est)
+604,Peru,native,1,westAfrican,,1,Census 2017
+604,Peru,native,0.2,northeastAsian,,1,Census 2017 (Tusán, Nikkei)
+740,Suriname,native,29.4,northSouthAsian,,0,Census 2012 (Hindustani 27.4; other)
+740,Suriname,native,22.1,westAfrican,northwestEuropean,0,Census 2012 (Creole 15.7; mixed)
+740,Suriname,native,21.7,westAfrican,,0,Census 2012 (Maroon)
+740,Suriname,native,13.7,austronesian,,0,Census 2012 (Javanese)
+740,Suriname,native,7,westAfrican,northSouthAsian,0,Census 2012 (mixed)
+740,Suriname,native,3.8,indigenousAmerican,,0,Census 2012
+740,Suriname,native,1.5,northeastAsian,southeastAsian,0,Census 2012
+740,Suriname,native,0.5,westAsian,,0,Census 2012 (other)
+740,Suriname,native,0.3,northwestEuropean,,0,Census 2012
+858,Uruguay,native,93,southEuropean,,1,Census 2011 (white 87.7; other)
+858,Uruguay,native,3.6,westAfrican,southEuropean,1,Census 2011 (Afro 4.6: split est)
+858,Uruguay,native,2.4,indigenousAmerican,southEuropean,1,Census 2011 (Indigenous)
+858,Uruguay,native,1,westAfrican,,1,Census 2011
+862,Venezuela (Bolivarian Republic of),native,42.1,southEuropean,,1,Census 2011 (white 43.6)
+862,Venezuela (Bolivarian Republic of),native,40,indigenousAmerican,southEuropean,1,Census 2011 (moreno 51.6: split est)
+862,Venezuela (Bolivarian Republic of),native,11.6,westAfrican,southEuropean,1,Census 2011 (moreno)
+862,Venezuela (Bolivarian Republic of),native,3.6,westAfrican,,1,Census 2011
+862,Venezuela (Bolivarian Republic of),native,2.7,indigenousAmerican,,1,Census 2011
+#
+# Northern America. The US: as sim/ancestry.ts US_2020 (the 2020 Census), where its block groups don't say.
+60,Bermuda,native,53,westAfrican,,0,Census 2016
+60,Bermuda,native,28,northwestEuropean,,0,Census 2016
+60,Bermuda,native,6,southEuropean,,0,Census 2016 (Portuguese)
+60,Bermuda,native,11,westAfrican,northwestEuropean,0,Census 2016
+60,Bermuda,native,2,northSouthAsian,,0,Census 2016
+124,Canada,total,40,northwestEuropean,,0,Census 2021 (White 69.1: English, French, German, Dutch, ...)
+124,Canada,total,12,gaelic,,0,Census 2021 (Scottish, Irish)
+124,Canada,total,9,eastEuropean,,0,Census 2021 (Ukrainian, Polish, ...)
+124,Canada,total,6,southEuropean,,0,Census 2021 (Italian, Portuguese, ...)
+124,Canada,total,2.1,nordic,,0,Census 2021
+124,Canada,total,5.5,northSouthAsian,,0,Census 2021 (South Asian 7.1: Punjabi, ...)
+124,Canada,total,1.6,southSouthAsian,,0,Census 2021 (Tamil, Sri Lankan, ...)
+124,Canada,total,4.7,northeastAsian,southeastAsian,0,Census 2021 (Chinese)
+124,Canada,total,0.9,northeastAsian,,0,Census 2021 (Korean, Japanese)
+124,Canada,total,3.4,westAfrican,,0,Census 2021 (Black 4.3: Caribbean, West African)
+124,Canada,total,0.9,hornAfrican,,0,Census 2021 (Black: Somali, Ethiopian, ...)
+124,Canada,total,2.6,austronesian,,0,Census 2021 (Filipino)
+124,Canada,total,1.1,southeastAsian,,0,Census 2021 (Southeast Asian)
+124,Canada,total,3,indigenousAmerican,,0,Census 2021 (First Nations, Inuit)
+124,Canada,total,2.9,westAsian,,0,Census 2021 (Arab, West Asian)
+124,Canada,total,2,indigenousAmerican,northwestEuropean,0,Census 2021 (Métis)
+124,Canada,total,1.6,indigenousAmerican,southEuropean,1,Census 2021 (Latin American)
+124,Canada,total,0.7,northwestEuropean,northeastAsian,0,Census 2021 (multiple)
+304,Greenland,native,88,indigenousAmerican,,0,est (Kalaallit)
+304,Greenland,native,12,nordic,,0,est (Danish)
+840,United States of America,total,100,us,,0,sim/ancestry.ts US_2020 (the 2020 Census)
+#
+# Oceania.
+36,Australia,native,55,northwestEuropean,,0,est (English, German, Dutch, ...)
+36,Australia,native,18,gaelic,,0,est (Irish, Scottish)
+36,Australia,native,9,southEuropean,,0,est (Italian, Greek, ...)
+36,Australia,native,4,eastEuropean,,0,est
+36,Australia,native,3.2,aboriginalAustralian,,0,Census 2021 (Aboriginal 3.2)
+36,Australia,native,0.6,melanesian,,0,Census 2021 (Torres Strait Islander)
+36,Australia,native,3,northeastAsian,southeastAsian,0,est (Chinese)
+36,Australia,native,2.5,northSouthAsian,,0,est
+36,Australia,native,1.5,southeastAsian,,0,est (Vietnamese)
+36,Australia,native,1.7,westAsian,,0,est (Lebanese, ...)
+36,Australia,native,0.5,northwestEuropean,northeastAsian,0,est
+36,Australia,native,1,austronesian,,0,est (Filipino)
+554,New Zealand,total,42,northwestEuropean,,0,Census 2023 (European 67.8: multiple answers, est)
+554,New Zealand,total,14,gaelic,,0,Census 2023 (Scottish, Irish)
+554,New Zealand,total,4,southEuropean,,0,Census 2023
+554,New Zealand,total,15,polynesian,,0,Census 2023 (Māori, Samoan, Tongan, ...)
+554,New Zealand,total,9,northwestEuropean,polynesian,0,Census 2023 (Māori and European)
+554,New Zealand,total,5,northeastAsian,southeastAsian,0,Census 2023 (Chinese)
+554,New Zealand,total,3,northeastAsian,,0,Census 2023 (Korean, Japanese)
+554,New Zealand,total,5.5,northSouthAsian,,0,Census 2023 (Indian)
+554,New Zealand,total,2,austronesian,,0,Census 2023 (Filipino)
+554,New Zealand,total,0.5,westAsian,,0,Census 2023 (MELAA)
+242,Fiji,native,58,melanesian,polynesian,0,Census 2007 (iTaukei 56.8, Rotuman)
+242,Fiji,native,37.5,northSouthAsian,,0,Census 2007 (Indo-Fijian, mostly from the north)
+242,Fiji,native,3,northwestEuropean,melanesian,0,Census 2007 (other)
+242,Fiji,native,1,northeastAsian,southeastAsian,0,Census 2007
+242,Fiji,native,0.5,northwestEuropean,,0,Census 2007
+540,New Caledonia,total,41.2,melanesian,,0,Census 2019 (Kanak)
+540,New Caledonia,total,11.2,polynesian,,0,Census 2019 (Wallisian, Futunan, Tahitian)
+540,New Caledonia,total,29.1,northwestEuropean,,0,Census 2019 (European 24.1; other)
+540,New Caledonia,total,16.2,northwestEuropean,melanesian,0,Census 2019 (several; other)
+540,New Caledonia,total,2.3,austronesian,,0,Census 2019 (Indonesian, Vietnamese)
+598,Papua New Guinea,native,95,melanesian,,0,est
+598,Papua New Guinea,native,5,melanesian,polynesian,0,est (the islands)
+316,Guam,total,49.3,austronesian,polynesian,0,Census 2020 (Chamorro 37.3, other Pacific)
+316,Guam,total,28.5,austronesian,,0,Census 2020 (Filipino 26.3, other)
+316,Guam,total,9.4,austronesian,polynesian,0,Census 2020 (two or more)
+316,Guam,total,7.8,northwestEuropean,,0,Census 2020
+316,Guam,total,4,northeastAsian,,0,Census 2020
+316,Guam,total,1,westAfrican,,0,Census 2020
+580,Northern Mariana Islands,total,38.6,austronesian,,0,Census 2020 (Filipino 35, other)
+580,Northern Mariana Islands,total,35,austronesian,polynesian,0,Census 2020 (Chamorro, Carolinian, other)
+580,Northern Mariana Islands,total,15.5,austronesian,polynesian,0,Census 2020 (two or more)
+580,Northern Mariana Islands,total,8.9,northeastAsian,,0,Census 2020 (Chinese, Korean)
+580,Northern Mariana Islands,total,2,northwestEuropean,,0,Census 2020
+16,American Samoa,native,89,polynesian,,0,Census 2020
+16,American Samoa,native,7,northwestEuropean,polynesian,0,Census 2020
+16,American Samoa,native,3,austronesian,,0,Census 2020
+16,American Samoa,native,1,northwestEuropean,,0,Census 2020
+258,French Polynesia,native,66,polynesian,,0,est
+258,French Polynesia,native,12,northwestEuropean,polynesian,0,est (Demi)
+258,French Polynesia,native,12,northwestEuropean,,0,est
+258,French Polynesia,native,5,northeastAsian,southeastAsian,0,est (Hakka)
+258,French Polynesia,native,5,northeastAsian,polynesian,0,est

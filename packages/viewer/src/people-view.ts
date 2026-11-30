@@ -37,7 +37,7 @@
 //   whoever the car's front reaches does.
 
 import {
-  AWAY_OVER, BODY, breakPerson, createPeople, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, usCountsMix,
+  AWAY_OVER, BODY, breakPerson, createPeople, namedMix, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, usCountsMix,
   WALKER, type MixRow, type People, type SidewalkNet,
 } from "@game/sim";
 import { NO_MIX, offsetPoint, placePeople, scatterPart, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
@@ -79,7 +79,8 @@ export class PeopleView implements SidewalkNet {
     this.slots.set(tc.slot, tc);
     this.seeds.set(tc.slot, seed);
     const people = tc.graph.people;
-    this.mixes.set(tc.slot, people ? people.mixes.map((counts) => usCountsMix(people.groups, counts)) : []);
+    this.mixes.set(tc.slot, people ? people.mixes.map((m) =>
+      Array.isArray(m) ? usCountsMix(people.groups, m) : "counts" in m ? usCountsMix(people.groups, m.counts, m.splits) : namedMix(m.rows)) : []);
     for (let n = 0; n < tc.graph.nodes.count; n++) {
       const id = tc.graph.nodes.osmId[n]!, list = this.nodes.get(id);
       if (list) list.push(tc.slot, n);
@@ -88,7 +89,7 @@ export class PeopleView implements SidewalkNet {
     return tc;
   }
 
-  /** Who lives along a cell's edge (its block group's mix, in the US); undefined: unknown (the sim's default). */
+  /** Who lives along a cell's edge (its block group's mix, in the US; else its country's); undefined: unknown (the sim's default). */
   private mixOf(slot: number, edge: number): MixRow[] | undefined {
     const m = this.slots.get(slot)?.graph.edges.mix?.[edge];
     return m === undefined || m === NO_MIX ? undefined : this.mixes.get(slot)?.[m];

@@ -12,7 +12,7 @@ export {
   type Have, type Job, type JobKind,
 } from "./missions.ts";
 export {
-  drawAncestry, HAIR, HAIR_COLORS, lookHair, lookSkin, ORIGIN, SKIN_COLORS, SKIN_TONES, US_2020, usCountsMix, type MixRow,
+  ANCESTRY, drawAncestry, HAIR, HAIR_COLORS, lookHair, lookOf, lookSkin, namedMix, SKIN_TONES, skinLab, US_2020, usCountsMix, type MixRow,
 } from "./ancestry.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";

@@ -701,7 +701,7 @@ pub fn build(
             match crate::demographics::people(&g.points, &g.point_start, &c.frame()) {
                 Ok((mix, mixes)) => {
                     log.push(format!(
-                        "people: {} block groups along {} edges",
+                        "people: {} mixes along {} edges",
                         mixes.len(),
                         mix.len()
                     ));

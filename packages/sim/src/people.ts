@@ -88,7 +88,7 @@ export const PERSON = {
   blowY: Float32Array,
   seed: Uint32Array,
   wait: Float32Array,   // s left standing still (waiting for the player); 0: walking
-  origin: Uint8Array,   // ORIGIN: where their ancestors are from (ancestry.ts), and a second, if two (else the same)
+  origin: Uint8Array,   // ANCESTRY: who their ancestors were (ancestry.ts), and a second, if two (else the same)
   origin2: Uint8Array,
   hispanic: Uint8Array, // 1: Hispanic or Latino
   look: Uint16Array,    // their skin and hair (ancestry.ts' lookSkin, lookHair)
