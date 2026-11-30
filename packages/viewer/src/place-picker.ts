@@ -1,6 +1,6 @@
 // Where a player starts: the URL's camera if it has one, else where they last were (kept in this browser's
 // localStorage, written every SAVE_MS while the game runs), else, for a signed-in player new to this browser (or
-// ?pick=1, which forgets the last place), a page to pick a place first: a search box (Nominatim, as place-search.ts)
+// ?pick=1, which forgets the last place), a page to pick a place first: a search box (Photon, as place-search.ts)
 // and a handful of cities around the world, over a promo shot. The game isn't about Denver; this says so before
 // anything loads.
 
