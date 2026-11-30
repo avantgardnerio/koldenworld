@@ -16,7 +16,8 @@
 // on the road and lane it takes next).
 //
 // Right of way at junctions (where the network says what's there: junction),
-// peer to peer, as drivers settle it without signs: each lane's front car
+// peer to peer, as drivers settle it without signs: each car (not only a lane's
+// front one: a platoon's cars past their line are in the junction too)
 // within LOOK s (or LOOK_M m) of a junction asks to cross it, its path a chord
 // from its road's incoming side to its next road's outgoing side (right-hand
 // traffic keeps right: incoming just counterclockwise of a road's bearing out
@@ -54,14 +55,18 @@
 // the way onward is picked when it enters a road, so the renderer can draw it
 // turning through the junction ahead, and still finish the turn it began at
 // the last one. Picking: no U-turns unless it's a dead end; where the network
-// says what's at junctions, only turns its lane allows (the rightmost lane
+// says what's at junctions, only turns its lane allows (straight on is only the
+// straightest way, within STRAIGHT°; every other is a right or a left by its
+// side of that, however shallow; the rightmost lane
 // straight or right, the leftmost straight or left, one between straight; one
 // lane, any) and not into a road backed up to its start (every lane's last car
-// within ROOM of it and slow); none fitting, any; each road weighted down TURN_OFF a class below
+// within ROOM of it and slow), nor a dead end (no way on but back); none
+// fitting, any; each road weighted down TURN_OFF a class below
 // the one it's on (through traffic stays on through roads, out of parking
 // lots); straight on, the lane keeps its place counted from the right,
 // spreading over lanes the new road adds; turning, it takes the nearest (left
-// into the leftmost, right into the rightmost).
+// into the leftmost, right into the rightmost), except where every lane must
+// turn: side by side, each keeping its place.
 //
 // The step is a batch pass over the columns (speed and distance for every
 // car) followed by a row pass with a cursor for the few cars that reached the
@@ -228,28 +233,54 @@ function planNext(cars: Cars, net: RoadNet, i: number, rng: Rng, other = false):
   c.ndir[i] = exits[k + 2]!;
   const nextLanes = net.lanes(exits[k]!, exits[k + 1]!, exits[k + 2]!);
   c.nlane[i] = nextLane(c.lane[i]!, net.lanes(cell, edge, dir), nextLanes, rng);
-  // Turning: into the nearest lane (left into the leftmost, right into the rightmost).
+  // Turning: into the nearest lane (left into the leftmost, right into the rightmost); where every lane must turn
+  // (no other way on), side by side, each keeping its place counted from the side it turns to.
   if (net.junction) {
-    net.junction(cell, edge, dir, J);
-    net.junction(exits[k]!, exits[k + 1]!, -exits[k + 2]!, X);
-    const t = deg360(X[JUNCTION.bearing]! - (J[JUNCTION.bearing]! + 180)), turn = t > 180 ? t - 360 : t;
-    if (turn < -STRAIGHT) c.nlane[i] = 0;
-    else if (turn > STRAIGHT) c.nlane[i] = nextLanes - 1;
+    const side = sideOf(net, cell, edge, dir, exits[k]!, exits[k + 1]!, exits[k + 2]!);
+    const lanes = net.lanes(cell, edge, dir), lane = c.lane[i]!;
+    if (side < 0) c.nlane[i] = lane === 0 ? 0 : Math.min(lane, nextLanes - 1);
+    else if (side > 0 && lane === lanes - 1) c.nlane[i] = nextLanes - 1;
   }
 }
 
 /** Weight of a road one class below the one a car is on, as a way onward (squared two below, and so on). */
 export const TURN_OFF = 0.4;
-/** A turn within this many degrees of straight on is straight. */
-const STRAIGHT = 30;
-let weights = new Float64Array(0);
+/** Straight on is the straightest way on, if it's within this many degrees of straight (a T has none). */
+const STRAIGHT = 45;
+const around: number[] = [];
+
+/**
+ * Which side of straight on the way (nc, ne, nd) from the end of (cell, edge, dir) is: 0 straight on (the straightest
+ * way, within STRAIGHT), 1 right, −1 left, however shallow: every other way is a turn, by its side of straight on.
+ */
+function sideOf(net: RoadNet, cell: number, edge: number, dir: number, nc: number, ne: number, nd: number): number {
+  const turnTo = (c2: number, e2: number, d2: number) => {
+    net.junction!(c2, e2, -d2, X);
+    const t = deg360(X[JUNCTION.bearing]! - (J[JUNCTION.bearing]! + 180));
+    return t > 180 ? t - 360 : t;
+  };
+  net.junction!(cell, edge, dir, J);
+  around.length = 0;
+  net.exits(cell, edge, dir, around);
+  let straight = Infinity, straightest = 0;
+  for (let k = 0; k < around.length; k += 3) {
+    if (around[k] === cell && around[k + 1] === edge && around[k + 2] === -dir) continue;
+    const t = turnTo(around[k]!, around[k + 1]!, around[k + 2]!);
+    if (Math.abs(t) < Math.abs(straight)) [straight, straightest] = [t, k];
+  }
+  const turn = turnTo(nc, ne, nd);
+  if (Math.abs(straight) > STRAIGHT) return Math.sign(turn) || 1;
+  if (around[straightest] === nc && around[straightest + 1] === ne && around[straightest + 2] === nd) return 0;
+  return turn > straight ? 1 : -1;
+}
+let weights = new Float64Array(0), sides = new Int8Array(0);
 /** The way onward not to pick again (cell, edge, dir), as planNext sets it for pickExit. */
 const NO_AVOID: [number, number, number] = [-1, -1, 0];
 let avoid = NO_AVOID;
 
 /**
  * Which of the first `options` exits (triples in exits) a car in `lane` of (cell, edge, dir) takes: one its lane
- * allows and that isn't backed up to its start (any, if none is), weighted by class (TURN_OFF a class down). Uniform
+ * allows, that isn't backed up to its start nor a dead end (any, if none is), weighted by class (TURN_OFF a class down). Uniform
  * without junction knowledge.
  */
 function pickExit(
@@ -258,18 +289,21 @@ function pickExit(
   if (!net.junction) return rng.int(options);
   if (weights.length < options) weights = new Float64Array(2 * options);
   net.junction(cell, edge, dir, J);
-  const here = J[JUNCTION.bearing]!, rank = Math.floor(J[JUNCTION.rank]! / 16), lanes = net.lanes(cell, edge, dir);
+  const rank = Math.floor(J[JUNCTION.rank]! / 16), lanes = net.lanes(cell, edge, dir);
   const [right, left] = [lane === lanes - 1, lane === 0];
-  // Its lane's turns, open and new; else its lane's turns; else any.
+  if (sides.length < options) sides = new Int8Array(2 * options);
+  for (let k = 0; k < options; k++) sides[k] = sideOf(net, cell, edge, dir, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!);
+  // Its lane's turns, open, new and going somewhere; else its lane's turns going somewhere; else its lane's turns;
+  // else any.
   let total = 0;
-  for (let pass = 0; pass < 3 && total === 0; pass++) {
+  for (let pass = 0; pass < 4 && total === 0; pass++) {
     for (let k = 0; k < options; k++) {
       net.junction(exits[3 * k]!, exits[3 * k + 1]!, -exits[3 * k + 2]!, X);
-      const t = deg360(X[JUNCTION.bearing]! - (here + 180)), turn = t > 180 ? t - 360 : t;
-      const allowed = lanes === 1 || Math.abs(turn) <= STRAIGHT || (turn > 0 ? right : left);
+      const allowed = lanes === 1 || sides[k] === 0 || (sides[k]! > 0 ? right : left);
       const open = !backedUp(net, c, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!)
         && !(exits[3 * k] === avoid[0] && exits[3 * k + 1] === avoid[1] && exits[3 * k + 2] === avoid[2]);
-      const fits = pass === 0 ? allowed && open : pass === 1 ? allowed : true;
+      const somewhere = pass >= 2 || !deadEnd(net, exits[3 * k]!, exits[3 * k + 1]!, exits[3 * k + 2]!);
+      const fits = pass === 0 ? allowed && open && somewhere : pass === 1 ? allowed && somewhere : pass === 2 ? allowed : true;
       const w = fits ? TURN_OFF ** Math.max(0, rank - Math.floor(X[JUNCTION.rank]! / 16)) : 0;
       weights[k] = w;
       total += w;
@@ -329,18 +363,12 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
     const gap = ahead < 0 ? Infinity : c.s[ahead]! - c.s[i]!;
     if (gap > LANE_LOOK || c.speed[ahead]! > 0.8 * c.target[i]!) continue;
     // The turn it's taking: which lanes allow it.
-    let turn = 0;
-    if (c.ncell[i] !== NONE) {
-      net.junction(c.cell[i]!, c.edge[i]!, c.dir[i]!, J);
-      net.junction(c.ncell[i]!, c.nedge[i]!, -c.ndir[i]!, X);
-      const t = deg360(X[JUNCTION.bearing]! - (J[JUNCTION.bearing]! + 180));
-      turn = t > 180 ? t - 360 : t;
-    }
+    const side = c.ncell[i] === NONE ? 0 : sideOf(net, c.cell[i]!, c.edge[i]!, c.dir[i]!, c.ncell[i]!, c.nedge[i]!, c.ndir[i]!);
     let best = -1, bestGap = gap + LANE_GAIN;
     for (const to of [c.lane[i]! - 1, c.lane[i]! + 1]) {
       if (to < 0 || to >= lanes) continue;
-      if (turn > STRAIGHT && to !== lanes - 1) continue;
-      if (turn < -STRAIGHT && to !== 0) continue;
+      if (side > 0 && to !== lanes - 1) continue;
+      if (side < 0 && to !== 0) continue;
       const [lead, follow] = near(laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, to), c.s[i]!);
       const room = lead < 0 ? Infinity : c.s[lead]! - c.s[i]!;
       if (room < CAR_LENGTH + GAP) continue;
@@ -353,7 +381,7 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
     c.target[i] = laneSpeed(net.speedLimit(c.cell[i]!, c.edge[i]!), lanes, best);
     c.settle[i] = LANE_SETTLE;
     // Straight on, the lane it'll take next keeps its place counted from the right.
-    if (c.ncell[i] !== NONE && Math.abs(turn) <= STRAIGHT) {
+    if (c.ncell[i] !== NONE && side === 0) {
       c.nlane[i] = Math.max(0, net.lanes(c.ncell[i]!, c.nedge[i]!, c.ndir[i]!) - lanes + best);
     }
   }
@@ -361,6 +389,17 @@ function changeLanes(cars: Cars, net: RoadNet, dt: number): void {
 /** Lane changes: not within this far (m) of a road's ends; for a car ahead within LANE_LOOK m; to a lane whose car ahead
  * is LANE_GAIN m further on; sliding LANE_SLIDE lanes a second; then not again for LANE_SETTLE s. */
 const LANE_CLEAR = 15, LANE_LOOK = 40, LANE_GAIN = 15, LANE_SLIDE = 0.5, LANE_SETTLE = 4;
+
+const beyond: number[] = [];
+/** Whether (cell, edge, dir) leads nowhere: no way on from its end but back. */
+function deadEnd(net: RoadNet, cell: number, edge: number, dir: number): boolean {
+  beyond.length = 0;
+  net.exits(cell, edge, dir, beyond);
+  for (let k = 0; k < beyond.length; k += 3) {
+    if (!(beyond[k] === cell && beyond[k + 1] === edge && beyond[k + 2] === -dir)) return false;
+  }
+  return true;
+}
 
 /** Whether every lane of (cell, edge, dir) has its last car (as the last right-of-way pass saw them) at its start, slow. */
 function backedUp(net: RoadNet, c: Cars["c"], cell: number, edge: number, dir: number): boolean {
@@ -545,7 +584,6 @@ const queued = new Map<number, number>();
 const holder = new Map<number, number>(), holdLeft = new Map<number, number>();
 const back = new Map<number, number>();
 let askOrder = new Uint32Array(0);
-const front = new Map<number, number>();
 
 /** Degrees in [0, 360). */
 const deg360 = (a: number) => ((a % 360) + 360) % 360;
@@ -596,7 +634,7 @@ let lastAsks = 0;
 let heldBy = new Int32Array(0);
 
 /**
- * Each car's cap from the junctions ahead (Infinity: free to go): every lane's front car near a junction asks, and
+ * Each car's cap from the junctions ahead (Infinity: free to go): every car near a junction asks, and
  * one that must yield to another is capped to stop at its line. Cars stopped at their line count their wait.
  */
 function rightOfWay(cars: Cars, net: RoadNet, dt: number, rng: Rng): Float32Array {
@@ -627,21 +665,21 @@ function rightOfWay(cars: Cars, net: RoadNet, dt: number, rng: Rng): Float32Arra
       holdLeft.delete(node);
     } else holdLeft.set(node, left);
   }
-  // Each lane's front car (the one furthest along) and back car (the one least far); each road's stopped cars.
-  front.clear();
+  // Each lane's back car (the one least far); each road's stopped cars.
   back.clear();
   queued.clear();
   for (let i = 0; i < n; i++) {
-    const k = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.lane[i]!), f = front.get(k), b = back.get(k);
-    if (f === undefined || c.s[i]! > c.s[f]!) front.set(k, i);
+    const k = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, c.lane[i]!), b = back.get(k);
     if (b === undefined || c.s[i]! < c.s[b]!) back.set(k, i);
     if (c.speed[i]! < STOPPED) {
       const road = laneKey(c.cell[i]!, c.edge[i]!, c.dir[i]!, 0);
       queued.set(road, (queued.get(road) ?? 0) + 1);
     }
   }
+  // Every car near a junction asks, not only each lane's front one: a platoon's cars past their line are in it too
+  // (only asking once its leader left, the next would already be past its line, going whatever crossed it).
   let asks = 0;
-  for (const i of front.values()) {
+  for (let i = 0; i < n; i++) {
     if (c.ncell[i] === NONE || c.held[i]) continue;
     const ahead = c.length[i]! - c.s[i]!, v = c.speed[i]!;
     if (ahead > Math.max(LOOK_M, v * LOOK)) {
