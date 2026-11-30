@@ -40,10 +40,10 @@ export function wallGrid(b: Buildings, doors: Doors = NO_DOORS, units?: Units): 
         const j = k + 1 < e ? k + 1 : a;  // rings are open
         const [px, py, qx, qy] = [b.points[2 * k]!, b.points[2 * k + 1]!, b.points[2 * j]!, b.points[2 * j + 1]!];
         const len = Math.hypot(qx - px, qy - py), [dx, dy] = len > 0 ? [(qx - px) / len, (qy - py) / len] : [0, 0];
-        // The wall between its doors.
+        // The wall between its open doors (a front door stays shut: wall).
         let from = 0;
-        const openings = len > 0 ? doorsAlong(doors, byBuilding, i, px, py, dx, dy, len) : [];
-        for (let o = 0; o <= openings.length; o += 2) {
+        const openings = len > 0 ? doorsAlong(doors, byBuilding, i, px, py, dx, dy, len, false) : [];
+        for (let o = 0; o <= openings.length; o += 3) {
           const to = o < openings.length ? openings[o]! : len;
           if (to > from || len === 0) {
             seg.push(px + dx * from, py + dy * from, px + dx * to, py + dy * to);

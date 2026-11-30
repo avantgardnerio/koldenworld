@@ -1,6 +1,7 @@
 // Doors into buildings: where businesses' doors are (businesses.ts puts one
-// under each sign), as columns, and the queries the building mesh and the
-// walls need: a building's doors, and where along a wall they open. Pure.
+// under each sign), and every other building's front door, as columns, and the
+// queries the building mesh and the walls need: a building's doors, and where
+// along a wall they open. Pure.
 
 /**
  * A door: this wide and tall, set this far into its wall's opening (the reveal is `reveal` deep), at least `margin`
@@ -10,8 +11,9 @@
 export const DOOR = { width: 1.0, height: 2.2, inset: 0.12, reveal: 0.25, margin: 0.3, street: 1, headroom: 0.3 };
 
 /**
- * Doors, as columns: each the door of business `poi` (a row of Pois) in building row `building`, its middle at the
- * foot of the wall (x, y, z: m in the cell's frame), the wall running (ux, uy) (as its ring: outward is (uy, −ux)).
+ * Doors, as columns: each the door of business `poi` (a row of Pois; −1: a front door, kept shut) in building row
+ * `building`, its middle at its sill, the ground at the foot of the wall (x, y, z: m in the cell's frame), the wall
+ * running (ux, uy) (as its ring: outward is (uy, −ux)).
  */
 export interface Doors {
   count: number;
@@ -49,23 +51,24 @@ const ON_WALL = 0.01;
 const along: number[] = [];
 
 /**
- * Building i's doors on the wall from (x0, y0), `len` m along (dx, dy): their openings as (from, to) pairs, m along
- * it, in order, flat in an array reused by the next call.
+ * Building i's doors on the wall from (x0, y0), `len` m along (dx, dy): their openings as (from, to, door) triples,
+ * m along it, in order, flat in an array reused by the next call. shut: front doors too (else only businesses').
  */
 export function doorsAlong(
-  d: Doors, index: DoorIndex, i: number, x0: number, y0: number, dx: number, dy: number, len: number,
+  d: Doors, index: DoorIndex, i: number, x0: number, y0: number, dx: number, dy: number, len: number, shut = true,
 ): number[] {
   along.length = 0;
   for (let n = index.start[i]!; n < index.start[i + 1]!; n++) {
     const k = index.order[n]!, [rx, ry] = [d.x[k]! - x0, d.y[k]! - y0];
     const s = rx * dx + ry * dy;
+    if (!shut && d.poi[k]! < 0) continue;
     if (Math.abs(rx * dy - ry * dx) > ON_WALL || s - DOOR.width / 2 < 0 || s + DOOR.width / 2 > len) continue;
-    along.push(s - DOOR.width / 2, s + DOOR.width / 2);
+    along.push(s - DOOR.width / 2, s + DOOR.width / 2, k);
   }
-  // Few per wall: sort the pairs by where they start.
-  for (let a = 2; a < along.length; a += 2) {
-    for (let b = a; b > 0 && along[b - 2]! > along[b]!; b -= 2) {
-      [along[b - 2], along[b - 1], along[b], along[b + 1]] = [along[b]!, along[b + 1]!, along[b - 2]!, along[b - 1]!];
+  // Few per wall: sort the triples by where they start.
+  for (let a = 3; a < along.length; a += 3) {
+    for (let b = a; b > 0 && along[b - 3]! > along[b]!; b -= 3) {
+      for (let c = 0; c < 3; c++) [along[b - 3 + c], along[b + c]] = [along[b + c]!, along[b - 3 + c]!];
     }
   }
   return along;

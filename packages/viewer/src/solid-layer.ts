@@ -30,9 +30,10 @@ in vec3 a_pos;
 in vec4 a_normal;     // x, y, z, and how occluded (0..1: walls darken toward the ground)
 in uint a_mat;
 in float a_shade;
-in vec4 a_facade;     // m along the wall from its first bay, m above its bottom, the bays' width, the wall's height
+in vec4 a_facade;     // m along the wall from its first bay, m above the floor level, the bays' width, the wall's top above it
 in float a_floor;     // floor height, dm (0: no windows), + 128 for a shop's ground floor
 in uint a_paint;      // index into u_paints; 0: the material's color
+in float a_start;     // where its windows (a shop's: its shopfront) start, m above the floor level
 uniform vec3 u_paints[${MAX_MATERIALS}];
 uniform vec4 u_windows[${MAX_MATERIALS}];  // per material: bay width, window width, sill, window height (m); 0: none
 uniform bool u_terrain;    // ground: natural kinds colored per pixel by height and slope
@@ -46,6 +47,7 @@ flat out float v_natural;
 out vec4 v_facade;
 out float v_floor;
 out float v_shop;
+out float v_start;
 out vec4 v_window;
 out vec3 v_normal;
 out vec3 v_color;
@@ -58,6 +60,7 @@ void main() {
   v_occluded = a_normal.w;
   v_color = (a_paint > 0u ? u_paints[a_paint] : u_colors[a_mat]) * (0.9 + 0.2 * a_shade);
   v_facade = a_facade;
+  v_start = a_start;
   v_shop = a_floor >= 128.0 ? 1.0 : 0.0;
   v_floor = mod(a_floor, 128.0) * 0.1;
   v_window = u_windows[a_mat];
@@ -92,6 +95,7 @@ in float v_occluded;
 in vec4 v_facade;
 in float v_floor;
 in float v_shop;
+in float v_start;
 in vec4 v_window;
 out vec4 color;
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
@@ -126,16 +130,20 @@ void main() {
   float fh = v_floor, bay = v_window.x;
   if (fh > 0.0 && bay > 0.0) {
     float ww = v_window.y, sill = v_window.z, wh = min(v_window.w, fh - sill - 0.3);
-    // A shop's ground floor: a shopfront, glass nearly bay to bay, from just off the ground to under its sign.
-    if (v_shop > 0.5 && v_facade.y < fh) {
+    float u = v_facade.x, v = v_facade.y, span = v_facade.z, top = v_facade.w, start = v_start;
+    float cy = mod(v, fh) - sill;
+    // A shop's ground floor: a shopfront, glass nearly bay to bay, from just off its sill to under its sign, at the
+    // first floor line a door and its headroom (2.5 m: DOOR) above the sill (streetTop).
+    float street = fh * ceil((start + 2.5) / fh - 1e-4);
+    if (v_shop > 0.5 && v < street) {
       ww = 0.86 * bay;
       sill = 0.35;
-      wh = fh - 0.8 - sill;
+      wh = street - start - 0.8 - sill;
+      cy = v - start - sill;
     }
-    float u = v_facade.x, v = v_facade.y, span = v_facade.z, top = v_facade.w;
     float floors = floor(top / fh + 0.01);
-    float inside = step(0.0, u) * step(u, span) * step(v, floors * fh);
-    vec2 cell = vec2(mod(u, bay) - 0.5 * bay, mod(v, fh) - sill);
+    float inside = step(0.0, u) * step(u, span) * step(start, v) * step(v, floors * fh);
+    vec2 cell = vec2(mod(u, bay) - 0.5 * bay, cy);
     // How much of the pixel is glass, with a pixel's antialiasing at the window's edges.
     float glass = clamp((0.5 * ww - abs(cell.x)) / fw.x + 0.5, 0.0, 1.0) * clamp(min(cell.y, wh - cell.y) / fw.y + 0.5, 0.0, 1.0);
     float far = smoothstep(0.25, 0.6, max(fw.x / bay, fw.y / fh));
@@ -168,7 +176,7 @@ function program(gl: WebGL2RenderingContext): WebGLProgram {
   p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
-  ["a_pos", "a_normal", "a_mat", "a_shade", "a_facade", "a_floor", "a_paint"].forEach((name, i) => gl.bindAttribLocation(p!, i, name));
+  ["a_pos", "a_normal", "a_mat", "a_shade", "a_facade", "a_floor", "a_paint", "a_start"].forEach((name, i) => gl.bindAttribLocation(p!, i, name));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
   programs.set(gl, p);
@@ -177,8 +185,8 @@ function program(gl: WebGL2RenderingContext): WebGLProgram {
 
 export function createSolidLayer(
   gl: WebGL2RenderingContext,
-  mesh: Omit<BuildingMesh, "indices" | "facade" | "floor" | "paint"> & {
-    indices: Uint16Array | Uint32Array; facade?: Float32Array; floor?: Uint8Array; paint?: Uint8Array;
+  mesh: Omit<BuildingMesh, "indices" | "facade" | "floor" | "start" | "paint"> & {
+    indices: Uint16Array | Uint32Array; facade?: Float32Array; floor?: Uint8Array; start?: Float32Array; paint?: Uint8Array;
   },
   colors: Float32Array,
   windows?: Float32Array,  // vec4 per material (window style), for buildings
@@ -202,10 +210,11 @@ export function createSolidLayer(
     { data: mesh.normals, size: 4, type: gl.BYTE, normalized: true, stride: 4 },
     { data: mesh.material, size: 1, type: gl.UNSIGNED_BYTE, normalized: false, stride: 0, integer: true },
     { data: mesh.shade, size: 1, type: gl.UNSIGNED_BYTE, normalized: true, stride: 0 },
-    ...(mesh.facade && mesh.floor && mesh.paint ? [
+    ...(mesh.facade && mesh.floor && mesh.paint && mesh.start ? [
       { data: mesh.facade, size: 4, type: gl.FLOAT, normalized: false, stride: 0 },
       { data: mesh.floor, size: 1, type: gl.UNSIGNED_BYTE, normalized: false, stride: 0 },
       { data: mesh.paint!, size: 1, type: gl.UNSIGNED_BYTE, normalized: false, stride: 0, integer: true },
+      { data: mesh.start!, size: 1, type: gl.FLOAT, normalized: false, stride: 0 },
     ] : []),
   ].map((a, i) => {
     const buf = gl.createBuffer();
@@ -233,6 +242,7 @@ export function createSolidLayer(
         gl.vertexAttrib4f(4, 0, 0, 0, 0);
         gl.vertexAttrib1f(5, 0);
         gl.vertexAttribI4ui(6, 0, 0, 0, 0);
+        gl.vertexAttrib1f(7, 0);
       }
       gl.uniform4fv(uWindows, windows ?? noWindows);
       gl.uniform3fv(uPaints, paints ?? noPaints);

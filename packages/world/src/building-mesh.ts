@@ -12,8 +12,16 @@
 //
 // Windows are drawn by the shader from where each wall vertex is on its
 // façade (facade: m along the wall from its first whole window bay, m above
-// the wall's bottom, the width of its whole bays, the wall's height) and the
-// building's floor height (floor, dm; 0: none). Only whole windows: a wall too
+// the building's floor level, the width of its whole bays, the wall's top above
+// the floor level; start: where its windows start, m above the floor level)
+// and the building's floor height (floor, dm; 0: none). Floors are level: their
+// lines are the floor level (its highest door's sill, else the highest ground
+// under it) plus or minus whole floors, so on a slope the windows go on down
+// to the ground (start: the lowest whole floor). A shop's ground floor
+// (shopfront glass) is stepped instead: from each door's sill (start) up to the
+// first floor line a door and its headroom above it (streetTop), the wall
+// split halfway between doors. Under a sill above the ground, wall and a step.
+// Only whole windows: a wall too
 // short for a bay (a curve's facets, a dome) has none, nor do utility
 // buildings, small parts on top of others (air conditioners, stair housings),
 // and domes. Floors come from building:levels where tagged.
@@ -40,6 +48,7 @@ export interface BuildingMesh {
   shade: Uint8Array;        // per-building variation 0..255, stable per OSM id
   facade: Float32Array;     // per vertex: m along the wall from its first bay, m above its bottom, bays' width, wall height
   floor: Uint8Array;        // per vertex: floor height, dm (0: no windows), + SHOPFRONT for a shop's ground floor
+  start: Float32Array;      // per vertex: where its façade's windows (or shopfront) start, m above the floor level
   paint: Uint8Array;        // per vertex: index into the viewer's PAINTS; 0: the material's color
   indices: Uint32Array;
 }
@@ -91,9 +100,10 @@ export function idShade(osmId: number): number {
 
 /**
  * shopfront: per building row, 1 where it has businesses (its ground floor becomes a shopfront); doors: openings cut
- * into the walls (businesses' doors), each lined with a reveal.
+ * into the walls (businesses' and front doors), each lined with a reveal; level: per building row, its floor level
+ * (m in the frame; default its walls' bottom).
  */
-export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS): BuildingMesh {
+export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS, level?: Float32Array): BuildingMesh {
   const byBuilding = doorIndex(doors, b.count);
   const totalPoints = b.points.length / 2;
   // Room for 6 vertices per wall (with its dark band) and one per roof point; grown if pitched roofs need more.
@@ -104,6 +114,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
   let shade = new Uint8Array(vertexCap);
   let facade = new Float32Array(4 * vertexCap);
   let floorDm = new Uint8Array(vertexCap);
+  let starts = new Float32Array(vertexCap);
   let paints = new Uint8Array(vertexCap);
   let indices = new Uint32Array(indexCap);
   let v = 0, ix = 0;
@@ -118,15 +129,17 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
       vertexCap = 2 * (v + nv);
       [positions, normals, facade] = [grow(positions, 3 * vertexCap), grow(normals, 4 * vertexCap), grow(facade, 4 * vertexCap)];
       [material, shade, floorDm, paints] = [grow(material, vertexCap), grow(shade, vertexCap), grow(floorDm, vertexCap), grow(paints, vertexCap)];
+      starts = grow(starts, vertexCap);
     }
     if (ix + ni > indexCap) indices = grow(indices, indexCap = 2 * (ix + ni));
   };
 
   // Where on its façade a wall vertex is (see the top), and its building's floor height; nothing for a roof.
-  const at = { u: 0, v: 0, span: 0, wall: 0, floor: 0, paint: 0, shop: false };
+  const at = { u: 0, v: 0, span: 0, wall: 0, floor: 0, start: 0, paint: 0, shop: false };
   const vertex = (x: number, y: number, z: number, nx: number, ny: number, nz: number, mat: number, sh: number, ao = 0) => {
     facade.set([at.u, at.v, at.span, at.wall], 4 * v);
     floorDm[v] = Math.round(at.floor * 10) | (at.shop && at.floor > 0 ? SHOPFRONT : 0);
+    starts[v] = at.start;
     paints[v] = at.paint;
     positions[3 * v] = x;
     positions[3 * v + 1] = y;
@@ -176,7 +189,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     if (!(b.height[i]! > b.minHeight[i]!)) continue;
     // Heights are above the ground; base is the ground's lowest point under the building, so on a
     // slope the uphill walls run into the ground rather than the building floating.
-    const top = b.base[i]! + b.height[i]!, bottom = b.base[i]! + b.minHeight[i]!;
+    const top = b.base[i]! + b.height[i]!, bottom = b.base[i]! + b.minHeight[i]!, lvl = level?.[i] ?? bottom;
     const wallMat = groups[b.kind[i]!]! * 2, roofMat = wallMat + 1;
     const sh = idShade(b.osmId[i]!);
     const r0 = b.ringStart[i]!, r1 = b.ringStart[i + 1]!;
@@ -192,9 +205,12 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     // Walls: each edge's outward normal, then each corner's (smooth or creased), then a quad per edge, split at the
     // top of its dark band.
     const band = Math.min(top, bottom + AO_BAND);
-    const style = windows(b, i, groups[b.kind[i]!]!);
+    const style = windows(b, i, groups[b.kind[i]!]!), fh = floorHeight(b, i);
     at.shop = shopfront?.[i] === 1;
-    const wall = top - bottom;
+    const wall = top - lvl;
+    // Where windows start on a wall without a shop's door: a shop's at the floor level, plain wall below; anything
+    // else's at its lowest whole floor above the ground.
+    const plain = at.shop ? 0 : -Math.floor((lvl - bottom) / fh + 1e-6) * fh;
     at.paint = wallPaint;
     const outlines: Float64Array[] = [];
     for (let r = r0; r < r1; r++) {
@@ -217,17 +233,17 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
         Object.assign(at, { span: bays * (style?.bay ?? 0), wall, floor: bays > 0 ? style!.floor : 0 });
         const [dx, dy] = [(xj - xi) / len, (yj - yi) / len], [ex, ey] = [edges[2 * k]!, edges[2 * k + 1]!];
         const darker = (z: number) => (band > bottom ? Math.min(1, Math.max(0, (band - z) / (band - bottom))) : 0);
-        // The wall from u0 to u1 m along it, from height `from` up: rows of two vertices (u0, u1) at `from`, the band's
-        // top, the top; each pair of rows a quad, counterclockwise from outside. Its ends take the corners' normals.
-        const column = (u0: number, u1: number, from: number) => {
+        // The wall from u0 to u1 m along it, from height `from` up to `to`: rows of two vertices (u0, u1) at `from`, the
+        // band's top, `to`; each pair of rows a quad, counterclockwise from outside. Its ends take the corners' normals.
+        const column = (u0: number, u1: number, from: number, to = top) => {
           const [x0, y0, x1, y1] = [xi + dx * u0, yi + dy * u0, xi + dx * u1, yi + dy * u1];
           const [n0x, n0y] = u0 === 0 ? [si, ti] : [ex, ey], [n1x, n1y] = u1 === len ? [sj, tj] : [ex, ey];
           const row = (z0: number, z1: number, ao: number) => {
             at.u = u0 - offset;
-            at.v = z0 - bottom;
+            at.v = z0 - lvl;
             const first = vertex(x0, y0, z0, n0x, n0y, 0, wallMat, sh, ao);
             at.u = u1 - offset;
-            at.v = z1 - bottom;
+            at.v = z1 - lvl;
             vertex(x1, y1, z1, n1x, n1y, 0, wallMat, sh, ao);
             return first;
           };
@@ -235,12 +251,13 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
           const q = row(from, from, darker(from));
           let rows = 1;
           if (band > from) {
-            row(band, band, 0);
+            row(Math.min(band, to), Math.min(band, to), darker(Math.min(band, to)));
             rows++;
           }
-          if (band < top) {
+          if (band < to) {
             // Up to the roof: the eaves, or a gable's slope.
-            row(top + rise(x0, y0), top + rise(x1, y1), 0);
+            const [r0, r1] = to === top ? [rise(x0, y0), rise(x1, y1)] : [0, 0];
+            row(to + r0, to + r1, 0);
             rows++;
           }
           for (let r = 0; r + 1 < rows; r++) {
@@ -268,30 +285,46 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
           ix += 6;
           Object.assign(at, save);
         };
-        // A door's opening, DOOR.reveal deep: its jambs facing into it, the lintel facing down.
-        const reveal = (d0: number, d1: number) => {
-          const head = bottom + DOOR.height, [rx, ry] = [-ex * DOOR.reveal, -ey * DOOR.reveal];
+        // A door's opening from its sill, DOOR.reveal deep: its jambs facing into it, the lintel facing down, and over
+        // wall under it, a step up to it.
+        const reveal = (d0: number, d1: number, sill: number) => {
+          const head = sill + DOOR.height, [rx, ry] = [-ex * DOOR.reveal, -ey * DOOR.reveal];
           const p = (u: number, z: number, inner: boolean): Vec3 => [xi + dx * u + (inner ? rx : 0), yi + dy * u + (inner ? ry : 0), z];
-          face([p(d0, bottom, false), p(d0, bottom, true), p(d0, head, true), p(d0, head, false)], [dx, dy, 0]);
-          face([p(d1, bottom, false), p(d1, bottom, true), p(d1, head, true), p(d1, head, false)], [-dx, -dy, 0]);
+          face([p(d0, sill, false), p(d0, sill, true), p(d0, head, true), p(d0, head, false)], [dx, dy, 0]);
+          face([p(d1, sill, false), p(d1, sill, true), p(d1, head, true), p(d1, head, false)], [-dx, -dy, 0]);
           face([p(d0, head, false), p(d0, head, true), p(d1, head, true), p(d1, head, false)], [0, 0, -1]);
+          if (sill > bottom) face([p(d0, sill, false), p(d1, sill, false), p(d1, sill, true), p(d0, sill, true)], [0, 0, 1]);
         };
-        // The wall around its doors: full height between them, above each from its top; each opening lined.
+        // The wall around its doors: full height between them, above each from its top, under each up to its sill;
+        // each opening lined. A shop's stretches start at their doors' sills (split halfway between two doors).
+        const openings = doorsAlong(doors, byBuilding, i, xi, yi, dx, dy, len), m = openings.length / 3;
+        const stepped = at.shop && m > 0, sill = (o: number) => doors.z[openings[3 * o + 2]!]!;
         let from = 0;
-        const openings = doorsAlong(doors, byBuilding, i, xi, yi, dx, dy, len);
-        for (let o = 0; o < openings.length; o += 2) {
-          const [d0, d1] = [openings[o]!, openings[o + 1]!];
-          column(from, d0, bottom);
-          column(d0, d1, bottom + DOOR.height);
-          reveal(d0, d1);
+        for (let o = 0; o <= m; o++) {
+          const to = o < m ? openings[3 * o]! : len;
+          if (stepped) {
+            const mid = o === 0 ? from : o === m ? to : (from + to) / 2;
+            at.start = sill(Math.max(0, o - 1)) - lvl;
+            if (mid > from) column(from, mid, bottom);
+            at.start = sill(Math.min(m - 1, o)) - lvl;
+            if (to > mid) column(mid, to, bottom);
+          } else {
+            at.start = plain;
+            if (to > from || o === m) column(from, to, bottom);
+          }
+          if (o === m) break;
+          const [d0, d1, s] = [openings[3 * o]!, openings[3 * o + 1]!, sill(o)];
+          if (stepped) at.start = s - lvl;
+          if (s > bottom) column(d0, d1, bottom, s);
+          column(d0, d1, s + DOOR.height);
+          reveal(d0, d1, s);
           from = d1;
         }
-        column(from, len, bottom);
       }
     }
 
     // Roof
-    Object.assign(at, { u: 0, v: 0, span: 0, wall: 0, floor: 0, paint: roofPaint });
+    Object.assign(at, { u: 0, v: 0, span: 0, wall: 0, floor: 0, start: 0, paint: roofPaint });
     if (roof) {
       pitched(roof, outlines[0]!, top, roofMat, sh);
       continue;
@@ -321,6 +354,7 @@ export function buildingMesh(b: Buildings, shopfront?: Uint8Array, doors: Doors 
     shade: shade.slice(0, v),
     facade: facade.slice(0, 4 * v),
     floor: floorDm.slice(0, v),
+    start: starts.slice(0, v),
     paint: paints.slice(0, v),
     indices: indices.slice(0, ix),
   };
@@ -372,6 +406,14 @@ function windows(b: Buildings, i: number, group: number): WindowStyle | null {
   const r = b.ringStart[i]!, a = b.pointStart[r]!, e = b.pointStart[r + 1]!;
   if (b.isPart[i] && b.minHeight[i]! > 0 && Math.abs(signedArea2(b.points, a, e)) / 2 < EQUIPMENT_AREA) return null;
   return { ...style, floor: floorHeight(b, i) };
+}
+
+/**
+ * The top of a ground floor whose door's sill is at `sill` (m in the frame): the first of a building's floor lines
+ * (its floor level plus or minus whole floors) a door and its headroom above the sill.
+ */
+export function streetTop(level: number, floor: number, sill: number): number {
+  return level + floor * Math.ceil((sill + DOOR.height + DOOR.headroom - level) / floor - 1e-6);
 }
 
 /** A building's floor height, m: from building:levels where tagged, else its group's (as its windows use). */

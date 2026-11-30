@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildBuildings, buildingMesh, buildPois, businessSigns, enuFrame, enuProjection, enuUnprojection, poisFromArrow, poisToArrow,
   charityWeight, DOOR, furnish, interiorMesh, layoutFor, placeVagrants, PROP, PROP_SIZE, PROPS, SHOPFRONT, shopUnits, SIGN,
-  UNIT, VAGRANTS, wallGrid, type Furniture, type BuildingInput, type PoiInput,
+  UNIT, VAGRANTS, wallGrid, buildRoadGraph, streetTop, floorHeight, type Furniture, type BuildingInput, type PoiInput,
 } from "../src/index.ts";
 
 const toLonLat = enuUnprojection(enuFrame({ lat: 0, lon: 0, h: 0 }));
@@ -218,5 +218,54 @@ describe("charities", () => {
       expect(inShop).toBe(false);
     }
     expect(placeVagrants(p, buildings, 1)).toEqual(v);
+  });
+
+  it("gives every other building a front door facing the road, and sets sills on the ground and floor levels by them", () => {
+    // A street along y = 30, north of both buildings; the ground rising 1 m per 10 m east.
+    const road = buildRoadGraph([{
+      osmWayId: 1, nodeIds: [1, 2], points: [toLonLat(-20, 30), toLonLat(120, 30)],
+      class: "residential", name: null, lanesFwd: 1, lanesBack: 1, speedLimitMps: 11,
+    }], origin);
+    const ground = (x: number) => 0.1 * x;
+    const { doors: d, level } = businessSigns(buildings, buildPois([poi(1, 5, 2, "West"), poi(2, 25, 2, "East")], buildings, origin), road,
+      (x) => ground(x));
+    // The house's front door: shut, on its north wall (toward the road), on the ground there.
+    const front = [...d.poi].indexOf(-1);
+    expect([...d.poi].filter((k) => k < 0).length).toBe(1);
+    expect(d.building[front]).toBe(1);
+    expect(d.y[front]).toBeCloseTo(10, 4);
+    expect(d.z[front]).toBeCloseTo(ground(d.x[front]!), 4);
+    // The shop's doors on the ground under their signs; its floor level the higher sill.
+    const shop = [0, 1, 2].filter((k) => d.poi[k]! >= 0);
+    for (const k of shop) expect(d.z[k]).toBeCloseTo(ground(d.x[k]!), 4);
+    expect(level[0]).toBeCloseTo(Math.max(...shop.map((k) => d.z[k]!)), 4);
+    expect(level[1]).toBeCloseTo(d.z[front]!, 4);
+    // Units only behind businesses' doors, each from its sill to the floor line over it; the front door stays wall.
+    const u = shopUnits(buildings, d, level);
+    expect(u.count).toBe(2);
+    for (let k = 0; k < u.count; k++) {
+      const sill = d.z[u.door[k]!]!;
+      expect(u.z[k]).toBeCloseTo(sill, 4);
+      expect(u.z[k]! + u.height[k]!).toBeCloseTo(streetTop(level[0]!, floorHeight(buildings, 0), sill), 4);
+      expect(u.height[k]).toBeGreaterThanOrEqual(DOOR.height + DOOR.headroom - 1e-4);
+    }
+    const g = wallGrid(buildings, d, u);
+    let north = 0;
+    for (let s = 0; s < g.segments.length; s += 4) {
+      if (g.segments[s]! >= 80 && Math.abs(g.segments[s + 1]! - 10) < 1e-4 && Math.abs(g.segments[s + 3]! - 10) < 1e-4) {
+        north += Math.abs(g.segments[s + 2]! - g.segments[s]!);
+      }
+    }
+    expect(north).toBeCloseTo(10, 4);
+  });
+
+  it("keeps floor lines whole floors apart however far down the hill a door is", () => {
+    const fh = 3.8;
+    for (const sill of [0, -0.4, -3, -7.6, -11]) {
+      const top = streetTop(0, fh, sill);
+      expect(Math.abs(top / fh - Math.round(top / fh))).toBeLessThan(1e-9);
+      expect(top - sill).toBeGreaterThanOrEqual(DOOR.height + DOOR.headroom - 1e-9);
+      expect(top - sill).toBeLessThan(DOOR.height + DOOR.headroom + fh);
+    }
   });
 });

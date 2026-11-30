@@ -352,7 +352,7 @@ interface CellGpu {
   footprints?: Buildings;
   pois?: Pois;                // its businesses, for the menu's search
   signs?: SignLayer;          // drawn: those not gone, and the business signs
-  doors?: Doors;        // a fine cell's businesses' doors, drawn as props in their doorways
+  doors?: Doors;        // a fine cell's doors (businesses' and front doors), drawn as props in their doorways
   doorOpen?: Float32Array;  // per door: how far open, 0 (shut) .. 1 (slid aside into the wall)
   shopUnits?: Units;        // each door's share of its building, inside
   unitLayouts?: { layout: Layout; kind: string; name: string }[];  // per unit: how it's furnished (by its business's kind), its name
@@ -435,9 +435,14 @@ async function start(): Promise<void> {
     const counts = { ...zero, surfaceTriangles: mesh.indices.length / 3 };
     if (!c) return { frame, coarse: false, missing: true, ...sphere(groundReach), model, terrain, ground: layer, counts };
     const lines = roadLineMesh(c.graph);
-    // Businesses: shopfronts on their buildings' ground floors, and a sign each.
-    const shops = businessSigns(c.buildings, c.pois);
-    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors);
+    // Businesses: shopfronts on their buildings' ground floors, and a sign each; every other building a front door. Sills
+    // on the ground: its height in the cell's frame (the frame's plane drops below the Earth's curve away from its origin).
+    const toLonLat = enuUnprojection(frame);
+    const shops = businessSigns(c.buildings, c.pois, c.graph, (x, y) => {
+      const [lon, lat] = toLonLat(x, y);
+      return terrainHeightAt(cell, terrain, lat, lon) - (x * x + y * y) / (2 * 6371000);
+    });
+    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level);
     const signTable = streetSigns(c.graph, (x, y) => {
       const [lon, lat] = enuUnprojection(frame)(x, y);
       return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;
@@ -447,7 +452,7 @@ async function start(): Promise<void> {
     for (let i = 0; i < c.buildings.count; i++) z1 = Math.max(z1, c.buildings.base[i]! + c.buildings.height[i]!);
     // Where the cell's cars, people and vagrants start.
     const seed = Number(BigInt.asUintN(32, cell ^ (cell >> 32n)));
-    const units = shopUnits(c.buildings, shops.doors);
+    const units = shopUnits(c.buildings, shops.doors, shops.level);
     const walls = wallGrid(c.buildings, shops.doors, units), unproject = enuUnprojection(frame);
     const roam: RoamCell = {
       model, walls, visible: false, placements: placeVagrants(c.pois, c.buildings, seed ^ 0x85ebca6b),
@@ -2188,9 +2193,13 @@ function toView(m: Float32Array, x: number, y: number, z: number): Vec3 {
   return [m[0]! * x + m[4]! * y + m[8]! * z + m[12]!, m[1]! * x + m[5]! * y + m[9]! * z + m[13]!, m[2]! * x + m[6]! * y + m[10]! * z + m[14]!];
 }
 
-/** Each door eases toward open while someone on foot (at `walker`, in the view frame) is within DOOR_OPENS of it, else shut. */
+/**
+ * Each business's door eases toward open while someone on foot (at `walker`, in the view frame) is within DOOR_OPENS
+ * of it, else shut; front doors stay shut.
+ */
 function openDoors(d: Doors, open: Float32Array, model: Float32Array, walker: Vec3 | undefined, dt: number): void {
   for (let k = 0; k < d.count; k++) {
+    if (d.poi[k]! < 0) continue;
     const at = walker && toView(model, d.x[k]!, d.y[k]!, d.z[k]!);
     const near = at !== undefined && Math.hypot(at[0] - walker![0], at[1] - walker![1], at[2] - walker![2]) < DOOR_OPENS;
     open[k] = Math.min(1, Math.max(0, open[k]! + (near ? 1 : -1) * dt / DOOR_SECONDS));

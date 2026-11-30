@@ -1,5 +1,5 @@
 // Shop units: each business's door gets its share of its building's ground
-// floor. A unit is the building's outer ring clipped by half-planes, all
+// floor, from its door's sill up to the floor line above it (streetTop). A unit is the building's outer ring clipped by half-planes, all
 // convex (Sutherland–Hodgman, clipConvex): toward its own door from every
 // other door in the building (the perpendicular bisector between them, so a
 // point belongs to its nearest door: on one wall, the frontage splits halfway
@@ -7,7 +7,7 @@
 // A concave footprint can leave a unit in pieces joined along a clip line.
 // Courtyards are ignored. Pure.
 
-import { floorHeight } from "./building-mesh.ts";
+import { floorHeight, streetTop } from "./building-mesh.ts";
 import type { Buildings } from "./buildings.ts";
 import { doorIndex, type Doors } from "./doors.ts";
 import { clipConvex } from "./roofs.ts";
@@ -26,7 +26,8 @@ export interface Units {
   points: Float32Array;
 }
 
-export function shopUnits(b: Buildings, d: Doors): Units {
+/** level: per building row, its floor level (businessSigns'); default each unit a whole floor tall. */
+export function shopUnits(b: Buildings, d: Doors, level?: Float32Array): Units {
   const index = doorIndex(d, b.count);
   const out = { door: [] as number[], z: [] as number[], height: [] as number[], pointStart: [0], points: [] as number[] };
   for (let i = 0; i < b.count; i++) {
@@ -35,6 +36,7 @@ export function shopUnits(b: Buildings, d: Doors): Units {
     const r = b.ringStart[i]!, ring = Array.from(b.points.subarray(2 * b.pointStart[r]!, 2 * b.pointStart[r + 1]!));
     for (let n = n0; n < n1; n++) {
       const k = index.order[n]!, [kx, ky] = [d.x[k]!, d.y[k]!], [ix, iy] = [-d.uy[k]!, d.ux[k]!];  // inward
+      if (d.poi[k]! < 0) continue;  // a front door: shut, nothing behind it yet
       let poly = ring;
       // Behind its wall, and not too deep.
       poly = clipConvex(poly, (x, y) => (x - kx) * ix + (y - ky) * iy);
@@ -49,7 +51,7 @@ export function shopUnits(b: Buildings, d: Doors): Units {
       if (poly.length < 6 || area(poly) < UNIT.minArea) continue;
       out.door.push(k);
       out.z.push(d.z[k]!);
-      out.height.push(floorHeight(b, i));
+      out.height.push(level ? streetTop(level[i]!, floorHeight(b, i), d.z[k]!) - d.z[k]! : floorHeight(b, i));
       out.points.push(...poly);
       out.pointStart.push(out.points.length / 2);
     }
