@@ -8,6 +8,7 @@
 #
 #   deploy/osm-run.sh [planet date, default 261116]      then follow it with deploy/osm-logs.sh <job id>
 #   OSM_MAX_VCPUS=64 deploy/osm-run.sh                   room for two runs at once (sticks until set again)
+#   SEDONA_ROUTE=unsorted deploy/osm-run.sh              passed to the job (route by cell unsorted, then sort)
 #
 # Credentials as deploy.sh's. Always us-east-2.
 set -euo pipefail
@@ -61,7 +62,7 @@ run="$(date -u +%Y%m%dT%H%M%SZ)-$tag"
 out="s3://$bucket/osm/planet-$planet/runs/$run"
 job="$(aws batch submit-job --job-name "osm-$planet-$(date -u +%Y%m%dT%H%M%S)" \
   --job-queue "$(output JobQueue)" --job-definition "$(output JobDefinition)" \
-  --container-overrides "environment=[{name=PBF,value=$pbf},{name=OUT,value=$out}]" \
+  --container-overrides "environment=[{name=PBF,value=$pbf},{name=OUT,value=$out}${SEDONA_ROUTE:+,{name=SEDONA_ROUTE,value=$SEDONA_ROUTE\}}]" \
   --query jobId --output text)"
 echo "job $job: $pbf → $out"
 echo "follow: deploy/osm-logs.sh $job"

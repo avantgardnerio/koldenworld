@@ -42,7 +42,7 @@ pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 const FILE_LEVEL: u32 = 6;
 /// The cell files, unless CELLGEN_OSM_S3 says otherwise: planet 261116 from the Batch job (deploy/osm-run.sh), with
 /// multipolygons (areas.parquet), the run the deployed game serves too.
-const SOURCE: &str = "s3://koldenworld-data-2/osm/planet-261116/runs/20261128T210637Z-game-5685c3cdf3d7-sedona-9fa009361528/raw";
+const SOURCE: &str = "s3://koldenworld-data-2/osm/planet-261116/runs/20261203T044637Z-game-fb378d160139-dirty-sedona-3fe42204cf1f-20261203044550/raw";
 /// The sea, unless CELLGEN_SEA_S3 says otherwise: osmdata.openstreetmap.de's water polygons (the OSM coastline,
 /// assembled and repaired by osmcoastline) as one file in areas.parquet's layout, by deploy/sea-polygons.py.
 const SEA: &str = "s3://koldenworld-data-2/sea/20261127/sea.parquet";
