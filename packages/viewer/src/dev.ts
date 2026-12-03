@@ -14,7 +14,7 @@
 export const PARTS = [
   "player", "sky", "streaming", "ground", "buildings", "massing", "signs", "shops", "traffic sim", "traffic poses", "police",
   "cars draw", "player draw", "people sim", "people draw", "vagrants", "aircraft", "clouds", "contrails", "effects",
-  "graph", "instruments", "phone & route", "sound",
+  "graph", "paint", "instruments", "phone & route", "sound",
 ] as const;
 export type Part = (typeof PARTS)[number];
 

@@ -84,6 +84,7 @@ import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
 import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } from "./traffic-view.ts";
 import { signedIn } from "./sign-in.ts";
+import { createPaint } from "./paint.ts";
 import {
   BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SKY, SUN, UNIT_COLOR,
   terrainStyle,
@@ -108,6 +109,7 @@ export interface ViewerStatus {
   aircraft: number;       // live aircraft known (drawn wherever they are)
   people: number;         // pedestrians in the simulation
   graphOverlay: boolean;
+  paint: boolean;         // the watercolour look (P)
   frames: number;
   /** Render now and read the RGB at a CSS pixel (origin top left). */
   pixel?: (x: number, y: number) => [number, number, number];
@@ -119,6 +121,8 @@ declare global {
 
 /** Nothing loads beyond this, m: the far tier out to well past the Front Range seen from Denver. */
 const MAX_RADIUS = 150_000;
+/** ?paint=lines or ?paint=pool: one part of the watercolour look on its own (paint.ts), to see what draws what. */
+const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2 };
 /** The coarse tier's S2 level (as cellgen's COARSE_LEVEL): ground and massing, drawn where fine cells aren't. */
 const COARSE_LEVEL = 10;
 /** Coarse tiles load within this distance (m) of the camera; the far tier beyond. */
@@ -264,7 +268,7 @@ const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
   nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0, carModels: 0, cars: 0, carTriangles: 0, drawn: { ground: 0, buildings: 0, massing: 0, cars: 0 }, simTime: 0, aircraft: 0, people: 0,
-  graphOverlay: params.get("graph") === "1", frames: 0,
+  graphOverlay: params.get("graph") === "1", paint: params.has("paint"), frames: 0,
 });
 
 /** What can be seen from this height above the ground (mountains included), out to MAX_RADIUS. */
@@ -628,6 +632,7 @@ async function start(): Promise<void> {
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
   let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
   const dev = new DevPanel(gl);
+  const paint = createPaint(gl);
   const menu = new Menu(canvas, {
     search: (q) => {
       const me = (drive ?? foot)?.pose(viewFrame(camera)).pos ?? [0, 0];
@@ -1358,6 +1363,8 @@ async function start(): Promise<void> {
       canvas.width = w;
       canvas.height = h;
     }
+    const painted = status.paint && dev.on("paint");
+    if (painted) paint.begin(w, h);
     gl.viewport(0, 0, w, h);
     gl.clearColor(SKY[0]!, SKY[1]!, SKY[2]!, 1);
     gl.enable(gl.DEPTH_TEST);
@@ -1365,10 +1372,11 @@ async function start(): Promise<void> {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     const local = localCamera(camera);
     const clouds = weather?.update(camera.lat, camera.lon, ground, viewFrame(camera), sun) ?? NO_CLOUDS;
+    // The near plane moves out with height above the ground (0.5 m on the street, 15 m from 1.5 km up), so the depth
+    // buffer still separates ridges 100 km away.
+    const near = Math.max(NEAR, Math.min(50, (camera.h - roughGroundAt(camera.lat, camera.lon)) / 100));
     const f = {
-      // The near plane moves out with height above the ground (0.5 m on the street, 15 m from 1.5 km up), so the depth
-      // buffer still separates ridges 100 km away.
-      view: viewProjection(local, aspect(), Math.max(NEAR, Math.min(50, (camera.h - roughGroundAt(camera.lat, camera.lon)) / 100))),
+      view: viewProjection(local, aspect(), near),
       eye: local.pos,
       sky: SKY,
       fog: fogRange(status.radius),
@@ -1741,6 +1749,8 @@ async function start(): Promise<void> {
       }
     }
     dev.mark("graph");
+    if (painted) paint.end(near, PAINT_SHOW[params.get("paint") ?? ""] ?? 0);
+    dev.mark("paint");
     status.frames++;
     cpuMs = performance.now() - t0;
     const c = status.cells;
@@ -2090,6 +2100,16 @@ async function start(): Promise<void> {
     const url = new URL(location.href);
     if (status.graphOverlay) url.searchParams.set("graph", "1");
     else url.searchParams.delete("graph");
+    history.replaceState(null, "", url);
+    render();
+  });
+  // P: the watercolour look (paint.ts), kept in the URL like the graph.
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyP" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    status.paint = !status.paint;
+    const url = new URL(location.href);
+    if (status.paint) url.searchParams.set("paint", "1");
+    else url.searchParams.delete("paint");
     history.replaceState(null, "", url);
     render();
   });
