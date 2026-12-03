@@ -19,7 +19,7 @@ export interface TerrainStyle {
 }
 
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
-const GRASS = 3, LOT = 5;
+const GRASS = 3, LOT = 5, WATER = 6;
 const NATURAL = [GRASS, LOT, 10, 11, 12];
 /** The strokes repeat every this many metres in ECEF, so each cell can place them from its origin less a multiple of it. */
 const WRAP = 1024;
@@ -87,6 +87,61 @@ vec3 meadow(vec3 grass, float light) {
     c = mix(c, petal / max(light, 0.6), bloom * bloomFade);
   }
   return c;
+}
+// Forest from afar: rounded clumps of foliage on a jittered grid, at two sizes, each lit on its sun side (the clump
+// again, shifted toward the sun) over dark blue-green gaps. Gone into the plain forest color once a clump is a few
+// pixels.
+vec3 canopy(vec3 forest) {
+  vec3 up = u_axes[2];
+  vec3 sun = u_sunEcef - dot(u_sunEcef, up) * up;
+  sun = length(sun) > 1e-3 ? normalize(sun) : u_axes[1];
+  float px = length(fwidth(v_wrapped));
+  vec3 gap = forest * vec3(0.45, 0.6, 0.75), body = forest * vec3(1.05, 1.1, 0.95), lit = forest * vec3(1.5, 1.45, 0.9);
+  vec3 c = forest;
+  float pick;
+  for (int s = 0; s < 2; s++) {
+    float g = s == 0 ? 40.0 : 12.0, fade = 1.0 - smoothstep(0.1 * g, 0.3 * g, px);
+    if (fade <= 0.0) continue;
+    uint seed = 40u + uint(s) * 2u;
+    vec3 size = vec3(0.55, 0.55, 0.6);
+    float clump = dabs(v_wrapped, g, seed, sun, up, size, 0.95, pick);
+    float top = dabs(v_wrapped - 0.22 * g * sun, g, seed, sun, up, size * 0.8, 0.95, pick);
+    vec3 here = mix(gap, body * (0.9 + 0.2 * pick), clump);
+    here = mix(here, lit, top * clump * 0.7);
+    c = mix(c, here, fade * (s == 0 ? 1.0 : 0.7));
+  }
+  return c;
+}
+// Water: a deep teal, paler toward the sky's color at a grazing angle; long thin ripples lying across the wind and
+// drifting with it (a few % of the clouds' drift: the cloud layer's wind, slowed to the water's), pale ones catching
+// the sky over darker ones, and where they turn the sun toward the eye, glints. n: the surface's normal (view frame).
+vec3 water(vec3 base, float light, vec3 n) {
+  vec3 up = u_axes[2];
+  vec3 wind = u_cloudOffset - dot(u_cloudOffset, up) * up;
+  wind = length(wind) > 20.0 ? normalize(wind) : u_axes[0];
+  vec3 crest = cross(up, wind);  // ripples lie across the wind
+  vec3 p = v_wrapped - mod(u_cloudOffset * 0.03, ${WRAP}.0);
+  float px = length(fwidth(v_wrapped));
+  vec3 v = normalize(u_eye - v_world);
+  float grazing = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  vec3 c = mix(mix(base, vec3(0.1, 0.36, 0.52), 0.6), u_sky * 1.05, grazing * 0.7);
+  float wash = noise(v_ecef / 70.0) * 0.6 + noise(v_ecef / 17.0) * 0.4;
+  c *= mix(0.88, 1.1, smoothstep(0.3, 0.7, wash));
+  // Toward the sun's reflection the ripples glint.
+  float sunLen = length(u_sun);
+  float glint = sunLen > 0.01 ? smoothstep(0.9, 0.99, dot(reflect(-v, n), u_sun / sunLen)) : 0.0;
+  vec3 pale = mix(u_sky * 1.15, vec3(1.0, 0.98, 0.9), 0.5), deep = c * vec3(0.62, 0.72, 0.82);
+  float pick;
+  for (int s = 0; s < 2; s++) {
+    float g = s == 0 ? 8.0 : 2.0, fade = 1.0 - smoothstep(0.03 * g, 0.1 * g, px);
+    if (fade <= 0.0) continue;
+    uint seed = 20u + uint(s) * 2u;
+    float under = dabs(p, g, seed, crest, up, vec3(0.8, 0.07, 0.45), 0.7, pick);
+    c = mix(c, deep, under * 0.55 * fade);
+    float over = dabs(p + 0.41 * g, g, seed + 1u, crest, up, vec3(0.6, 0.05, 0.45), 0.5, pick);
+    c = mix(c, mix(pale, vec3(1.3, 1.25, 1.1), glint) / max(light, 0.6), over * (0.45 + 0.5 * glint) * fade);
+  }
+  return c;
 }`;
 
 const VERTEX = `#version 300 es
@@ -112,7 +167,8 @@ out float v_height;        // above the ellipsoid, m: the frame sits on it, and 
 out vec3 v_ecef;
 out vec3 v_cellNormal;     // in the cell's frame: its z is up
 flat out float v_natural;
-flat out float v_meadow;   // grass or a lot: painted as a meadow (u_paint)
+flat out float v_meadow;   // painted as a meadow (u_paint): 2 mapped grass, 1 a lot, 0 neither
+flat out float v_water;    // water: painted with ripples (u_paint)
 out vec3 v_wrapped;        // ECEF less a multiple of WRAP m: precise to a millimetre, for the strokes
 out vec4 v_facade;
 out float v_floor;
@@ -137,7 +193,8 @@ void main() {
   v_height = a_pos.z + dot(a_pos.xy, a_pos.xy) / (2.0 * 6371000.0);
   v_ecef = u_origin + u_axes * a_pos;
   v_cellNormal = a_normal.xyz;
-  v_meadow = u_terrain && (a_mat == ${GRASS}u || a_mat == ${LOT}u) ? 1.0 : 0.0;
+  v_meadow = !u_terrain ? 0.0 : a_mat == ${GRASS}u ? 2.0 : a_mat == ${LOT}u ? 1.0 : 0.0;
+  v_water = u_terrain && a_mat == ${WATER}u ? 1.0 : 0.0;
   v_wrapped = u_wrap + u_axes * a_pos;
   v_natural = u_terrain && (a_mat == ${NATURAL.join("u || a_mat == ")}u) ? 1.0 : 0.0;
   // The land cover's guessed forest, rock and snow start as open ground; the bands below decide (grass keeps its own).
@@ -164,6 +221,7 @@ in vec3 v_ecef;
 in vec3 v_cellNormal;
 flat in float v_natural;
 flat in float v_meadow;
+flat in float v_water;
 in vec3 v_wrapped;
 in vec3 v_normal;
 in vec3 v_color;
@@ -180,26 +238,38 @@ const vec3 GLASS = vec3(0.13, 0.17, 0.22);
 // their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
 // noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
 // height; snow doesn't hold on the steepest.
-vec3 natural(vec3 plains, float up, out float open) {
+vec3 natural(vec3 plains, float up, out float open, out float forest) {
   float wobble = noise(v_ecef / 2000.0);
   vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
   vec3 c = plains;
   float wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
   c = mix(c, u_cover[0], wild);
-  c = mix(c, u_cover[1], smoothstep(edge.y - 60.0, edge.y + 60.0, v_height));
+  float tundra = smoothstep(edge.y - 60.0, edge.y + 60.0, v_height);
+  c = mix(c, u_cover[1], tundra);
   float rock = max(smoothstep(edge.z - 80.0, edge.z + 80.0, v_height), 1.0 - smoothstep(0.70, 0.82, up));
   c = mix(c, u_cover[2], rock);
   c = mix(c, u_cover[3], smoothstep(edge.w - 60.0, edge.w + 60.0, v_height) * smoothstep(0.55, 0.7, up));
   open = (1.0 - wild) * (1.0 - rock);
+  forest = wild * (1.0 - tundra) * (1.0 - rock);
   // A little mottling in the mountains, so they aren't one flat color up close; the plains keep their exact colors.
   return c * (1.0 + max(wild, rock) * 0.12 * (noise(v_ecef / 90.0) - 0.5));
 }
 void main() {
   vec3 n = normalize(v_normal);
   float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
-  float open = 1.0;
-  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open) : v_color;
-  if (u_paint && v_meadow > 0.5 && open > 0.0) surface = mix(surface, meadow(surface, light), open);
+  float open = 1.0, forest = 0.0;
+  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest) : v_color;
+  if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
+    // Forest is canopy from afar; near, it's the grass under the trees (the trees themselves to come). Mapped grass
+    // (lawns, parks) stays meadow, though the height bands guess forest there.
+    if (v_meadow > 1.5) { open += forest; forest = 0.0; }
+    float far = smoothstep(150.0, 400.0, distance(v_world, u_eye));
+    if (forest * far > 0.0) surface = mix(surface, canopy(surface), forest * far);
+    surface = mix(surface, v_color, forest * (1.0 - far));  // the plains' grass color under the trees
+    float grassy = open + forest * (1.0 - far);
+    if (grassy > 0.0) surface = mix(surface, meadow(surface, light), grassy);
+  }
+  if (u_paint && v_water > 0.5) surface = water(surface, light, n);
   // Cloud shadows on the ground: the cloud layer where the ray toward the sun crosses it.
   float sunUp = dot(u_sunEcef, u_axes[2]);
   if (u_terrain && u_cloudCover > 0.0 && sunUp > 0.05 && v_height < u_cloudBase) {
