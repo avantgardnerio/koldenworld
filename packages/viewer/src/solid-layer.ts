@@ -21,6 +21,73 @@ export interface TerrainStyle {
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
 const GRASS = 3, LOT = 5;
 const NATURAL = [GRASS, LOT, 10, 11, 12];
+/** The strokes repeat every this many metres in ECEF, so each cell can place them from its origin less a multiple of it. */
+const WRAP = 1024;
+
+// The watercolour look's meadow (paint.ts), from The Wind Rises: grass a fuller green, yellower in the sun and bluer in
+// shade, in big soft patches; short dabs leaning one way, dark ones under light ones; a scatter of flowers up close.
+// The dabs sit in a jittered 3D grid in ECEF (WRAP-periodic), cut by the ground: they match across cells with no
+// seams and stay put in the world. Each size fades out once it's a few pixels across, so they don't sparkle far off.
+const MEADOW_GLSL = `
+uvec3 pcg3d(uvec3 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> 16u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  return v;
+}
+// The strongest of the dabs around p (m) on a grid of g m: ellipsoids len long along dir, wide across it, deep up
+// and down (so most of them meet the ground), of the cells whose first random value is under keep. pick: that
+// dab's last random value.
+float dabs(vec3 p, float g, uint seed, vec3 dir, vec3 up, vec3 size, float keep, out float pick) {
+  vec3 q = p / g, base = floor(q - 0.5);
+  float period = ${WRAP}.0 / g, best = 0.0;
+  pick = 0.0;
+  for (int i = 0; i < 8; i++) {
+    vec3 cell = base + vec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+    vec3 r = vec3(pcg3d(uvec3(mod(cell, period)) + uvec3(seed, seed * 7u, seed * 13u))) / 4294967295.0;
+    if (r.x > keep) continue;
+    vec3 v = q - cell - r;
+    float along = dot(v, dir), vert = dot(v, up);
+    vec3 across = v - along * dir - vert * up;
+    vec3 e = vec3(along, length(across), vert) / size;
+    float k = dot(e, e);
+    float a = 1.0 - smoothstep(0.3, 1.0, k);
+    if (a > best) { best = a; pick = r.z; }
+  }
+  return best;
+}
+vec3 meadow(vec3 grass, float light) {
+  vec3 up = u_axes[2];
+  vec3 dir = normalize(u_axes * vec3(0.94, 0.34, 0.0));  // the way the grass leans
+  float px = length(fwidth(v_wrapped));  // m per pixel
+  vec3 c = mix(grass, vec3(0.42, 0.68, 0.22), 0.55);
+  // Patches tens of metres across: lighter and yellower, or darker and bluer.
+  float n = noise(v_ecef / 45.0) * 0.65 + noise(v_ecef / 11.0) * 0.35;
+  c = mix(c * vec3(0.78, 0.86, 0.98), c * vec3(1.12, 1.1, 0.88), smoothstep(0.3, 0.7, n));
+  float sun = smoothstep(0.6, 1.0, light);
+  vec3 dark = c * vec3(0.55, 0.7, 0.8), bright = c * vec3(1.3, 1.25, 0.8);
+  float pick;
+  // Big strokes, then small ones over them (sizes dividing WRAP); each size gone well before a dab's width is down to a
+  // few pixels (any finer, and they shimmer like static as the view moves).
+  for (int s = 0; s < 2; s++) {
+    float g = s == 0 ? 4.0 : 1.0, fade = 1.0 - smoothstep(0.03 * g, 0.1 * g, px);
+    if (fade <= 0.0) continue;
+    uint seed = uint(s) * 2u;
+    float under = dabs(v_wrapped, g, seed, dir, up, vec3(0.75, 0.16, 0.45), 0.8, pick);
+    c = mix(c, dark * (0.92 + 0.16 * pick), under * 0.7 * fade);
+    float over = dabs(v_wrapped + 0.37 * g, g, seed + 1u, dir, up, vec3(0.6, 0.12, 0.45), 0.55, pick);
+    c = mix(c, bright * (0.92 + 0.16 * pick), over * (0.35 + 0.6 * sun) * fade);
+  }
+  // Flowers: a few in a hundred cells of 1.5 m, a dot of yellow, white or pink.
+  float bloomFade = 1.0 - smoothstep(0.015, 0.04, px);
+  if (bloomFade > 0.0) {
+    float bloom = dabs(v_wrapped, 1.5, 9u, dir, up, vec3(0.05, 0.05, 0.4), 0.04, pick);
+    vec3 petal = pick < 0.5 ? vec3(1.0, 0.86, 0.3) : pick < 0.8 ? vec3(0.98, 0.97, 0.92) : vec3(0.98, 0.6, 0.72);
+    c = mix(c, petal / max(light, 0.6), bloom * bloomFade);
+  }
+  return c;
+}`;
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
@@ -39,11 +106,14 @@ uniform vec4 u_windows[${MAX_MATERIALS}];  // per material: bay width, window wi
 uniform bool u_terrain;    // ground: natural kinds colored per pixel by height and slope
 uniform vec3 u_origin;     // the cell frame's origin, ECEF (m; a float's half metre is plenty for noise)
 uniform mat3 u_axes;       // its east, north, up
+uniform vec3 u_wrap;       // its origin less the nearest multiple of WRAP m in each axis (ECEF, exact in a float)
 out vec3 v_world;
 out float v_height;        // above the ellipsoid, m: the frame sits on it, and the Earth curves away below its plane
 out vec3 v_ecef;
 out vec3 v_cellNormal;     // in the cell's frame: its z is up
 flat out float v_natural;
+flat out float v_meadow;   // grass or a lot: painted as a meadow (u_paint)
+out vec3 v_wrapped;        // ECEF less a multiple of WRAP m: precise to a millimetre, for the strokes
 out vec4 v_facade;
 out float v_floor;
 out float v_shop;
@@ -67,6 +137,8 @@ void main() {
   v_height = a_pos.z + dot(a_pos.xy, a_pos.xy) / (2.0 * 6371000.0);
   v_ecef = u_origin + u_axes * a_pos;
   v_cellNormal = a_normal.xyz;
+  v_meadow = u_terrain && (a_mat == ${GRASS}u || a_mat == ${LOT}u) ? 1.0 : 0.0;
+  v_wrapped = u_wrap + u_axes * a_pos;
   v_natural = u_terrain && (a_mat == ${NATURAL.join("u || a_mat == ")}u) ? 1.0 : 0.0;
   // The land cover's guessed forest, rock and snow start as open ground; the bands below decide (grass keeps its own).
   if (v_natural > 0.5 && a_mat != ${GRASS}u) v_color = u_colors[${LOT}] * (0.9 + 0.2 * a_shade);
@@ -74,6 +146,7 @@ void main() {
 
 const FRAGMENT = `#version 300 es
 precision highp float;
+precision highp int;  // ints default to mediump: 16-bit on ANGLE/Vulkan, which breaks the meadow's hash
 uniform vec3 u_eye;
 uniform vec3 u_sky;
 uniform vec2 u_fog;
@@ -83,12 +156,15 @@ uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above 
 uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
 uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
+uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a meadow
 ${CLOUD_GLSL}
 in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
 in vec3 v_cellNormal;
 flat in float v_natural;
+flat in float v_meadow;
+in vec3 v_wrapped;
 in vec3 v_normal;
 in vec3 v_color;
 in float v_occluded;
@@ -98,12 +174,13 @@ in float v_shop;
 in float v_start;
 in vec4 v_window;
 out vec4 color;
+${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
 // Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
 // their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
 // noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
 // height; snow doesn't hold on the steepest.
-vec3 natural(vec3 plains, float up) {
+vec3 natural(vec3 plains, float up, out float open) {
   float wobble = noise(v_ecef / 2000.0);
   vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
   vec3 c = plains;
@@ -113,13 +190,16 @@ vec3 natural(vec3 plains, float up) {
   float rock = max(smoothstep(edge.z - 80.0, edge.z + 80.0, v_height), 1.0 - smoothstep(0.70, 0.82, up));
   c = mix(c, u_cover[2], rock);
   c = mix(c, u_cover[3], smoothstep(edge.w - 60.0, edge.w + 60.0, v_height) * smoothstep(0.55, 0.7, up));
+  open = (1.0 - wild) * (1.0 - rock);
   // A little mottling in the mountains, so they aren't one flat color up close; the plains keep their exact colors.
   return c * (1.0 + max(wild, rock) * 0.12 * (noise(v_ecef / 90.0) - 0.5));
 }
 void main() {
   vec3 n = normalize(v_normal);
   float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
-  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z) : v_color;
+  float open = 1.0;
+  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open) : v_color;
+  if (u_paint && v_meadow > 0.5 && open > 0.0) surface = mix(surface, meadow(surface, light), open);
   // Cloud shadows on the ground: the cloud layer where the ray toward the sun crosses it.
   float sunUp = dot(u_sunEcef, u_axes[2]);
   if (u_terrain && u_cloudCover > 0.0 && sunUp > 0.05 && v_height < u_cloudBase) {
@@ -199,9 +279,10 @@ export function createSolidLayer(
   const uWindows = u("u_windows"), noWindows = new Float32Array(4 * MAX_MATERIALS);
   const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_MATERIALS);
   const uView = u("u_view"), uModel = u("u_model"), uColors = u("u_colors"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog"), uSun = u("u_sun");
-  const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes");
+  const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
+  const wrap = terrain && new Float32Array(terrain.frame.origin.map((o) => o - Math.round(o / WRAP) * WRAP));
 
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -258,6 +339,8 @@ export function createSolidLayer(
         const { frame, style } = terrain;
         gl.uniform3f(uOrigin, frame.origin[0], frame.origin[1], frame.origin[2]);
         gl.uniformMatrix3fv(uAxes, false, axes!);
+        gl.uniform3fv(uWrap, wrap!);
+        gl.uniform1i(uPaint, f.paint ? 1 : 0);
         gl.uniform3fv(uCover, style.colors);
         gl.uniform4fv(uBands, style.bands);
         gl.uniform4fv(uJitter, style.jitter);

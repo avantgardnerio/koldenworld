@@ -121,8 +121,8 @@ declare global {
 
 /** Nothing loads beyond this, m: the far tier out to well past the Front Range seen from Denver. */
 const MAX_RADIUS = 150_000;
-/** ?paint=lines or ?paint=pool: one part of the watercolour look on its own (paint.ts), to see what draws what. */
-const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2 };
+/** ?paint=lines, ?paint=pool or ?paint=raw (the frame unpainted, its meadow still on): one part of the watercolour look on its own (paint.ts), to see what draws what. */
+const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2, raw: 3 };
 /** The coarse tier's S2 level (as cellgen's COARSE_LEVEL): ground and massing, drawn where fine cells aren't. */
 const COARSE_LEVEL = 10;
 /** Coarse tiles load within this distance (m) of the camera; the far tier beyond. */
@@ -1381,6 +1381,7 @@ async function start(): Promise<void> {
       sky: SKY,
       fog: fogRange(status.radius),
       clouds,
+      paint: painted,
     };
     // Each cell's frame → the view frame, computed in f64, then cast (decision 20).
     // Frustum culling: a cell's frame origin lands at the model matrix's translation.

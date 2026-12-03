@@ -26,7 +26,7 @@ uniform highp sampler2D u_depth;  // samplers default to lowp: depth would come 
 uniform vec2 u_px;     // one pixel, in uv
 uniform float u_dpr;   // pixels per CSS pixel: brush and paper keep their size on any screen
 uniform vec2 u_clip;   // near, far (m)
-uniform int u_show;    // 0: the painting; 1: only the lines; 2: only the pooling (white: none)
+uniform int u_show;    // 0: the painting; 1: only the lines; 2: only the pooling (white: none); 3: the frame as drawn
 in vec2 v_uv;
 out vec4 color;
 
@@ -78,7 +78,9 @@ void main() {
   }
   ring /= 8.0;
   vec3 base = c;
-  float l = max(luma(c), 1e-3);
+  // The broad light (the surroundings' average) is stepped; detail finer than that (brush strokes in the grass) rides
+  // on top, as it would in a wash painted over.
+  float l = max(luma(ring), 1e-3);
   float levels = 5.0, s = l * levels, i = floor(s);
   float stepped = (i + smoothstep(0.35, 0.65, fract(s))) / levels;
   c *= mix(1.0, stepped / l, 0.8);
@@ -113,6 +115,7 @@ void main() {
   color = vec4(painted, 1.0);
   if (u_show == 1) color = vec4(vec3(1.0 - line), 1.0);
   if (u_show == 2) color = vec4(vec3(1.0 - pool / 0.3), 1.0);
+  if (u_show == 3) color = texture(u_color, v_uv);
 }`;
 
 export interface Paint {

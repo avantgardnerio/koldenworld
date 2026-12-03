@@ -63,6 +63,7 @@ export interface Frame {
   sky: Float32Array;
   fog: readonly [number, number];
   clouds?: Clouds;     // the cloud layer, for the ground's shadows (weather.ts)
+  paint?: boolean;     // the watercolour look (paint.ts): the ground paints its grass as a meadow
 }
 
 export interface FlatLayer {
