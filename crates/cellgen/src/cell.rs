@@ -69,7 +69,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 15;
+pub const GROUND_VERSION: u32 = 16;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]

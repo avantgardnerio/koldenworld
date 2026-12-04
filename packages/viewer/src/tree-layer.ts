@@ -1,0 +1,154 @@
+// A fine cell's trees (world trees.ts): one instanced draw per kind (conifers, broadleaf), the instances uploaded once
+// and placed with the cell's model matrix like its ground. Lit like the cars, fogged; colors from TREE_PALETTE (it's
+// always autumn: broadleaf in gold, orange and red, conifers dark green). Holds GPU handles only.
+
+import { broadleafMesh, coniferMesh, TREE_STRIDE, type ModelMesh, type Trees } from "@game/world";
+import { compile } from "./car-layer.ts";
+import type { Frame } from "./flat-layer.ts";
+import { CONIFER, TREE_PALETTE, TRUNK } from "./style.ts";
+
+const VERTEX = `#version 300 es
+uniform mat4 u_view;
+uniform mat4 u_model;
+in vec3 a_pos;
+in vec3 a_normal;
+in vec2 a_uv;
+in vec4 i_foot;  // x, y, z, height
+in vec3 i_form;  // width, turn, color
+out vec3 v_world;
+out vec3 v_normal;
+flat out float v_material;
+flat out float v_color;
+flat out float v_shade;
+void main() {
+  float c = cos(i_form.y), s = sin(i_form.y);
+  mat2 turn = mat2(c, s, -s, c);
+  vec3 p = vec3(turn * (a_pos.xy * i_form.x), a_pos.z * i_foot.w);
+  vec4 world = u_model * vec4(i_foot.xyz + p, 1.0);
+  v_world = world.xyz;
+  gl_Position = u_view * world;
+  v_normal = mat3(u_model) * vec3(turn * a_normal.xy, a_normal.z);
+  v_material = a_uv.x;
+  v_color = i_form.z;
+  v_shade = 0.88 + 0.24 * fract(i_form.y * 3.7);
+}`;
+
+const FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec3 u_eye;
+uniform vec3 u_sky;
+uniform vec2 u_fog;
+uniform vec3 u_sun;
+uniform bool u_conifer;
+uniform vec3 u_trunk;
+uniform vec3 u_needles;
+uniform vec3 u_leaves[${TREE_PALETTE.length / 3}];
+in vec3 v_world;
+in vec3 v_normal;
+flat in float v_material;
+flat in float v_color;
+flat in float v_shade;
+out vec4 color;
+void main() {
+  vec3 n = normalize(v_normal);
+  if (!gl_FrontFacing) n = -n;
+  float light = 0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z;
+  vec3 c = v_material < 0.5 ? u_trunk : u_conifer ? u_needles : u_leaves[int(v_color)];
+  c *= v_shade * light;
+  float d = distance(v_world, u_eye);
+  color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
+}`;
+
+export interface TreeLayer {
+  count: number;  // trees
+  draw(f: Frame, model: Float32Array, sun: readonly [number, number, number]): number;  // triangles drawn
+  dispose(): void;
+}
+
+interface Shared {
+  program: WebGLProgram;
+  meshes: { buffers: WebGLBuffer[]; count: number }[];  // conifer, broadleaf
+}
+const shared = new WeakMap<WebGL2RenderingContext, Shared>();
+
+export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeLayer {
+  const { program: p, meshes } = sharedOf(gl);
+  const u = (name: string) => gl.getUniformLocation(p, name);
+  const uView = u("u_view"), uModel = u("u_model"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog");
+  const uSun = u("u_sun"), uConifer = u("u_conifer"), uTrunk = u("u_trunk"), uNeedles = u("u_needles"), uLeaves = u("u_leaves");
+  // One vertex array per kind: its mesh, and its trees as instances.
+  const kinds = [trees.conifers, trees.broadleaf].map((data, k) => {
+    const vao = gl.createVertexArray(), ibuf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    meshes[k]!.buffers.forEach((b, a) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, a === 2 ? 2 : 3, gl.FLOAT, false, 0, 0);
+    });
+    gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    for (const [a, size, off] of [[3, 4, 0], [4, 3, 16]] as const) {
+      gl.enableVertexAttribArray(a);
+      gl.vertexAttribPointer(a, size, gl.FLOAT, false, 4 * TREE_STRIDE, off);
+      gl.vertexAttribDivisor(a, 1);
+    }
+    gl.bindVertexArray(null);
+    return { vao, ibuf, n: data.length / TREE_STRIDE, vertices: meshes[k]!.count };
+  });
+  return {
+    count: kinds[0]!.n + kinds[1]!.n,
+    draw(f, model, sun) {
+      gl.useProgram(p);
+      gl.uniformMatrix4fv(uView, false, f.view);
+      gl.uniformMatrix4fv(uModel, false, model);
+      gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
+      gl.uniform3fv(uSky, f.sky);
+      gl.uniform2f(uFog, f.fog[0], f.fog[1]);
+      gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
+      gl.uniform3fv(uTrunk, TRUNK);
+      gl.uniform3fv(uNeedles, CONIFER);
+      gl.uniform3fv(uLeaves, TREE_PALETTE);
+      gl.depthFunc(gl.LEQUAL);
+      let tris = 0;
+      kinds.forEach((k, i) => {
+        if (k.n === 0) return;
+        gl.uniform1i(uConifer, i === 0 ? 1 : 0);
+        gl.bindVertexArray(k.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, k.vertices, k.n);
+        tris += (k.vertices / 3) * k.n;
+      });
+      gl.bindVertexArray(null);
+      return tris;
+    },
+    dispose() {
+      for (const k of kinds) {
+        gl.deleteBuffer(k.ibuf);
+        gl.deleteVertexArray(k.vao);
+      }
+    },
+  };
+}
+
+/** The program and the two meshes, made once per context. */
+function sharedOf(gl: WebGL2RenderingContext): Shared {
+  let s = shared.get(gl);
+  if (s) return s;
+  const program = gl.createProgram();
+  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX));
+  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
+  ["a_pos", "a_normal", "a_uv", "i_foot", "i_form"].forEach((name, i) => gl.bindAttribLocation(program, i, name));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(program)}`);
+  const upload = (m: ModelMesh) => ({
+    buffers: [m.positions, m.normals, m.uvs].map((data) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      return b;
+    }),
+    count: m.positions.length / 3,
+  });
+  s = { program, meshes: [upload(coniferMesh()), upload(broadleafMesh())] };
+  shared.set(gl, s);
+  return s;
+}

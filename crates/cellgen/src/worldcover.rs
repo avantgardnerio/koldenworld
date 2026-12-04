@@ -21,14 +21,26 @@ const TILE_DEG: i32 = 3;
 /// Where there's no tile: the sea.
 const SEA: u8 = 80;
 
-/// Classes on WorldCover's own pixel grid: `cols` × `rows`, rows running south from `north`, columns east from `west`
-/// (both on pixel edges).
+/// Classes on a raster's own pixel grid (WorldCover's here, forest.rs's too): `cols` × `rows`, `per_degree` pixels a
+/// degree, rows running south from `north`, columns east from `west` (both on pixel edges).
 pub struct Cover {
     pub classes: Vec<u8>,
     pub cols: usize,
     pub rows: usize,
     pub west: f64,
     pub north: f64,
+    pub per_degree: f64,
+}
+
+impl Cover {
+    /// The class of the pixel holding a point; None outside the window.
+    pub fn at(&self, lat: f64, lon: f64) -> Option<u8> {
+        let col = ((lon - self.west) * self.per_degree).floor();
+        let row = ((self.north - lat) * self.per_degree).floor();
+        let inside =
+            col >= 0.0 && row >= 0.0 && (col as usize) < self.cols && (row as usize) < self.rows;
+        inside.then(|| self.classes[row as usize * self.cols + col as usize])
+    }
 }
 
 /// The pixels covering a box (degrees), from however many tiles it touches.
@@ -117,6 +129,7 @@ pub fn window(
         rows,
         west: gx0 as f64 / PER_DEGREE - 180.0,
         north: 90.0 - gy0 as f64 / PER_DEGREE,
+        per_degree: PER_DEGREE,
     })
 }
 

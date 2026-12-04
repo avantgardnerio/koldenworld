@@ -81,6 +81,14 @@ export const PAINTS = palette([
   "#424a56", "#2f3338", "#51607a", "#8a4a32",
 ]);
 
+/**
+ * Trees (tree-layer.ts): trunks, conifers' needles, and broadleaf trees by world's BROADLEAF_COLORS index, in autumn
+ * (it always is): gold, orange, red, still turning (as the ground shader's canopy).
+ */
+export const TRUNK = palette(["#4d3a2a"]);
+export const CONIFER = palette(["#2f4a2e"]);
+export const TREE_PALETTE = palette(["#dba424", "#db661a", "#ad2917", "#9e9933"]);
+
 /** vec4 per building material (as BUILDING_COLORS_RGB): its window style (bay, width, sill, height, m); roofs none. */
 export const BUILDING_WINDOWS = new Float32Array(BUILDING_GROUPS.flatMap((g) => {
   const w = WINDOW_STYLES[g];

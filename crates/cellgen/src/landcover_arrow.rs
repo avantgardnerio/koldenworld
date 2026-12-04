@@ -3,6 +3,8 @@
 //!
 //!   class  uint8, n² rows (y outer, from the south; x inner, from the west): 0 none of ours (OSM's kinds decide),
 //!          1 tree cover, 2 grassland, 3 cropland
+//!   leaf   uint8, the same pixels: the forest's type there (forest.rs: 0 not known, 1 evergreen needleleaf,
+//!          2 evergreen broadleaf, 3 deciduous needleleaf, 4 deciduous broadleaf, 5 mixed), whatever the class
 //!
 //! The grid is square in the cell's frame (east-north-up at its center, as cell::Cell::frame), covering the cell's
 //! corners: pixel (i, j) is centered at (x0 + (i + ½) size / n, y0 + (j + ½) size / n). The schema metadata (values
@@ -10,7 +12,7 @@
 //! coarse tile (~18 m), 1024 for a far one (~70 m): WorldCover's 10 m, sampled at each pixel's center.
 
 use crate::cell::{self, Cell};
-use crate::{s2, worldcover};
+use crate::{forest, s2, worldcover};
 use arrow_array::{RecordBatch, UInt8Array};
 use arrow_ipc::writer::FileWriter;
 use arrow_schema::{DataType, Field, Schema};
@@ -85,23 +87,15 @@ pub fn build(c: &Cell) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             .fold(f64::NEG_INFINITY, f64::max),
     );
     let cover = worldcover::window(west, south, east, north)?;
+    let forests = forest::window(west, south, east, north)?;
     let step = size / n as f64;
-    let mut classes = Vec::with_capacity(n * n);
+    let (mut classes, mut leaves) = (Vec::with_capacity(n * n), Vec::with_capacity(n * n));
     for j in 0..n {
         for i in 0..n {
             let [lon, lat] =
                 frame.lon_lat(x0 + (i as f64 + 0.5) * step, y0 + (j as f64 + 0.5) * step);
-            let col = ((lon - cover.west) * worldcover::PER_DEGREE).floor();
-            let row = ((cover.north - lat) * worldcover::PER_DEGREE).floor();
-            let inside = col >= 0.0
-                && row >= 0.0
-                && (col as usize) < cover.cols
-                && (row as usize) < cover.rows;
-            classes.push(if inside {
-                class(cover.classes[row as usize * cover.cols + col as usize])
-            } else {
-                0
-            });
+            classes.push(cover.at(lat, lon).map_or(0, class));
+            leaves.push(forests.at(lat, lon).map_or(0, forest::leaf));
         }
     }
     let metadata = HashMap::from([
@@ -112,10 +106,19 @@ pub fn build(c: &Cell) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         ("size".to_string(), size.to_string()),
     ]);
     let schema = Arc::new(Schema::new_with_metadata(
-        vec![Field::new("class", DataType::UInt8, false)],
+        vec![
+            Field::new("class", DataType::UInt8, false),
+            Field::new("leaf", DataType::UInt8, false),
+        ],
         metadata,
     ));
-    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(UInt8Array::from(classes))])?;
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(UInt8Array::from(classes)),
+            Arc::new(UInt8Array::from(leaves)),
+        ],
+    )?;
     let mut out = Vec::new();
     let mut writer = FileWriter::try_new(&mut out, &schema)?;
     writer.write(&batch)?;

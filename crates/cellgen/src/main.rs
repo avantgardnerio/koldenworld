@@ -17,6 +17,7 @@ mod elevation;
 mod extract;
 mod faces;
 mod fetch;
+mod forest;
 mod gateways;
 mod geodesy;
 mod geofabrik;

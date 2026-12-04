@@ -33,9 +33,9 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
-  ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  frameToFrame, groundFromArrow, growTrees, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
+  ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
 import { cratePose, doorway, yardContainers, type Yard } from "./yard.ts";
@@ -80,6 +80,7 @@ import { forgetPlace, lastPlace, pickPlace, rememberPlace } from "./place-picker
 import { attachPlaceSearch } from "./place-search.ts";
 import { businessSignBoxes, carriedSignBoxes, carriedSignPoints, createSignLayer, droppedSignBoxes, streetSignBoxes, swingCarried, type SignLayer, type TextBox } from "./sign-layer.ts";
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
+import { createTreeLayer, type TreeLayer } from "./tree-layer.ts";
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
 import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } from "./traffic-view.ts";
@@ -104,7 +105,7 @@ export interface ViewerStatus {
   cars: number;           // cars in the simulation
   carTriangles: number;   // drawn last frame
   /** Triangles drawn last frame, by what: ground (every tier), fine cells' buildings, coarse massing, cars. */
-  drawn: { ground: number; buildings: number; massing: number; cars: number };
+  drawn: { ground: number; buildings: number; trees: number; massing: number; cars: number };
   simTime: number;        // s of traffic simulated
   aircraft: number;       // live aircraft known (drawn wherever they are)
   people: number;         // pedestrians in the simulation
@@ -157,6 +158,8 @@ const CAR_LOD_DISTANCE = 250;
 const ENGINES = 6;
 /** Cells within this distance (m) get traffic (cars are ~2,100 triangles each); beyond 1.3× it they lose it. */
 const CAR_DISTANCE = 1500;
+/** Fine cells closer than this (m, to their bounding sphere) have their trees drawn, grass under them; farther, canopy. */
+const TREE_DISTANCE = 1200;
 /** A shop's inside is built once the camera is this close to its door, m. */
 const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
@@ -267,7 +270,7 @@ const jobParam = params.get("job"), JOB_START = (["cash", "boost", "piece", "hei
 const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
-  nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0, carModels: 0, cars: 0, carTriangles: 0, drawn: { ground: 0, buildings: 0, massing: 0, cars: 0 }, simTime: 0, aircraft: 0, people: 0,
+  nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0, carModels: 0, cars: 0, carTriangles: 0, drawn: { ground: 0, buildings: 0, trees: 0, massing: 0, cars: 0 }, simTime: 0, aircraft: 0, people: 0,
   graphOverlay: params.get("graph") === "1", paint: params.has("paint"), frames: 0,
 });
 
@@ -352,6 +355,7 @@ interface CellGpu {
   traffic?: TrafficCell;  // this cell's roads in the traffic sim
   graph?: FlatLayer;
   buildings?: SolidLayer;
+  trees?: TreeLayer;    // a fine cell's trees on its forest (world trees.ts)
   streetSigns?: StreetSigns;  // the street name signs, gone or not
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
   roads?: RoadGraph;          // a fine cell's roads and building footprints, for the phone's map
@@ -494,6 +498,7 @@ async function start(): Promise<void> {
       traffic: c.graph.edges.count === 0 ? undefined
         : peopleView.add(traffic.add(c.graph, placeVehicles(c.graph, seed), model), seed ^ 0x9e3779b9),
       buildings: createSolidLayer(gl!, tris, BUILDING_COLORS_RGB, BUILDING_WINDOWS, PAINTS),
+      trees: natural.cover && createTreeLayer(gl!, growTrees(natural.cover, (x, y) => surfaceHeight(drawn, x, y), treeRoom(mesh, drawn, c.buildings))),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
       streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
@@ -517,7 +522,7 @@ async function start(): Promise<void> {
     load: loadCell,
     concurrency: 16,  // the cell server builds on a pool of workers
     dispose: (g) => {
-      [g.ground, g.graph, g.units, g.buildings, g.massing, g.signs, ...[...(g.interiors?.values() ?? [])].map((i) => i.shell)]
+      [g.ground, g.graph, g.units, g.buildings, g.trees, g.massing, g.signs, ...[...(g.interiors?.values() ?? [])].map((i) => i.shell)]
         .forEach((l) => l?.dispose());
       if (g.traffic) {
         peopleView.remove(g.traffic);
@@ -1396,6 +1401,8 @@ async function start(): Promise<void> {
     mapCells.length = 0;
     streamer.forEachReady((g) => {
       frameToFrame(g.frame, vf, g.model);
+      // Near enough, a fine cell's trees stand on its forest (and its ground there is grass); farther, canopy.
+      if (g.trees) g.ground.trees = Math.hypot(g.model[12]!, g.model[13]!, g.model[14]!) - g.radius < TREE_DISTANCE;
       if (g.roads) mapCells.push(g);
       const m = g.model, cz = g.centerZ;
       const seen = sphereVisible(planes, m[12]! + m[8]! * cz, m[13]! + m[9]! * cz, m[14]! + m[10]! * cz, g.radius);
@@ -1414,7 +1421,7 @@ async function start(): Promise<void> {
     gl.stencilFunc(gl.ALWAYS, 1, 0xff);
     gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     const drawn = status.drawn;
-    drawn.ground = drawn.buildings = drawn.massing = 0;
+    drawn.ground = drawn.buildings = drawn.trees = drawn.massing = 0;
     for (const g of visible) if (!g.coarse && groundOn) drawn.ground += g.ground.draw(f, g.model, sun);
     const coarser = (g: CellGpu) => {
       const n = runsWithout(g.groundRanges!, (child) => !!streamer.get(g.children![child]!), g.runs!);
@@ -1428,6 +1435,8 @@ async function start(): Promise<void> {
     dev.mark("ground");
     if (dev.on("buildings")) for (const g of visible) drawn.buildings += g.buildings?.draw(f, g.model, sun) ?? 0;
     dev.mark("buildings");
+    if (dev.on("trees")) for (const g of visible) if (g.trees && g.ground.trees) drawn.trees += g.trees.draw(f, g.model, sun);
+    dev.mark("trees");
     // Coarse tiles' massing, less the shapes in fine cells that have their own buildings.
     for (const g of dev.on("massing") ? visible : []) {
       const { massing, children, massingRanges, runs } = g;
@@ -2138,6 +2147,39 @@ async function start(): Promise<void> {
     gl.readPixels(Math.floor(x * dpr), canvas.height - 1 - Math.floor(y * dpr), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);
     return [out[0]!, out[1]!, out[2]!];
   };
+}
+
+/** Ground kinds trees grow on (the rest: roads, sidewalks, water, runways, rock, snow). */
+const TREE_GROUND = new Set(["grass", "lot", "forest"]);
+/** How far trees keep from buildings (m, past their outlines), and the grid that finds them (m a square). */
+const TREE_CLEARANCE = 3, ROOM_GRID = 4;
+
+/**
+ * Whether a tree with a crown of radius r may stand at (x, y) in a cell: grass, lot or forest under its trunk and
+ * under its crown's edge all round (off roads, sidewalks and water), and no building's outline within TREE_CLEARANCE m
+ * of its crown (by the buildings' boxes, on a grid).
+ */
+function treeRoom(mesh: CellGround, drawn: Surface, buildings: Buildings): (x: number, y: number, r: number) => boolean {
+  const grows = mesh.materials.map((m) => TREE_GROUND.has(m));
+  const groundOk = (x: number, y: number) => {
+    const t = surfaceTriangle(drawn, x, y);
+    return t >= 0 && grows[mesh.material[mesh.indices[3 * t]!]!]!;
+  };
+  // Grid squares a building's box (grown by the clearance) touches.
+  const taken = new Set<number>(), key = (i: number, j: number) => i * 65536 + j;
+  for (let b = 0; b < buildings.count; b++) {
+    const r = buildings.ringStart[b]!;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let q = buildings.pointStart[r]!; q < buildings.pointStart[r + 1]!; q++) {
+      const x = buildings.points[2 * q]!, y = buildings.points[2 * q + 1]!;
+      [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    }
+    for (let i = Math.floor((x0 - TREE_CLEARANCE) / ROOM_GRID); i <= Math.floor((x1 + TREE_CLEARANCE) / ROOM_GRID); i++) {
+      for (let j = Math.floor((y0 - TREE_CLEARANCE) / ROOM_GRID); j <= Math.floor((y1 + TREE_CLEARANCE) / ROOM_GRID); j++) taken.add(key(i, j));
+    }
+  }
+  const free = (x: number, y: number) => !taken.has(key(Math.floor(x / ROOM_GRID), Math.floor(y / ROOM_GRID)));
+  return (x, y, r) => [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].every(([dx, dy]) => groundOk(x + dx!, y + dy!) && free(x + dx!, y + dy!));
 }
 
 // Where to start: the URL's camera, else where they last were, else (a signed-in player new to this browser) wherever

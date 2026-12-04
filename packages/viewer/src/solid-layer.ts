@@ -98,23 +98,28 @@ vec3 meadow(vec3 grass, float light) {
 // Forest from afar: rounded clumps of foliage on a jittered grid, at two sizes, each lit on its sun side (the clump
 // again, shifted toward the sun) over dark blue-green gaps. Gone into the plain forest color once a clump is a few
 // pixels.
+// Each clump is a conifer's dark green or, as often as the forest's leaf type says (it's always autumn), a deciduous
+// tree's gold, orange or red; far off, their average.
 vec3 canopy(vec3 forest) {
   vec3 up = u_axes[2];
   vec3 sun = u_sunEcef - dot(u_sunEcef, up) * up;
   sun = length(sun) > 1e-3 ? normalize(sun) : u_axes[1];
   float px = length(fwidth(v_wrapped));
-  vec3 gap = forest * vec3(0.45, 0.6, 0.75), body = forest * vec3(1.05, 1.1, 0.95), lit = forest * vec3(1.5, 1.45, 0.9);
+  float share = turned();
+  vec3 conifer = u_cover[0] * vec3(0.8, 0.95, 0.9);
   vec3 c = forest;
-  float pick;
+  float pick, topPick;
   for (int s = 0; s < 2; s++) {
     float g = s == 0 ? 40.0 : 12.0, fade = 1.0 - smoothstep(0.1 * g, 0.3 * g, px);
     if (fade <= 0.0) continue;
     uint seed = 40u + uint(s) * 2u;
     vec3 size = vec3(0.55, 0.55, 0.6);
     float clump = dabs(v_wrapped, g, seed, sun, up, size, 0.95, pick);
-    float top = dabs(v_wrapped - 0.22 * g * sun, g, seed, sun, up, size * 0.8, 0.95, pick);
-    vec3 here = mix(gap, body * (0.9 + 0.2 * pick), clump);
-    here = mix(here, lit, top * clump * 0.7);
+    float top = dabs(v_wrapped - 0.22 * g * sun, g, seed, sun, up, size * 0.8, 0.95, topPick);
+    vec3 body = pick < share ? autumn(fract(pick * 7.31)) : conifer * (0.9 + 0.2 * fract(pick * 3.7));
+    vec3 gap = mix(conifer, body, 0.35) * vec3(0.45, 0.55, 0.65), lit = body * vec3(1.3, 1.25, 1.05);
+    vec3 here = mix(gap, body, clump);
+    here = mix(here, lit, top * clump * 0.6);
     c = mix(c, here, fade * (s == 0 ? 1.0 : 0.7));
   }
   return c;
@@ -221,6 +226,7 @@ uniform vec2 u_fog;
 uniform vec3 u_sun;   // unit vector toward the sun
 uniform vec3 u_cover[4];  // natural ground above the plains: forest, tundra, rock, snow
 uniform vec3 u_colors[${MAX_MATERIALS}];  // per material (the vertex stage's): grass for observed grassland
+uniform bool u_trees;     // trees stand on this cell's forest (tree-layer.ts): its ground there is the grass under them
 uniform bool u_hasCover;  // observed land cover (WorldCover) under the cell: it decides trees, grass and crops
 uniform highp usampler2D u_landCover;
 uniform vec4 u_coverGrid; // its grid in the cell's frame: x0, y0, size (m), pixels across
@@ -249,6 +255,28 @@ in float v_shop;
 in float v_start;
 in vec4 v_window;
 out vec4 color;
+// The land cover here (its class, and the forest's leaf type): its grid's pixel, the place nudged by noise (a few
+// metres, or most of a pixel on coarse grids) so edges come out brushed, not in squares.
+uvec2 landCover() {
+  float texel = u_coverGrid.z / u_coverGrid.w;
+  vec2 nudge = vec2(noise(v_ecef / 23.0), noise(v_ecef / 23.0 + 7.3)) - 0.5;
+  nudge += 0.35 * (vec2(noise(v_ecef / 6.0), noise(v_ecef / 6.0 + 3.1)) - 0.5);
+  vec2 at = (v_cell - u_coverGrid.xy) / texel + nudge * max(24.0, 1.2 * texel) / texel;
+  ivec2 px = clamp(ivec2(floor(at)), ivec2(0), ivec2(int(u_coverGrid.w) - 1));
+  return texelFetch(u_landCover, px, 0).rg;
+}
+// It's always autumn: how much of a forest of this leaf type (landcover.arrow's leaf) turns, and the colors it turns.
+float deciduous(uint leaf) {
+  return leaf == 1u ? 0.08 : leaf == 2u ? 0.15 : leaf == 3u ? 0.95 : leaf == 4u ? 0.9 : leaf == 5u ? 0.55 : 0.5;
+}
+vec3 autumn(float pick) {
+  return pick < 0.3 ? vec3(0.86, 0.64, 0.14) : pick < 0.6 ? vec3(0.86, 0.4, 0.1) : pick < 0.85 ? vec3(0.68, 0.16, 0.09)
+    : vec3(0.62, 0.6, 0.2);  // gold, orange, red, and some still turning
+}
+// The forest's own share of autumn here (unknown without land cover: then as mixed).
+float turned() {
+  return u_hasCover ? deciduous(landCover().y) : 0.5;
+}
 ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
 const vec3 TIMBER = vec3(0.2, 0.15, 0.11), PAPER = vec3(0.9, 0.87, 0.78), CEDAR = vec3(0.5, 0.36, 0.24);
@@ -282,16 +310,6 @@ vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float to
   }
   return mix(c, fill, inside * mix(panel, 0.5, far));
 }
-// The land cover's class here: its grid's pixel, the place nudged by noise (a few metres, or most of a pixel on coarse
-// grids) so edges come out brushed, not in squares.
-uint landCover() {
-  float texel = u_coverGrid.z / u_coverGrid.w;
-  vec2 nudge = vec2(noise(v_ecef / 23.0), noise(v_ecef / 23.0 + 7.3)) - 0.5;
-  nudge += 0.35 * (vec2(noise(v_ecef / 6.0), noise(v_ecef / 6.0 + 3.1)) - 0.5);
-  vec2 at = (v_cell - u_coverGrid.xy) / texel + nudge * max(24.0, 1.2 * texel) / texel;
-  ivec2 px = clamp(ivec2(floor(at)), ivec2(0), ivec2(int(u_coverGrid.w) - 1));
-  return texelFetch(u_landCover, px, 0).r;
-}
 // Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
 // their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
 // noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
@@ -304,14 +322,20 @@ vec3 natural(vec3 plains, float up, out float open, out float forest) {
   vec3 c = plains;
   float wild;
   if (u_hasCover) {
-    uint kind = landCover();
+    uint kind = landCover().x;
     if (kind == ${GRASSLAND}u) c = u_colors[${GRASS}];
     if (kind == ${CROPLAND}u) c = u_colors[${GRASS}] * vec3(1.18, 1.12, 0.72);  // fresher and yellower: fields
     wild = kind == ${TREES}u ? 1.0 : 0.0;
+    if (wild > 0.5 && u_trees) {
+      c = u_colors[${GRASS}] * vec3(0.78, 0.88, 0.78);  // the forest floor: shaded grass
+      wild = 0.0;
+    }
   } else {
     wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
   }
-  c = mix(c, u_cover[0], wild);
+  // Forest: its conifers' green, in patches its deciduous trees' autumn colors (as much as its leaf type says).
+  float fall = turned() * smoothstep(0.3, 0.7, noise(v_ecef / 45.0) * 0.7 + noise(v_ecef / 12.0) * 0.3);
+  c = mix(c, mix(u_cover[0], autumn(noise(v_ecef / 70.0)), fall), wild);
   float tundra = smoothstep(edge.y - 60.0, edge.y + 60.0, v_height);
   c = mix(c, u_cover[1], tundra);
   float rock = max(smoothstep(edge.z - 80.0, edge.z + 80.0, v_height), 1.0 - smoothstep(0.70, 0.82, up));
@@ -328,14 +352,11 @@ void main() {
   float open = 1.0, forest = 0.0;
   vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest) : v_color;
   if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
-    // Forest is canopy from afar; near, it's the grass under the trees (the trees themselves to come). Mapped grass
-    // (lawns, parks) stays meadow, though the height bands guess forest there.
+    // Forest is canopy, near and far (until trees stand on it). Mapped grass (lawns, parks) stays meadow, though the
+    // height bands guess forest there.
     if (v_meadow > 1.5 && !u_hasCover) { open += forest; forest = 0.0; }
-    float far = smoothstep(150.0, 400.0, distance(v_world, u_eye));
-    if (forest * far > 0.0) surface = mix(surface, canopy(surface), forest * far);
-    surface = mix(surface, v_color, forest * (1.0 - far));  // the plains' grass color under the trees
-    float grassy = open + forest * (1.0 - far);
-    if (grassy > 0.0) surface = mix(surface, meadow(surface, light), grassy);
+    if (forest > 0.0) surface = mix(surface, canopy(surface), forest);
+    if (open > 0.0) surface = mix(surface, meadow(surface, light), open);
   }
   if (u_paint && v_water > 0.5) surface = water(surface, light, n);
   // Cloud shadows on the ground: the cloud layer where the ray toward the sun crosses it.
@@ -374,6 +395,8 @@ void main() {
 }`;
 
 export interface SolidLayer {
+  /** Whether trees stand on its forest this frame (the ground's: then grass there, not canopy). */
+  trees: boolean;
   /** runs: only these (first index, index count) pairs, the first `runCount` of them; triangles drawn. */
   draw(f: Frame, model: Float32Array, sun: readonly [number, number, number], runs?: Uint32Array, runCount?: number): number;
   dispose(): void;
@@ -423,7 +446,7 @@ export function createSolidLayer(
   const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
-  const uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
+  const uTrees = u("u_trees"), uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
   const cover = terrain?.cover, coverTexture = cover ? coverTextureOf(gl, cover) : noCover(gl);
   const wrap = terrain && new Float32Array(terrain.frame.origin.map((o) => o - Math.round(o / WRAP) * WRAP));
 
@@ -458,6 +481,7 @@ export function createSolidLayer(
   const indexBytes = mesh.indices.BYTES_PER_ELEMENT;
 
   return {
+    trees: false,
     draw(f, model, sun, runs, runCount = 0) {
       if (count === 0 || (runs && runCount === 0)) return 0;
       gl.useProgram(p);
@@ -484,6 +508,7 @@ export function createSolidLayer(
       gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(uLandCover, COVER_UNIT);
       gl.uniform1i(uHasCover, cover ? 1 : 0);
+      gl.uniform1i(uTrees, this.trees ? 1 : 0);
       if (cover) gl.uniform4f(uCoverGrid, cover.x0, cover.y0, cover.size, cover.n);
       if (terrain) {
         const { frame, style } = terrain;
@@ -522,12 +547,14 @@ export function createSolidLayer(
   };
 }
 
-/** A land cover grid as an integer texture (one byte a pixel, read exactly). */
+/** A land cover grid as an integer texture (a pixel's class and leaf type, a byte each, read exactly). */
 function coverTextureOf(gl: WebGL2RenderingContext, cover: LandCover): WebGLTexture {
+  const both = new Uint8Array(2 * cover.classes.length);
+  for (let i = 0; i < cover.classes.length; i++) [both[2 * i], both[2 * i + 1]] = [cover.classes[i]!, cover.leaves[i]!];
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, cover.n, cover.n, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, cover.classes);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8UI, cover.n, cover.n, 0, gl.RG_INTEGER, gl.UNSIGNED_BYTE, both);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -539,7 +566,7 @@ function coverTextureOf(gl: WebGL2RenderingContext, cover: LandCover): WebGLText
 function noCover(gl: WebGL2RenderingContext): WebGLTexture {
   let t = emptyCovers.get(gl);
   if (!t) {
-    t = coverTextureOf(gl, { n: 1, x0: 0, y0: 0, size: 1, classes: new Uint8Array(1) });
+    t = coverTextureOf(gl, { n: 1, x0: 0, y0: 0, size: 1, classes: new Uint8Array(1), leaves: new Uint8Array(1) });
     emptyCovers.set(gl, t);
   }
   return t;

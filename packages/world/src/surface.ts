@@ -58,8 +58,18 @@ export function surface(positions: Float32Array, indices: ArrayLike<number>): Su
 
 /** The surface's height at (x, y) (m in its cell's frame), or NaN where it has no ground. */
 export function surfaceHeight(s: Surface, x: number, y: number): number {
+  return surfaceAt(s, x, y, (t, h) => h, NaN);
+}
+
+/** Which of the surface's triangles is under (x, y), or −1 where it has no ground. */
+export function surfaceTriangle(s: Surface, x: number, y: number): number {
+  return surfaceAt(s, x, y, (t) => t, -1);
+}
+
+/** The first triangle holding (x, y), as `found` makes of it and the height there; `none` without one. */
+function surfaceAt<T>(s: Surface, x: number, y: number, found: (t: number, h: number) => T, none: T): T {
   const i = Math.floor((x - s.x0) / s.bucket), j = Math.floor((y - s.y0) / s.bucket);
-  if (i < 0 || j < 0 || i >= s.nx || j >= s.ny) return NaN;
+  if (i < 0 || j < 0 || i >= s.nx || j >= s.ny) return none;
   const p = s.positions, b = j * s.nx + i;
   for (let k = s.start[b]!; k < s.start[b + 1]!; k++) {
     const t = s.items[k]!, [a, c, d] = [3 * s.indices[3 * t]!, 3 * s.indices[3 * t + 1]!, 3 * s.indices[3 * t + 2]!];
@@ -72,7 +82,7 @@ export function surfaceHeight(s: Surface, x: number, y: number): number {
     const wa = 1 - wc - wd;
     const slack = (len: number) => (EDGE * len) / Math.abs(area);
     if (wa < -slack(Math.hypot(dx - cx, dy - cy)) || wc < -slack(Math.hypot(dx - ax, dy - ay)) || wd < -slack(Math.hypot(cx - ax, cy - ay))) continue;
-    return wa * p[a + 2]! + wc * p[c + 2]! + wd * p[d + 2]!;
+    return found(t, wa * p[a + 2]! + wc * p[c + 2]! + wd * p[d + 2]!);
   }
-  return NaN;
+  return none;
 }
