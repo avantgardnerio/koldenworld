@@ -76,7 +76,8 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              # The inputs: OSM cell files, elevation and the sea.
+              # The inputs: OSM cell files, elevation, the sea, who lives where, and land cover (the forest type;
+              # WorldCover is read from ESA's public bucket).
               - Effect: Allow
                 Action: s3:GetObject
                 Resource:
@@ -84,6 +85,7 @@ Resources:
                   - !Sub arn:aws:s3:::${Bucket}/dem/*
                   - !Sub arn:aws:s3:::${Bucket}/sea/*
                   - !Sub arn:aws:s3:::${Bucket}/demographics/*
+                  - !Sub arn:aws:s3:::${Bucket}/landcover/*
               # Built cells: read, and written on a miss.
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject]
