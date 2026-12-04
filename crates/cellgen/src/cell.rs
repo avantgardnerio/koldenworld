@@ -19,8 +19,8 @@ use crate::polygon::MADE;
 use crate::ways::{ROAD_CLASSES, RoadWays};
 use crate::{
     aeroways, building_table, buildings, clip, crossings, draw, elevation, faces, geodesy, geom,
-    graph, ground_arrow, markings, mesh, poi_table, polygon, road_heights, road_table, s2,
-    simplify, terrain, terrain_arrow, water, water_levels, ways, widths,
+    graph, ground_arrow, landcover_arrow, markings, mesh, poi_table, polygon, road_heights,
+    road_table, s2, simplify, terrain, terrain_arrow, water, water_levels, ways, widths,
 };
 use clipper2_rust::{
     EndType, FillRule, JoinType, Path64, Paths64, difference_64, inflate_paths_64, intersect_64,
@@ -158,6 +158,7 @@ pub struct Built {
     pub ground: Vec<u8>,
     pub triangles: Vec<u8>,
     pub terrain: Vec<u8>, // terrain.arrow: the lattice the ground is draped on, for what stands on it
+    pub landcover: Vec<u8>, // landcover.arrow: WorldCover's trees, grass and crops on a grid (landcover_arrow.rs)
     pub fine_buildings: Option<Vec<u8>>, // a fine cell's buildings.arrow (building_table.rs)
     pub fine_pois: Option<Vec<u8>>, // a fine cell's pois.arrow (poi_table.rs)
     pub fine_graph: Option<(Vec<u8>, Vec<u8>)>, // a fine cell's nodes.arrow and edges.arrow (road_table.rs)
@@ -807,6 +808,9 @@ pub fn build(
     let center = s2::st_to_lat_lon(face, c.center());
     let (ground, triangles) = ground_arrow::encode(&mesh, &KINDS, &c.token, center)?;
     let terrain_table = terrain_arrow::encode(&terrain.heights, n, &c.token)?;
+    let started = Instant::now();
+    let landcover = landcover_arrow::build(c)?;
+    log.push(format!("land cover in {:.0?}", started.elapsed()));
 
     // 6. A fine cell's buildings table, its points of interest assigned to its rows, then the buildings draped on the
     // drawn ground (this cell's lattice and its neighbors').
@@ -951,6 +955,7 @@ pub fn build(
         ground,
         triangles,
         terrain: terrain_table,
+        landcover,
         fine_buildings,
         fine_pois,
         fine_graph,

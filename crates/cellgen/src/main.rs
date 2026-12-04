@@ -24,6 +24,7 @@ mod geom;
 mod graph;
 mod ground_arrow;
 mod landcover;
+mod landcover_arrow;
 mod local;
 mod markings;
 mod mesh;
@@ -44,6 +45,7 @@ mod water;
 mod water_levels;
 mod ways;
 mod widths;
+mod worldcover;
 
 use std::path::PathBuf;
 
@@ -70,6 +72,8 @@ const USAGE: &str = "usage:
                                                 fetched and written to S3
   cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
                                                 fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
+  cellgen worldcover <lat> <lon> [<km>]         ESA WorldCover's classes around a point (default 3 km square), in
+                                                ESA's colors as data/worldcover/<lat>,<lon>.ppm (worldcover.rs)
   cellgen cells                                 where the server keeps built cells (S3 URL; CELLGEN_OSM_S3 and
                                                 CELLGEN_CELLS_S3 as for serve): deploy.sh points CloudFront there
   cellgen players [<address>]                players, most recent first, with where they've been seen (only those
@@ -146,6 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::fs::write(dir.join("ground.arrow"), &built.ground)?;
                 std::fs::write(dir.join("ground_triangles.arrow"), &built.triangles)?;
                 std::fs::write(dir.join("terrain.arrow"), &built.terrain)?;
+                std::fs::write(dir.join("landcover.arrow"), &built.landcover)?;
                 if let Some(b) = &built.fine_buildings {
                     std::fs::write(dir.join("buildings.arrow"), b)?;
                 }
@@ -421,6 +426,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some("acs") => runtime.block_on(acs::import(|m| println!("{m}")))?,
                 _ => return Err(USAGE.into()),
             }
+            Ok(())
+        }
+        Some("worldcover") => {
+            let num = |i: usize| args.get(i).and_then(|a| a.parse::<f64>().ok());
+            let (Some(lat), Some(lon)) = (num(1), num(2)) else {
+                return Err(USAGE.into());
+            };
+            let half = num(3).unwrap_or(3.0) * 500.0; // m
+            let (dlat, dlon) = (
+                half / 111_320.0,
+                half / (111_320.0 * lat.to_radians().cos()),
+            );
+            let cover = worldcover::window(lon - dlon, lat - dlat, lon + dlon, lat + dlat)?;
+            let mut ppm = format!("P6 {} {} 255\n", cover.cols, cover.rows).into_bytes();
+            ppm.extend(cover.classes.iter().flat_map(|&c| worldcover::color(c)));
+            std::fs::create_dir_all("data/worldcover")?;
+            let out = format!("data/worldcover/{lat},{lon}.ppm");
+            std::fs::write(&out, ppm)?;
+            println!(
+                "{out}: {} × {} pixels from {:.5}° N, {:.5}° E",
+                cover.cols, cover.rows, cover.north, cover.west
+            );
             Ok(())
         }
         Some("gateways") => {

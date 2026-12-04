@@ -34,7 +34,7 @@
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, horizonDistance, sunNoNight, roadLineMesh, terrainHeightAt,
+  frameToFrame, groundFromArrow, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
@@ -403,7 +403,9 @@ async function start(): Promise<void> {
         return groundFromArrow(v, t);
       });
     const frame = cellFrame(cell);
-    const natural = { frame, style: terrainStyle(Math.asin(frame.up[2]) * 180 / Math.PI) };  // the ground's open land, per pixel
+    // The ground's open land, per pixel: its style by latitude, and what grows there (WorldCover; none from older builds).
+    const cover = getTable("landcover").then((b) => b ? landCoverFromArrow(b) : undefined);
+    const natural = { frame, style: terrainStyle(Math.asin(frame.up[2]) * 180 / Math.PI), cover: await cover };
     const zero = { nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0 };
     if (cellLevel(cell) !== CELL_LEVEL) {
       // Coarse tiles have massing; far tiles are ground only.

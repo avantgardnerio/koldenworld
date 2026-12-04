@@ -1,6 +1,7 @@
 //! S3 with the AWS SDK (never the aws CLI), read in memory, never into files: the usual credentials apply (AWS_PROFILE
 //! and its SSO session locally, the function's role on Lambda). The region is the bucket's, BUCKET_REGION (or
-//! CELLGEN_S3_REGION), whatever the profile's is: S3 answers a request to another region with a redirect.
+//! CELLGEN_S3_REGION) for ours, OTHER_BUCKETS' for public ones elsewhere, whatever the profile's is: S3 answers a
+//! request to another region with a redirect.
 //!
 //! - `get` and `put`: whole objects, for async callers (built cells).
 //! - `size` and `ranges`: an object's size (remembered) and byte ranges fetched side by side (Parquet row groups).
@@ -18,6 +19,8 @@ use tokio::runtime::Runtime;
 
 /// Where the data's bucket is, unless CELLGEN_S3_REGION says otherwise.
 const BUCKET_REGION: &str = "us-east-2";
+/// Public buckets read in place, and their regions (AWS Open Data: reading them costs us nothing), unsigned.
+const OTHER_BUCKETS: [(&str, &str); 1] = [("esa-worldcover", "eu-central-1")];
 
 /// Bytes fetched at a time by an `open` reader.
 const PAGE: u64 = 256 * 1024;
@@ -53,13 +56,34 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
         .expect("a Tokio runtime for S3")
 });
 
-static CLIENT: LazyLock<aws_sdk_s3::Client> = LazyLock::new(|| {
-    let region = std::env::var("CELLGEN_S3_REGION").unwrap_or_else(|_| BUCKET_REGION.into());
-    let config = run(aws_config::defaults(BehaviorVersion::latest())
-        .region(aws_config::Region::new(region))
-        .load());
-    aws_sdk_s3::Client::new(&config)
-});
+/// A client per region, made on first use.
+static CLIENTS: LazyLock<Mutex<HashMap<String, aws_sdk_s3::Client>>> =
+    LazyLock::new(Default::default);
+
+/// The client for a bucket's region.
+fn client(bucket: &str) -> aws_sdk_s3::Client {
+    let public = OTHER_BUCKETS.iter().find(|(b, _)| *b == bucket);
+    let region = match public {
+        Some((_, region)) => region.to_string(),
+        None => std::env::var("CELLGEN_S3_REGION").unwrap_or_else(|_| BUCKET_REGION.into()),
+    };
+    let name = format!(
+        "{region}{}",
+        if public.is_some() { " unsigned" } else { "" }
+    );
+    let mut clients = CLIENTS.lock().unwrap();
+    if let Some(c) = clients.get(&name) {
+        return c.clone();
+    }
+    let mut loader =
+        aws_config::defaults(BehaviorVersion::latest()).region(aws_config::Region::new(region));
+    if public.is_some() {
+        loader = loader.no_credentials();
+    }
+    let c = aws_sdk_s3::Client::new(&run(loader.load()));
+    clients.insert(name, c.clone());
+    c
+}
 
 /// An object's bytes, or None where S3 has no such object. For async callers (on any runtime: the request runs on
 /// this module's).
@@ -68,7 +92,13 @@ pub async fn get(url: &str) -> Result<Option<Vec<u8>>, String> {
     let (bucket, key) = (bucket.to_string(), key.to_string());
     RUNTIME
         .spawn(async move {
-            match CLIENT.get_object().bucket(bucket).key(key).send().await {
+            match client(&bucket)
+                .get_object()
+                .bucket(bucket)
+                .key(key)
+                .send()
+                .await
+            {
                 Ok(o) => o
                     .body
                     .collect()
@@ -93,7 +123,7 @@ pub async fn put(
     cache_control: Option<&str>,
 ) -> Result<(), String> {
     let (bucket, key) = split(url).ok_or(format!("{url} isn't an s3://bucket/key URL"))?;
-    let request = CLIENT
+    let request = client(bucket)
         .put_object()
         .bucket(bucket)
         .key(key)
@@ -116,7 +146,13 @@ pub fn size(url: &str) -> Result<Option<u64>, String> {
     }
     let (bucket, key) = split(&url).ok_or(format!("{url} isn't an s3://bucket/key URL"))?;
     let size = run(async {
-        match CLIENT.head_object().bucket(bucket).key(key).send().await {
+        match client(bucket)
+            .head_object()
+            .bucket(bucket)
+            .key(key)
+            .send()
+            .await
+        {
             Ok(o) => Ok(o.content_length().map(|n| n as u64)),
             Err(e) if e.raw_response().is_some_and(|r| r.status().as_u16() == 404) => Ok(None),
             Err(e) => Err(aws_sdk_s3::error::DisplayErrorContext(e).to_string()),
@@ -132,7 +168,7 @@ pub fn ranges(url: &str, ranges: &[(u64, u64)]) -> Result<Vec<bytes::Bytes>, Str
     let fetched = run(async {
         let mut set = tokio::task::JoinSet::new();
         for (i, &(start, len)) in ranges.iter().enumerate() {
-            let request = CLIENT
+            let request = client(bucket)
                 .get_object()
                 .bucket(bucket)
                 .key(key)
@@ -227,7 +263,7 @@ fn page(url: &Arc<str>, index: u64) -> Result<Option<Page>, String> {
     let (bucket, k) = split(url).ok_or(format!("{url} isn't an s3://bucket/key URL"))?;
     let range = format!("bytes={}-{}", index * PAGE, (index + 1) * PAGE - 1);
     let fetched = run(async {
-        match CLIENT
+        match client(bucket)
             .get_object()
             .bucket(bucket)
             .key(k)

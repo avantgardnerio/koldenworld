@@ -67,6 +67,7 @@ export {
   type LaneGeometry, type VehicleModel, type VehiclePlacements,
 } from "./vehicles.ts";
 export { groundFromArrow, type CellGround } from "./ground-arrow.ts";
+export { landCoverFromArrow, type LandCover } from "./landcover-arrow.ts";
 export { surface, surfaceHeight, type Surface } from "./surface.ts";
 export { clipConvex, pitchedRoof, type PitchedRoof, type RoofFace, type RoofShape } from "./roofs.ts";
 export {

@@ -24,10 +24,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Every cell's tables, and a coarse tile's buildings.
-const TABLES: [&str; 8] = [
+const TABLES: [&str; 9] = [
     "ground.arrow",
     "ground_triangles.arrow",
     "terrain.arrow",
+    "landcover.arrow",
     "pois.arrow",
     "nodes.arrow",
     "edges.arrow",
@@ -345,6 +346,7 @@ async fn build(app: Arc<App>, c: Cell) -> Result<HashMap<&'static str, Vec<u8>>,
             ("ground.arrow", built.ground),
             ("ground_triangles.arrow", built.triangles),
             ("terrain.arrow", built.terrain),
+            ("landcover.arrow", built.landcover),
         ]);
         if let Some(b) = built.fine_buildings {
             tables.insert("buildings.arrow", b);

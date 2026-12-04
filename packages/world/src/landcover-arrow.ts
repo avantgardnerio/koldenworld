@@ -1,0 +1,22 @@
+// landcover.arrow (cellgen landcover_arrow.rs): what grows on a cell's open ground, from ESA WorldCover, on a square
+// grid in the cell's frame, for the ground shader to read per pixel.
+//   class uint8, n² rows (y outer, from the south; x inner, from the west): 0 none (OSM's kinds decide), 1 tree cover,
+//   2 grassland, 3 cropland; metadata: n, x0, y0, size (m): pixel (i, j) is centered at x0 + (i + ½) size / n, ...
+
+import { column, readTable, values } from "./arrow-util.ts";
+
+export interface LandCover {
+  n: number;
+  x0: number;
+  y0: number;
+  size: number;
+  classes: Uint8Array;  // n², rows from the south
+}
+
+export function landCoverFromArrow(bytes: Uint8Array): LandCover {
+  const { table, metadata } = readTable(bytes, "landcover");
+  const { n, x0, y0, size } = metadata;
+  if (typeof n !== "number" || typeof x0 !== "number" || typeof y0 !== "number" || typeof size !== "number" ||
+    table.numRows !== n * n) throw new Error("landcover: bad grid");
+  return { n, x0, y0, size, classes: values(column(table, "class", "landcover"), table.numRows, Uint8Array, "landcover.class") };
+}

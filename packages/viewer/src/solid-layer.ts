@@ -7,7 +7,7 @@
 // Positions and normals are in a cell's frame, placed by its model matrix
 // (rigid, so it rotates normals too). Holds GPU handles only.
 
-import type { BuildingMesh, Frame as CellFrame } from "@game/world";
+import type { BuildingMesh, Frame as CellFrame, LandCover } from "@game/world";
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
 import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 
@@ -21,6 +21,11 @@ export interface TerrainStyle {
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
 const GRASS = 3, LOT = 5, WATER = 6;
 const NATURAL = [GRASS, LOT, 10, 11, 12];
+/** The texture unit land cover is read from (weather.ts's noise is on 3). */
+const COVER_UNIT = 4;
+/** WorldCover's classes (landcover.arrow): none of ours, tree cover, grassland, cropland. */
+const TREES = 1, GRASSLAND = 2, CROPLAND = 3;
+
 /** The strokes repeat every this many metres in ECEF, so each cell can place them from its origin less a multiple of it. */
 const WRAP = 1024;
 
@@ -166,6 +171,7 @@ out vec3 v_world;
 out float v_height;        // above the ellipsoid, m: the frame sits on it, and the Earth curves away below its plane
 out vec3 v_ecef;
 out vec3 v_cellNormal;     // in the cell's frame: its z is up
+out vec2 v_cell;           // in the cell's frame: where it is on the land cover's grid
 flat out float v_natural;
 flat out float v_meadow;   // painted as a meadow (u_paint): 2 mapped grass, 1 a lot, 0 neither
 flat out float v_water;    // water: painted with ripples (u_paint)
@@ -193,6 +199,7 @@ void main() {
   v_height = a_pos.z + dot(a_pos.xy, a_pos.xy) / (2.0 * 6371000.0);
   v_ecef = u_origin + u_axes * a_pos;
   v_cellNormal = a_normal.xyz;
+  v_cell = a_pos.xy;
   v_meadow = !u_terrain ? 0.0 : a_mat == ${GRASS}u ? 2.0 : a_mat == ${LOT}u ? 1.0 : 0.0;
   v_water = u_terrain && a_mat == ${WATER}u ? 1.0 : 0.0;
   v_wrapped = u_wrap + u_axes * a_pos;
@@ -209,6 +216,10 @@ uniform vec3 u_sky;
 uniform vec2 u_fog;
 uniform vec3 u_sun;   // unit vector toward the sun
 uniform vec3 u_cover[4];  // natural ground above the plains: forest, tundra, rock, snow
+uniform vec3 u_colors[${MAX_MATERIALS}];  // per material (the vertex stage's): grass for observed grassland
+uniform bool u_hasCover;  // observed land cover (WorldCover) under the cell: it decides trees, grass and crops
+uniform highp usampler2D u_landCover;
+uniform vec4 u_coverGrid; // its grid in the cell's frame: x0, y0, size (m), pixels across
 uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above the ellipsoid
 uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
@@ -219,6 +230,7 @@ in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
 in vec3 v_cellNormal;
+in vec2 v_cell;
 flat in float v_natural;
 flat in float v_meadow;
 flat in float v_water;
@@ -234,15 +246,35 @@ in vec4 v_window;
 out vec4 color;
 ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
+// The land cover's class here: its grid's pixel, the place nudged by noise (a few metres, or most of a pixel on coarse
+// grids) so edges come out brushed, not in squares.
+uint landCover() {
+  float texel = u_coverGrid.z / u_coverGrid.w;
+  vec2 nudge = vec2(noise(v_ecef / 23.0), noise(v_ecef / 23.0 + 7.3)) - 0.5;
+  nudge += 0.35 * (vec2(noise(v_ecef / 6.0), noise(v_ecef / 6.0 + 3.1)) - 0.5);
+  vec2 at = (v_cell - u_coverGrid.xy) / texel + nudge * max(24.0, 1.2 * texel) / texel;
+  ivec2 px = clamp(ivec2(floor(at)), ivec2(0), ivec2(int(u_coverGrid.w) - 1));
+  return texelFetch(u_landCover, px, 0).r;
+}
 // Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
 // their kind's color, then montane forest, alpine tundra past the treeline, rock, and snow, each band's edge moved by
 // noise (from ECEF, so it matches across cells) so bands don't read as contour lines. Steep ground is rock at any
 // height; snow doesn't hold on the steepest.
+// With observed land cover, it decides instead of the forest band: trees are forest, grassland and cropland their own
+// greens, the rest the kind's color; the bands above the treeline still apply.
 vec3 natural(vec3 plains, float up, out float open, out float forest) {
   float wobble = noise(v_ecef / 2000.0);
   vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
   vec3 c = plains;
-  float wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
+  float wild;
+  if (u_hasCover) {
+    uint kind = landCover();
+    if (kind == ${GRASSLAND}u) c = u_colors[${GRASS}];
+    if (kind == ${CROPLAND}u) c = u_colors[${GRASS}] * vec3(1.18, 1.12, 0.72);  // fresher and yellower: fields
+    wild = kind == ${TREES}u ? 1.0 : 0.0;
+  } else {
+    wild = smoothstep(edge.x - 150.0, edge.x + 150.0, v_height);
+  }
   c = mix(c, u_cover[0], wild);
   float tundra = smoothstep(edge.y - 60.0, edge.y + 60.0, v_height);
   c = mix(c, u_cover[1], tundra);
@@ -262,7 +294,7 @@ void main() {
   if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
     // Forest is canopy from afar; near, it's the grass under the trees (the trees themselves to come). Mapped grass
     // (lawns, parks) stays meadow, though the height bands guess forest there.
-    if (v_meadow > 1.5) { open += forest; forest = 0.0; }
+    if (v_meadow > 1.5 && !u_hasCover) { open += forest; forest = 0.0; }
     float far = smoothstep(150.0, 400.0, distance(v_world, u_eye));
     if (forest * far > 0.0) surface = mix(surface, canopy(surface), forest * far);
     surface = mix(surface, v_color, forest * (1.0 - far));  // the plains' grass color under the trees
@@ -319,6 +351,7 @@ function compile(gl: WebGL2RenderingContext, type: GLenum, source: string): WebG
 }
 
 const programs = new WeakMap<WebGL2RenderingContext, WebGLProgram>();
+const emptyCovers = new WeakMap<WebGL2RenderingContext, WebGLTexture>();
 
 function program(gl: WebGL2RenderingContext): WebGLProgram {
   let p = programs.get(gl);
@@ -341,7 +374,7 @@ export function createSolidLayer(
   colors: Float32Array,
   windows?: Float32Array,  // vec4 per material (window style), for buildings
   paints?: Float32Array,   // vec3 per paint index, for buildings
-  terrain?: { frame: CellFrame; style: TerrainStyle },  // ground: the cell's frame, and how natural ground is colored
+  terrain?: { frame: CellFrame; style: TerrainStyle; cover?: LandCover },  // ground: the cell's frame, how natural ground is colored, what grows on it
 ): SolidLayer {
   if (colors.length > 3 * MAX_MATERIALS) throw new Error("too many materials");
   const p = program(gl);
@@ -352,6 +385,8 @@ export function createSolidLayer(
   const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
+  const uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
+  const cover = terrain?.cover, coverTexture = cover ? coverTextureOf(gl, cover) : noCover(gl);
   const wrap = terrain && new Float32Array(terrain.frame.origin.map((o) => o - Math.round(o / WRAP) * WRAP));
 
   const vao = gl.createVertexArray();
@@ -405,6 +440,13 @@ export function createSolidLayer(
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform1i(uTerrain, terrain ? 1 : 0);
+      // An integer sampler needs an integer texture bound whether it's read or not: an empty one without cover.
+      gl.activeTexture(gl.TEXTURE0 + COVER_UNIT);
+      gl.bindTexture(gl.TEXTURE_2D, coverTexture);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(uLandCover, COVER_UNIT);
+      gl.uniform1i(uHasCover, cover ? 1 : 0);
+      if (cover) gl.uniform4f(uCoverGrid, cover.x0, cover.y0, cover.size, cover.n);
       if (terrain) {
         const { frame, style } = terrain;
         gl.uniform3f(uOrigin, frame.origin[0], frame.origin[1], frame.origin[2]);
@@ -434,9 +476,33 @@ export function createSolidLayer(
       return drawn / 3;
     },
     dispose() {
+      if (cover) gl.deleteTexture(coverTexture);
       for (const b of buffers) gl.deleteBuffer(b);
       gl.deleteBuffer(idx);
       gl.deleteVertexArray(vao);
     },
   };
+}
+
+/** A land cover grid as an integer texture (one byte a pixel, read exactly). */
+function coverTextureOf(gl: WebGL2RenderingContext, cover: LandCover): WebGLTexture {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, cover.n, cover.n, 0, gl.RED_INTEGER, gl.UNSIGNED_BYTE, cover.classes);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return t;
+}
+
+/** A 1×1 land cover of nothing, shared by every layer without one. */
+function noCover(gl: WebGL2RenderingContext): WebGLTexture {
+  let t = emptyCovers.get(gl);
+  if (!t) {
+    t = coverTextureOf(gl, { n: 1, x0: 0, y0: 0, size: 1, classes: new Uint8Array(1) });
+    emptyCovers.set(gl, t);
+  }
+  return t;
 }

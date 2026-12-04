@@ -101,7 +101,9 @@ impl Elevation {
 }
 
 /// Where a raster sits: (lon, lat of its top-left corner, degrees per pixel east, per pixel south (negative)).
-fn georef<R: Read + Seek>(d: &mut Decoder<R>) -> Result<[f64; 4], Box<dyn std::error::Error>> {
+pub(crate) fn georef<R: Read + Seek>(
+    d: &mut Decoder<R>,
+) -> Result<[f64; 4], Box<dyn std::error::Error>> {
     let scale = d.get_tag_f64_vec(Tag::Unknown(33550))?; // ModelPixelScale: sx, sy, sz
     let tie = d.get_tag_f64_vec(Tag::Unknown(33922))?; // ModelTiepoint: i, j, k, x, y, z
     Ok([
