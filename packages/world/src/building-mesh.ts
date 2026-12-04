@@ -62,12 +62,19 @@ export interface BuildingMesh {
 export const WALL_PAINTS = 8;
 export const ROOF_PAINTS = 5;
 /**
- * Houses' paints by region (the viewer's PAINTS): walls and roofs, each [first, count]. The default's, then Japan's
- * (UN M49 392) after them.
+ * Houses by region: their paints (the viewer's PAINTS: walls and roofs, each [first, count]; the default's, then
+ * Japan's after them), how far their eaves reach (m), and the shapes untagged ones get, each [shape, weight]. Japan's
+ * (UN M49 392): deeper eaves, mostly hip-and-gable (irimoya), then gabled (kirizuma) and hipped (yosemune).
  */
-const HOUSE_PAINTS: Record<"default" | "japan", { walls: [number, number]; roofs: [number, number] }> = {
-  default: { walls: [1, WALL_PAINTS], roofs: [1 + WALL_PAINTS, ROOF_PAINTS] },
-  japan: { walls: [1 + WALL_PAINTS + ROOF_PAINTS, 5], roofs: [6 + WALL_PAINTS + ROOF_PAINTS, 4] },
+interface HouseStyle { walls: [number, number]; roofs: [number, number]; eaves: number; shapes: [RoofShape, number][] }
+const HOUSE_STYLES: Record<"default" | "japan", HouseStyle> = {
+  default: {
+    walls: [1, WALL_PAINTS], roofs: [1 + WALL_PAINTS, ROOF_PAINTS], eaves: 0.6, shapes: [["gabled", 3], ["hipped", 2]],
+  },
+  japan: {
+    walls: [1 + WALL_PAINTS + ROOF_PAINTS, 5], roofs: [6 + WALL_PAINTS + ROOF_PAINTS, 4], eaves: 0.9,
+    shapes: [["hip-and-gable", 5], ["gabled", 3], ["hipped", 2]],
+  },
 };
 const JAPAN = 392;
 
@@ -79,8 +86,7 @@ const HOUSES = new Set([
   "house", "detached", "semidetached_house", "terrace", "bungalow", "duplex", "cabin", "farm", "residential",
   "yes", "hut", "shed", "barn", "farm_auxiliary", "garage", "stable",
 ]);
-/** How far pitched roofs reach past their walls, m (the eaves), and how thick they are at the edge. */
-const EAVES = 0.6;
+/** How thick pitched roofs are at their edge, m. */
 const ROOF_THICKNESS = 0.15;
 
 /** Bigger than this (m²) or taller (m), a "house" is something else: its roof stays flat. */
@@ -140,7 +146,7 @@ export function buildingMesh(
   b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS, level?: Float32Array, low?: Float32Array, high?: Float32Array,
   country?: number | null,  // where they are (UN M49 code): their houses' colors
 ): BuildingMesh {
-  const housePaints = HOUSE_PAINTS[country === JAPAN ? "japan" : "default"];
+  const house = HOUSE_STYLES[country === JAPAN ? "japan" : "default"];
   const byBuilding = doorIndex(doors, b.count);
   const totalPoints = b.points.length / 2;
   // Room for 6 vertices per wall (with its dark band) and one per roof point; grown if pitched roofs need more.
@@ -195,10 +201,25 @@ export function buildingMesh(
 
   /**
    * A pitched roof's faces over an outline (with its breaks) grown by the eaves, each clipped to where it's the roof;
-   * and under each, its underside (the eaves' soffit, seen from below), ROOF_THICKNESS lower.
+   * under each, its underside (the eaves' soffit, seen from below), ROOF_THICKNESS lower; and its gables (a
+   * hip-and-gable's), as wall (`wallMat`, `wallPaint`).
    */
-  const pitched = (roof: PitchedRoof, ring: Float64Array, top: number, mat: number, sh: number) => {
-    const eaves = widened(ring, EAVES);
+  const pitched = (
+    roof: PitchedRoof, ring: Float64Array, top: number, mat: number, sh: number, wallMat: number, wallPaint: number,
+  ) => {
+    const roofPaint = at.paint;
+    at.paint = wallPaint;
+    for (const g of roof.gables) {
+      room(3, 3);
+      const [ex, ey, ez] = [g[3]! - g[0]!, g[4]! - g[1]!, g[5]! - g[2]!], [fx, fy, fz] = [g[6]! - g[0]!, g[7]! - g[1]!, g[8]! - g[2]!];
+      const [nx, ny] = [ey * fz - ez * fy, ez * fx - ex * fz], len = Math.hypot(nx, ny) || 1;
+      const first = v;
+      for (let k = 0; k < 9; k += 3) vertex(g[k]!, g[k + 1]!, top + g[k + 2]!, nx / len, ny / len, 0, wallMat, sh);
+      indices.set([first, first + 1, first + 2], ix);
+      ix += 3;
+    }
+    at.paint = roofPaint;
+    const eaves = widened(ring, house.eaves);
     for (const face of roof.faces) {
       let piece = Array.from(eaves);
       const r = face.region, m = r.length / 2;
@@ -241,9 +262,9 @@ export function buildingMesh(
     const r0 = b.ringStart[i]!, r1 = b.ringStart[i + 1]!;
     const p0 = b.pointStart[r0]!, p1 = b.pointStart[r1]!;
     const group = BUILDING_GROUPS[groups[b.kind[i]!]!]!;
-    const shape = roofShape(b, i);
-    const roof = shape ? pitchedRoof(b.points, p0, p1, shape, EAVES) : null;
-    const { walls, roofs } = housePaints;
+    const shape = roofShape(b, i, house.shapes);
+    const roof = shape ? pitchedRoof(b.points, p0, p1, shape, house.eaves) : null;
+    const { walls, roofs } = house;
     const wallPaint = group === "residential" || roof ? walls[0] + pick(b.osmId[i]!, 1, walls[1]) : 0;
     const roofPaint = roof ? roofs[0] + pick(b.osmId[i]!, 2, roofs[1]) : 0;
     // The roof's height over the walls' top at a point (0 for a flat roof).
@@ -374,7 +395,7 @@ export function buildingMesh(
     // Roof
     Object.assign(at, { u: 0, v: 0, span: 0, wall: 0, floor: 0, start: 0, paint: roofPaint });
     if (roof) {
-      pitched(roof, outlines[0]!, top, roofMat, sh);
+      pitched(roof, outlines[0]!, top, roofMat, sh, wallMat, wallPaint);
       continue;
     }
     room(p1 - p0, 3 * (p1 - p0 + 2 * (r1 - r0)));
@@ -410,9 +431,9 @@ export function buildingMesh(
 
 /**
  * A building's pitched roof shape, or null for a flat roof: as tagged (roof:shape), else for an untagged house (one
- * ring, not a part, small and low) gabled or hipped by its OSM id.
+ * ring, not a part, small and low) one of `shapes` by its OSM id, as often as their weights say.
  */
-function roofShape(b: Buildings, i: number): RoofShape | null {
+function roofShape(b: Buildings, i: number, shapes: [RoofShape, number][]): RoofShape | null {
   const tagged = ROOF_SHAPES[b.roofShape[i]!]!;
   const r0 = b.ringStart[i]!, r1 = b.ringStart[i + 1]!;
   if (r1 - r0 !== 1) return null;  // courtyards: flat
@@ -421,7 +442,12 @@ function roofShape(b: Buildings, i: number): RoofShape | null {
   if (tagged !== "" || b.isPart[i] || !HOUSES.has(b.kinds[b.kind[i]!]!) || b.height[i]! > HOUSE_HEIGHT) return null;
   const a = b.pointStart[r0]!, e = b.pointStart[r1]!;
   if (Math.abs(signedArea2(b.points, a, e)) / 2 > HOUSE_AREA) return null;
-  return pick(b.osmId[i]!, 3, 5) < 3 ? "gabled" : "hipped";
+  let r = pick(b.osmId[i]!, 3, shapes.reduce((n, [, w]) => n + w, 0));
+  for (const [shape, w] of shapes) {
+    if (r < w) return shape;
+    r -= w;
+  }
+  return null;
 }
 
 /** A ring's points (x y interleaved), with a point wherever its pitched roof changes face along an edge. */

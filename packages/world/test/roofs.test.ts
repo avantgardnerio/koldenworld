@@ -48,6 +48,30 @@ describe("pitched roofs", () => {
     expect(gabled.breaks(0, 8, 0, 0)).toEqual([0.5]);
   });
 
+  it("hip-and-gable: hipped up to the cut, gabled above it, a vertical gable at each end", () => {
+    const pts = Float64Array.of(0, 0, 10, 0, 10, 8, 0, 8);
+    const roof = pitchedRoof(pts, 0, 4, "hip-and-gable");
+    const cut = 0.55 * RISE, back = cut / Math.tan(Math.PI / 6);  // where the hips stop, and how far in from the ends
+    expect(roof.rise(5, 4)).toBeCloseTo(RISE, 6);       // the ridge
+    expect(roof.rise(0, 4)).toBeCloseTo(0, 6);          // an end wall: down at the eaves, like a hip
+    expect(roof.rise(back - 0.01, 4)).toBeCloseTo(cut - 0.01 * Math.tan(Math.PI / 6), 6);  // the hip, just short of its top
+    expect(roof.rise(back + 0.01, 4)).toBeCloseTo(RISE, 6);  // past the gable: the ridge's height
+    expect(roof.gables.length).toBe(2);
+    for (const g of roof.gables) {
+      expect([g[2], g[5], g[8]]).toEqual([cut, cut, RISE]);  // from the cut up to the ridge
+      expect(g[6]).toBeCloseTo(g[0]! < 5 ? back : 10 - back, 6);  // standing `back` in from its end
+    }
+    // Every face's region is convex and the faces cover the rectangle exactly.
+    let area = 0;
+    for (const f of roof.faces) {
+      for (let k = 0; k < f.region.length; k += 2) {
+        const j = (k + 2) % f.region.length;
+        area += (f.region[k]! * f.region[j + 1]! - f.region[j]! * f.region[k + 1]!) / 2;
+      }
+    }
+    expect(area).toBeCloseTo(80, 6);
+  });
+
   it("covers the footprint and the eaves past it, eaves to ridge, with an underside", () => {
     for (const roofShape of ["gabled", "hipped"]) {
       const m = buildingMesh(buildBuildings([house(1, { roofShape })], origin));

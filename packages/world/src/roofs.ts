@@ -5,19 +5,27 @@
 // every point: a gabled roof has two (the long sides), a hipped one four (the
 // ends too), a pyramidal one is hipped on a square. Where a face is lowest is
 // a convex region of the rectangle, so a face is the footprint clipped to it.
+// A hip-and-gable roof (irimoya) is hipped up to a cut height, gabled above:
+// its end planes count only below the cut, so each end has a small vertical
+// gable triangle where the hip stops; a side above the cut and below it are
+// two faces (together they aren't convex).
 // Pure and deterministic, like every operator.
 
 /** Steepest pitch: 30°. Wide buildings get flatter roofs so the ridge stays under MAX_RISE. */
 const PITCH = Math.tan((30 * Math.PI) / 180);
 const MAX_RISE = 4;
 
-export type RoofShape = "gabled" | "hipped" | "pyramidal";
+export type RoofShape = "gabled" | "hipped" | "pyramidal" | "hip-and-gable";
+/** A hip-and-gable roof's hips stop this far up the ridge's height. */
+const HIP_CUT = 0.55;
 
 /** A face: where it's the roof (a convex polygon, x y interleaved, CCW) and its height above the eaves: gx·x + gy·y + c. */
 export interface RoofFace { region: number[]; gx: number; gy: number; c: number }
 
 export interface PitchedRoof {
   faces: RoofFace[];
+  /** Vertical gable triangles inside the roof (a hip-and-gable's): x y z (above the eaves) per corner, 9 numbers each. */
+  gables: number[][];
   /** Height above the eaves at a point (the lowest face; 0 outside the rectangle's footprint). */
   rise(x: number, y: number): number;
   /** Where along the segment (0..1, exclusive) the roof changes face: the outline needs a vertex there. */
@@ -38,6 +46,9 @@ export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, sha
   const planes = [plane(vx, vy, w), plane(-vx, -vy, w)];
   if (shape !== "gabled") planes.push(plane(ux, uy, l), plane(-ux, -uy, l));
   const at = (k: number, x: number, y: number) => planes[k]!.gx * x + planes[k]!.gy * y + planes[k]!.c;
+  // Where a hip-and-gable's hips stop (above the eaves), else nowhere; an end plane counts only below it.
+  const cut = shape === "hip-and-gable" ? HIP_CUT * s * w : Infinity;
+  const counts = (k: number, x: number, y: number) => k < 2 || at(k, x, y) <= cut;
 
   // Each face's region: the rectangle (with the eaves) where its plane is the lowest (half-planes clipping it).
   const [L, W] = [l + overhang, w + overhang];
@@ -45,17 +56,43 @@ export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, sha
     cx - ux * L - vx * W, cy - uy * L - vy * W, cx + ux * L - vx * W, cy + uy * L - vy * W,
     cx + ux * L + vx * W, cy + uy * L + vy * W, cx - ux * L + vx * W, cy - uy * L + vy * W,
   ];
-  const faces = planes.map((p, k) => {
-    let region = rect;
+  const lowest = (k: number, region: number[]) => {
     for (let j = 0; j < planes.length; j++) {
       if (j !== k) region = clipConvex(region, (x, y) => at(j, x, y) - at(k, x, y));
     }
-    return { region, ...p };
-  }).filter((f) => f.region.length >= 6);
+    return region;
+  };
+  let faces: RoofFace[];
+  const gables: number[][] = [];
+  if (cut === Infinity) {
+    faces = planes.map((p, k) => ({ region: lowest(k, rect), ...p }));
+  } else {
+    // Ends: hipped below the cut. Sides: below the cut, where they're lowest of all four; above it, lowest of the two
+    // sides, between the gables (where both end planes are past the cut).
+    const below = (k: number) => (x: number, y: number) => cut - at(k, x, y), above = (k: number) => (x: number, y: number) => at(k, x, y) - cut;
+    faces = [
+      ...[2, 3].map((k) => ({ region: clipConvex(lowest(k, rect), below(k)), ...planes[k]! })),
+      ...[0, 1].flatMap((k) => [
+        { region: clipConvex(lowest(k, rect), below(k)), ...planes[k]! },
+        { region: clipConvex(clipConvex(clipConvex(clipConvex(rect, (x, y) => at(1 - k, x, y) - at(k, x, y)), above(k)), above(2)), above(3)), ...planes[k]! },
+      ]),
+    ];
+    // Each gable: where its end plane reaches the cut, up to the ridge.
+    const ridge = s * w, back = cut / s;  // the gable stands this far in from the end
+    for (const e of [1, -1]) {
+      const [gx, gy] = [cx + e * ux * (l - back), cy + e * uy * (l - back)];
+      const side = w - back;  // the gable's half width at the cut
+      // Counterclockwise seen from its end, outside.
+      const [ax, ay, bx, by] = [gx - e * vx * side, gy - e * vy * side, gx + e * vx * side, gy + e * vy * side];
+      gables.push([ax, ay, cut, bx, by, cut, gx, gy, ridge]);
+    }
+  }
+  faces = faces.filter((f) => f.region.length >= 6);
 
   return {
     faces,
-    rise: (x, y) => Math.max(0, Math.min(...planes.map((_, k) => at(k, x, y)))),
+    gables,
+    rise: (x, y) => Math.max(0, Math.min(...planes.map((_, k) => (counts(k, x, y) ? at(k, x, y) : Infinity)))),
     breaks(x0, y0, x1, y1) {
       const ts: number[] = [];
       for (let i = 0; i < planes.length; i++) {
