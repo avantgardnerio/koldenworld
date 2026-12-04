@@ -88,12 +88,13 @@ export const PAINTS = palette([
 export const TRUNK = palette(["#4d3a2a"]);
 
 /**
- * Fields on cropland by country (UN M49 code; 0 the default), for the ground shader: a field's length and width (m)
- * and the bank, hedge or track between fields (m wide). Japan and Korea: small paddies with grass banks; the US: big
- * squares; elsewhere, medium fields with hedges.
+ * Fields on cropland by country (UN M49 code; 0 the default), for the ground shader: a field's length and width (m),
+ * the bank, hedge or track between fields (m wide), and how they're laid out: 0 farm blocks each turned its own way,
+ * 1 the US's survey grid (quarter sections, half a mile square, north–south) with a center pivot's circle in most.
+ * Japan and Korea: small paddies with grass banks; the US: pivots on the grid; elsewhere, medium fields with hedges.
  */
-export const FIELD_STYLES: Record<number, [length: number, width: number, bank: number]> = {
-  0: [220, 110, 1.5], 392: [80, 30, 1.2], 410: [80, 30, 1.2], 840: [400, 400, 3],
+export const FIELD_STYLES: Record<number, [length: number, width: number, bank: number, layout: number]> = {
+  0: [220, 110, 1.5, 0], 392: [80, 30, 1.2, 0], 410: [80, 30, 1.2, 0], 840: [804.67, 804.67, 4, 1],
 };
 export const CONIFER = palette(["#2f4a2e"]);
 export const TREE_PALETTE = palette(["#dba424", "#db661a", "#ad2917", "#9e9933"]);

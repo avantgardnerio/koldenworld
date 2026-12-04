@@ -237,7 +237,7 @@ uniform bool u_trees;     // trees stand on this cell's forest (tree-layer.ts): 
 uniform bool u_hasCover;  // observed land cover (WorldCover) under the cell: it decides trees, grass and crops
 uniform highp usampler2D u_landCover;
 uniform vec4 u_coverGrid; // its grid in the cell's frame: x0, y0, size (m), pixels across
-uniform vec3 u_fields;    // fields on its cropland: length, width, and the bank between them (m), by its country
+uniform vec4 u_fields;    // fields on its cropland: length, width, the bank between them (m), layout; by its country
 uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above the ellipsoid
 uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
@@ -289,10 +289,46 @@ ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
 // Autumn fields (it always is): ripe gold, straw stubble, ploughed earth, and a few still green.
 const vec3 RIPE = vec3(0.84, 0.7, 0.32), STUBBLE = vec3(0.79, 0.71, 0.5), PLOUGHED = vec3(0.47, 0.36, 0.25);
+const vec3 DRY = vec3(0.74, 0.66, 0.46), IRRIGATED = vec3(0.4, 0.58, 0.24);
+// The US's cropland: the survey grid's quarter sections (u_fields.x across), most holding a center pivot's circle
+// (irrigated green, ripe gold or stubble, faint rings where its wheels run), the corners dry grass; the rest strips
+// east to west. The grid is measured from the 6th Principal Meridian and the 40th parallel (Kansas, Nebraska and
+// beyond), east along parallels and north along meridians, so its lines fall near the section-line roads there
+// (other states' surveys start elsewhere: off by up to a quarter section).
+vec3 pivots(vec3 grass) {
+  // Geodetic latitude and longitude from ECEF (Bowring's one step, plenty near the ground).
+  float pr = length(v_ecef.xy), lon = atan(v_ecef.y, v_ecef.x);
+  float lat = atan(v_ecef.z, pr * (1.0 - 0.00669438));
+  const float R = 6378137.0, D = 0.0174532925;
+  vec2 q = vec2((lon - (-97.368889 * D)) * R * cos(lat), (lat - 40.0 * D) * R);
+  float size = u_fields.x;
+  vec2 cell = floor(q / size), at = q - cell * size;
+  vec3 h = vec3(pcg3d(uvec3(ivec3(ivec2(cell), 7) & 0xffff) + uvec3(19u, 23u, 29u))) / 4294967295.0;
+  vec2 px = max(fwidth(q), vec2(1e-3));
+  vec3 c;
+  if (h.x < 0.78) {
+    float d = distance(at, vec2(0.5 * size)), r = 0.49 * size;
+    vec3 crop = h.y < 0.45 ? IRRIGATED : h.y < 0.75 ? RIPE : STUBBLE;
+    crop *= 0.92 + 0.16 * h.z;
+    // The pivot's wheel tracks: rings every 55 m, faint, gone before they'd shimmer.
+    float ring = 1.0 - smoothstep(0.0, 1.2 + px.x, abs(mod(d, 55.0) - 27.5) - 26.0);
+    crop *= 1.0 - 0.1 * ring * (1.0 - smoothstep(1.0, 4.0, px.x));
+    c = mix(crop, DRY * (0.95 + 0.1 * h.z), smoothstep(r - px.x, r + px.x, d));
+  } else {
+    // Strips east to west, 100 m wide, alternating crop and fallow.
+    float strip = floor(at.y / 100.0);
+    c = mod(strip + floor(h.y * 2.0), 2.0) < 1.0 ? RIPE * (0.95 + 0.1 * h.z) : PLOUGHED;
+  }
+  // The section line: a track around each quarter section.
+  vec2 edge = min(at, size - at);
+  float track = 1.0 - smoothstep(0.5 * u_fields.z - px.x, 0.5 * u_fields.z + px.x, min(edge.x, edge.y));
+  return mix(c, DRY * 0.85, track);
+}
 // Cropland as fields: farm blocks of 256 m (3D cells in ECEF, cut by the ground), each turned its own way and cut
 // into fields of u_fields' size (a little varied), each a color by a hash of where it is; banks of grass between them;
 // rows up close, along each field, fading before they'd shimmer.
 vec3 fields(vec3 grass) {
+  if (u_fields.w > 0.5) return pivots(grass);
   vec3 block = floor(v_wrapped / 256.0);
   vec3 r = vec3(pcg3d(uvec3(mod(block, ${WRAP / 256}.0)) + uvec3(77u, 91u, 13u))) / 4294967295.0;
   float a = r.x * 3.14159;
@@ -546,7 +582,7 @@ export function createSolidLayer(
       gl.uniform1i(uHasCover, cover ? 1 : 0);
       gl.uniform1i(uTrees, this.trees ? 1 : 0);
       if (cover) gl.uniform4f(uCoverGrid, cover.x0, cover.y0, cover.size, cover.n);
-      if (cover) gl.uniform3fv(uFields, FIELD_STYLES[cover.country ?? 0] ?? FIELD_STYLES[0]!);
+      if (cover) gl.uniform4fv(uFields, FIELD_STYLES[cover.country ?? 0] ?? FIELD_STYLES[0]!);
       if (terrain) {
         const { frame, style } = terrain;
         gl.uniform3f(uOrigin, frame.origin[0], frame.origin[1], frame.origin[2]);
