@@ -3,7 +3,9 @@
 // deterministic, like every operator: the same cell always grows the same trees.
 //
 // Placement: a jittered grid SPACING m apart over the cell's land cover grid, a tree wherever its point is tree cover.
-// Each is a conifer or broadleaf by the forest's leaf type there (as often as the ground shader's canopy turns: it's
+// Conifers grow in stands (cedar plantations, spruce groves), not one by one among the broadleaf: where `stand` (a slow
+// noise over the ground, STAND m across) is below the forest's conifer share, with a little dither at the edges. Each
+// is a conifer or broadleaf by the forest's leaf type there (as often as the ground shader's canopy turns: it's
 // always autumn), its size and turn varied by a hash of where it stands, its foot on the ground (`groundAt`). Only
 // where the cell's own ground is (`groundAt` NaN elsewhere): the grid reaches past the cell, into its neighbors'.
 
@@ -22,6 +24,9 @@ export interface Trees {
   broadleaf: Float32Array;  // TREE_STRIDE per tree
 }
 
+/** How big conifer stands are, m (the noise's feature size). */
+const STAND = 150;
+
 /** How much of a forest of each leaf type is broadleaf, by landcover.arrow's leaf (as the ground shader's `deciduous`). */
 const BROADLEAF_SHARE = [0.5, 0.08, 0.15, 0.95, 0.9, 0.55];
 
@@ -31,6 +36,7 @@ const BROADLEAF_SHARE = [0.5, 0.08, 0.15, 0.95, 0.9, 0.55];
  */
 export function growTrees(
   cover: LandCover, groundAt: (x: number, y: number) => number, clear: (x: number, y: number, r: number) => boolean = () => true,
+  stand: (x: number, y: number) => number = () => 0.5,
 ): Trees {
   const conifers: number[] = [], broadleaf: number[] = [];
   const steps = Math.floor(cover.size / TREE_SPACING), px = cover.size / cover.n;
@@ -46,13 +52,32 @@ export function growTrees(
       if (!Number.isFinite(z)) continue;
       const leaf = cover.leaves[cj * cover.n + ci]!;
       const size = 0.75 + 0.5 * fract(h * 3.71), turn = 2 * Math.PI * fract(h * 5.37);
-      const broad = fract(h * 11.3) < (BROADLEAF_SHARE[leaf] ?? 0.5), width = (broad ? 8 : 5.5) * size;
+      const conifer = 1 - (BROADLEAF_SHARE[leaf] ?? 0.5);
+      const broad = stand(x, y) + 0.12 * (fract(h * 11.3) - 0.5) >= conifer, width = (broad ? 8 : 5.5) * size;
       if (!clear(x, y, width / 2)) continue;
       if (broad) broadleaf.push(x, y, z, 12 * size, width, turn, Math.floor(fract(h * 13.7) * BROADLEAF_COLORS));
       else conifers.push(x, y, z, 17 * size, width, turn, 0);
     }
   }
   return { conifers: Float32Array.from(conifers), broadleaf: Float32Array.from(broadleaf) };
+}
+
+/**
+ * Where conifer stands are, 0..1, at a point on the ground (degrees): smooth noise over metres north and east, STAND m
+ * across, two octaves; spread to about even odds, so a share of the ground below a level is about that level.
+ */
+export function treeStand(lat: number, lon: number): number {
+  const y = (lat * 111_320) / STAND, x = (lon * 111_320 * Math.cos((lat * Math.PI) / 180)) / STAND;
+  const n = 0.65 * valueNoise(x, y) + 0.35 * valueNoise(2.1 * x + 17.3, 2.1 * y + 5.1);
+  return Math.min(1, Math.max(0, 0.5 + (n - 0.5) * 2.2));
+}
+
+/** Smooth value noise, 0..1, a feature per unit. */
+function valueNoise(x: number, y: number): number {
+  const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j;
+  const [su, sv] = [u * u * (3 - 2 * u), v * v * (3 - 2 * v)];
+  const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
+  return a + (b - a) * su + (c - a) * sv + (a - b - c + d) * su * sv;
 }
 
 /**

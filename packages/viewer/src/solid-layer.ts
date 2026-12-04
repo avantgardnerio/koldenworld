@@ -10,6 +10,7 @@
 import { TIMBER_PAINTS, type BuildingMesh, type Frame as CellFrame, type LandCover } from "@game/world";
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
 import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
+import { FIELD_STYLES } from "./style.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -28,8 +29,11 @@ const COVER_UNIT = 4;
 /** WorldCover's classes (landcover.arrow): none of ours, tree cover, grassland, cropland. */
 const TREES = 1, GRASSLAND = 2, CROPLAND = 3;
 
-/** The strokes repeat every this many metres in ECEF, so each cell can place them from its origin less a multiple of it. */
-const WRAP = 1024;
+/**
+ * The strokes and fields repeat every this many metres in ECEF, so each cell can place them from its origin less a
+ * multiple of it (a float still holds millimetres at this size).
+ */
+const WRAP = 32768;
 
 // The watercolour look's meadow (paint.ts), from The Wind Rises: grass a fuller green, yellower in the sun and bluer in
 // shade, in big soft patches; short dabs leaning one way, dark ones under light ones; a scatter of flowers up close.
@@ -99,13 +103,15 @@ vec3 meadow(vec3 grass, float light) {
 // again, shifted toward the sun) over dark blue-green gaps. Gone into the plain forest color once a clump is a few
 // pixels.
 // Each clump is a conifer's dark green or, as often as the forest's leaf type says (it's always autumn), a deciduous
-// tree's gold, orange or red; far off, their average.
+// tree's gold, orange or red; conifers in stands (where slow noise is below their share, as world trees.ts); far off,
+// their average.
 vec3 canopy(vec3 forest) {
   vec3 up = u_axes[2];
   vec3 sun = u_sunEcef - dot(u_sunEcef, up) * up;
   sun = length(sun) > 1e-3 ? normalize(sun) : u_axes[1];
   float px = length(fwidth(v_wrapped));
   float share = turned();
+  float stand = clamp(0.5 + (0.65 * noise(v_ecef / 150.0) + 0.35 * noise(v_ecef / 71.0 + 17.3) - 0.5) * 2.2, 0.0, 1.0);
   vec3 conifer = u_cover[0] * vec3(0.8, 0.95, 0.9);
   vec3 c = forest;
   float pick, topPick;
@@ -116,7 +122,8 @@ vec3 canopy(vec3 forest) {
     vec3 size = vec3(0.55, 0.55, 0.6);
     float clump = dabs(v_wrapped, g, seed, sun, up, size, 0.95, pick);
     float top = dabs(v_wrapped - 0.22 * g * sun, g, seed, sun, up, size * 0.8, 0.95, topPick);
-    vec3 body = pick < share ? autumn(fract(pick * 7.31)) : conifer * (0.9 + 0.2 * fract(pick * 3.7));
+    bool broad = stand + 0.12 * (fract(pick * 11.3) - 0.5) >= 1.0 - share;
+    vec3 body = broad ? autumn(fract(pick * 7.31)) : conifer * (0.9 + 0.2 * fract(pick * 3.7));
     vec3 gap = mix(conifer, body, 0.35) * vec3(0.45, 0.55, 0.65), lit = body * vec3(1.3, 1.25, 1.05);
     vec3 here = mix(gap, body, clump);
     here = mix(here, lit, top * clump * 0.6);
@@ -230,6 +237,7 @@ uniform bool u_trees;     // trees stand on this cell's forest (tree-layer.ts): 
 uniform bool u_hasCover;  // observed land cover (WorldCover) under the cell: it decides trees, grass and crops
 uniform highp usampler2D u_landCover;
 uniform vec4 u_coverGrid; // its grid in the cell's frame: x0, y0, size (m), pixels across
+uniform vec3 u_fields;    // fields on its cropland: length, width, and the bank between them (m), by its country
 uniform vec4 u_bands;     // where forest, tundra, rock and snow begin, m above the ellipsoid
 uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
@@ -279,6 +287,32 @@ float turned() {
 }
 ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
+// Autumn fields (it always is): ripe gold, straw stubble, ploughed earth, and a few still green.
+const vec3 RIPE = vec3(0.84, 0.7, 0.32), STUBBLE = vec3(0.79, 0.71, 0.5), PLOUGHED = vec3(0.47, 0.36, 0.25);
+// Cropland as fields: farm blocks of 256 m (3D cells in ECEF, cut by the ground), each turned its own way and cut
+// into fields of u_fields' size (a little varied), each a color by a hash of where it is; banks of grass between them;
+// rows up close, along each field, fading before they'd shimmer.
+vec3 fields(vec3 grass) {
+  vec3 block = floor(v_wrapped / 256.0);
+  vec3 r = vec3(pcg3d(uvec3(mod(block, ${WRAP / 256}.0)) + uvec3(77u, 91u, 13u))) / 4294967295.0;
+  float a = r.x * 3.14159;
+  vec3 e1 = cos(a) * u_axes[0] + sin(a) * u_axes[1], e2 = cross(u_axes[2], e1);
+  vec2 size = u_fields.xy * (0.8 + 0.4 * r.yz);
+  vec2 q = vec2(dot(v_wrapped, e1), dot(v_wrapped, e2));
+  vec2 cell = floor(q / size), at = q - cell * size;
+  vec3 h = vec3(pcg3d(uvec3(ivec3(ivec2(cell), int(block.x + block.y + block.z)) & 0xffff) + uvec3(5u, 3u, 11u))) / 4294967295.0;
+  vec3 c = h.x < 0.45 ? RIPE : h.x < 0.75 ? STUBBLE : h.x < 0.9 ? PLOUGHED : grass * vec3(1.05, 1.08, 0.8);
+  c *= 0.92 + 0.16 * h.y;
+  vec2 px = max(fwidth(q), vec2(1e-3));
+  // Rows along the field's length, 0.75 m apart.
+  float row = abs(fract(at.y / 0.75) - 0.5) * 2.0;
+  c *= 1.0 - 0.08 * (1.0 - smoothstep(0.3, 0.7, row)) * (1.0 - smoothstep(0.08, 0.25, px.y));
+  // The bank around each field: grass, a bank's width, antialiased (and its average far off).
+  vec2 edge = min(at, size - at);
+  float bank = 1.0 - smoothstep(0.5 * u_fields.z - px.x, 0.5 * u_fields.z + px.x, min(edge.x, edge.y));
+  bank = mix(bank, u_fields.z * (size.x + size.y) / (size.x * size.y), smoothstep(0.5, 2.0, max(px.x, px.y) / u_fields.z));
+  return mix(c, grass * 0.95, clamp(bank, 0.0, 1.0));
+}
 const vec3 TIMBER = vec3(0.2, 0.15, 0.11), PAPER = vec3(0.9, 0.87, 0.78), CEDAR = vec3(0.5, 0.36, 0.24);
 // A Japanese façade over the wall (its plaster or boards), in place of a Western house's windows: dark posts at every
 // bay's edge, a sill beam at each floor line, a head beam over the openings and one under the eaves; between the posts
@@ -316,15 +350,17 @@ vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float to
 // height; snow doesn't hold on the steepest.
 // With observed land cover, it decides instead of the forest band: trees are forest, grassland and cropland their own
 // greens, the rest the kind's color; the bands above the treeline still apply.
-vec3 natural(vec3 plains, float up, out float open, out float forest) {
+vec3 natural(vec3 plains, float up, out float open, out float forest, out float crop) {
   float wobble = noise(v_ecef / 2000.0);
   vec4 edge = u_bands + (wobble - 0.5) * 2.0 * u_jitter;
   vec3 c = plains;
   float wild;
+  crop = 0.0;
   if (u_hasCover) {
     uint kind = landCover().x;
     if (kind == ${GRASSLAND}u) c = u_colors[${GRASS}];
-    if (kind == ${CROPLAND}u) c = u_colors[${GRASS}] * vec3(1.18, 1.12, 0.72);  // fresher and yellower: fields
+    crop = kind == ${CROPLAND}u ? 1.0 : 0.0;
+    if (crop > 0.5) c = fields(u_colors[${GRASS}]);
     wild = kind == ${TREES}u ? 1.0 : 0.0;
     if (wild > 0.5 && u_trees) {
       c = u_colors[${GRASS}] * vec3(0.78, 0.88, 0.78);  // the forest floor: shaded grass
@@ -349,14 +385,14 @@ vec3 natural(vec3 plains, float up, out float open, out float forest) {
 void main() {
   vec3 n = normalize(v_normal);
   float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
-  float open = 1.0, forest = 0.0;
-  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest) : v_color;
+  float open = 1.0, forest = 0.0, crop = 0.0;
+  vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest, crop) : v_color;
   if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
     // Forest is canopy, near and far (until trees stand on it). Mapped grass (lawns, parks) stays meadow, though the
     // height bands guess forest there.
     if (v_meadow > 1.5 && !u_hasCover) { open += forest; forest = 0.0; }
     if (forest > 0.0) surface = mix(surface, canopy(surface), forest);
-    if (open > 0.0) surface = mix(surface, meadow(surface, light), open);
+    if (open > 0.0) surface = mix(surface, meadow(surface, light), open * (1.0 - crop));  // fields keep their colors
   }
   if (u_paint && v_water > 0.5) surface = water(surface, light, n);
   // Cloud shadows on the ground: the cloud layer where the ray toward the sun crosses it.
@@ -446,7 +482,7 @@ export function createSolidLayer(
   const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
-  const uTrees = u("u_trees"), uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
+  const uFields = u("u_fields"), uTrees = u("u_trees"), uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
   const cover = terrain?.cover, coverTexture = cover ? coverTextureOf(gl, cover) : noCover(gl);
   const wrap = terrain && new Float32Array(terrain.frame.origin.map((o) => o - Math.round(o / WRAP) * WRAP));
 
@@ -510,6 +546,7 @@ export function createSolidLayer(
       gl.uniform1i(uHasCover, cover ? 1 : 0);
       gl.uniform1i(uTrees, this.trees ? 1 : 0);
       if (cover) gl.uniform4f(uCoverGrid, cover.x0, cover.y0, cover.size, cover.n);
+      if (cover) gl.uniform3fv(uFields, FIELD_STYLES[cover.country ?? 0] ?? FIELD_STYLES[0]!);
       if (terrain) {
         const { frame, style } = terrain;
         gl.uniform3f(uOrigin, frame.origin[0], frame.origin[1], frame.origin[2]);
@@ -566,7 +603,7 @@ function coverTextureOf(gl: WebGL2RenderingContext, cover: LandCover): WebGLText
 function noCover(gl: WebGL2RenderingContext): WebGLTexture {
   let t = emptyCovers.get(gl);
   if (!t) {
-    t = coverTextureOf(gl, { n: 1, x0: 0, y0: 0, size: 1, classes: new Uint8Array(1), leaves: new Uint8Array(1) });
+    t = coverTextureOf(gl, { n: 1, x0: 0, y0: 0, size: 1, classes: new Uint8Array(1), leaves: new Uint8Array(1), country: null });
     emptyCovers.set(gl, t);
   }
   return t;

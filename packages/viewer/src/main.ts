@@ -34,7 +34,7 @@
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, growTrees, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
+  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
@@ -502,7 +502,10 @@ async function start(): Promise<void> {
       traffic: c.graph.edges.count === 0 ? undefined
         : peopleView.add(traffic.add(c.graph, placeVehicles(c.graph, seed), model), seed ^ 0x9e3779b9),
       buildings: createSolidLayer(gl!, tris, BUILDING_COLORS_RGB, BUILDING_WINDOWS, PAINTS),
-      trees: natural.cover && createTreeLayer(gl!, growTrees(natural.cover, (x, y) => surfaceHeight(drawn, x, y), treeRoom(mesh, drawn, c.buildings))),
+      trees: natural.cover && createTreeLayer(gl!, growTrees(
+        natural.cover, (x, y) => surfaceHeight(drawn, x, y), treeRoom(mesh, drawn, c.buildings),
+        (x, y) => { const [lon, lat] = toLonLat(x, y); return treeStand(lat, lon); },
+      )),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
       streetSigns: signTable, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),

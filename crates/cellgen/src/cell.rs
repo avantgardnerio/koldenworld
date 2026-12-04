@@ -69,7 +69,7 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 16;
+pub const GROUND_VERSION: u32 = 17;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -239,7 +239,7 @@ impl Cell {
         s2::lat_lon_bounds(self.face, view, 0.001)
     }
 
-    fn center(&self) -> [f64; 2] {
+    pub fn center(&self) -> [f64; 2] {
         [
             (self.square[0] + self.square[2]) / 2.0,
             (self.square[1] + self.square[3]) / 2.0,

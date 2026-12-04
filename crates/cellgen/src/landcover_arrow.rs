@@ -8,7 +8,8 @@
 //!
 //! The grid is square in the cell's frame (east-north-up at its center, as cell::Cell::frame), covering the cell's
 //! corners: pixel (i, j) is centered at (x0 + (i + ½) size / n, y0 + (j + ½) size / n). The schema metadata (values
-//! JSON-encoded) holds the cell's token, n, x0, y0 and size (m). n is 128 for a fine cell (~9 m a pixel), 512 for a
+//! JSON-encoded) holds the cell's token, n, x0, y0, size (m), and the country at its center (UN M49 code, or null: for
+//! its fields' and houses' regional style). n is 128 for a fine cell (~9 m a pixel), 512 for a
 //! coarse tile (~18 m), 1024 for a far one (~70 m): WorldCover's 10 m, sampled at each pixel's center.
 
 use crate::cell::{self, Cell};
@@ -104,6 +105,14 @@ pub fn build(c: &Cell) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         ("x0".to_string(), x0.to_string()),
         ("y0".to_string(), y0.to_string()),
         ("size".to_string(), size.to_string()),
+        ("country".to_string(), {
+            let (lat, lon) = s2::st_to_lat_lon(c.face, c.center());
+            // A cell without it is still a cell: its fields take the default style.
+            crate::demographics::country(lat, lon)
+                .ok()
+                .flatten()
+                .map_or("null".to_string(), |code| code.to_string())
+        }),
     ]);
     let schema = Arc::new(Schema::new_with_metadata(
         vec![
