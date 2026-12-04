@@ -11,7 +11,7 @@ import type { LandCover } from "./landcover-arrow.ts";
 import type { ModelMesh } from "./model-mesh.ts";
 
 /** m between trees (before jitter). */
-export const TREE_SPACING = 11;
+export const TREE_SPACING = 9.5;
 /** Floats per tree: x, y, z (its foot, in the cell's frame), height, width (m), turn (radians), color (an index). */
 export const TREE_STRIDE = 7;
 /** Broadleaf colors, by index (the viewer's TREE_PALETTE): gold, orange, red, still turning. */
@@ -65,6 +65,20 @@ export function coniferMesh(): ModelMesh {
   m.cone(0.5, 0.15, 0.55, 1, true);
   m.cone(0.38, 0.4, 0.8, 1);
   m.cone(0.25, 0.62, 1.0, 1);
+  return m.mesh();
+}
+
+/** A conifer far off (a few pixels): one cone, no trunk; 6 triangles. */
+export function coniferFarMesh(): ModelMesh {
+  const m = new Builder();
+  m.cone(0.45, 0.1, 1.0, 1);
+  return m.mesh();
+}
+
+/** A broadleaf tree far off: one lump of crown, no trunk; 8 triangles. */
+export function broadleafFarMesh(): ModelMesh {
+  const m = new Builder();
+  m.lump(0, 0, 0.7, 0.5, 0.32, 1);
   return m.mesh();
 }
 

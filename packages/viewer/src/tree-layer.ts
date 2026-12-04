@@ -1,8 +1,8 @@
 // A fine cell's trees (world trees.ts): one instanced draw per kind (conifers, broadleaf), the instances uploaded once
-// and placed with the cell's model matrix like its ground. Lit like the cars, fogged; colors from TREE_PALETTE (it's
+// and placed with the cell's model matrix like its ground; far off, each kind's far mesh (a shape of a few triangles). Lit like the cars, fogged; colors from TREE_PALETTE (it's
 // always autumn: broadleaf in gold, orange and red, conifers dark green). Holds GPU handles only.
 
-import { broadleafMesh, coniferMesh, TREE_STRIDE, type ModelMesh, type Trees } from "@game/world";
+import { broadleafFarMesh, broadleafMesh, coniferFarMesh, coniferMesh, TREE_STRIDE, type ModelMesh, type Trees } from "@game/world";
 import { compile } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 import { CONIFER, TREE_PALETTE, TRUNK } from "./style.ts";
@@ -61,13 +61,14 @@ void main() {
 
 export interface TreeLayer {
   count: number;  // trees
-  draw(f: Frame, model: Float32Array, sun: readonly [number, number, number]): number;  // triangles drawn
+  /** far: as their far meshes. */
+  draw(f: Frame, model: Float32Array, sun: readonly [number, number, number], far: boolean): number;  // triangles drawn
   dispose(): void;
 }
 
 interface Shared {
   program: WebGLProgram;
-  meshes: { buffers: WebGLBuffer[]; count: number }[];  // conifer, broadleaf
+  meshes: { buffers: WebGLBuffer[]; count: number }[];  // conifer, broadleaf; then their far meshes
 }
 const shared = new WeakMap<WebGL2RenderingContext, Shared>();
 
@@ -76,28 +77,33 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
   const u = (name: string) => gl.getUniformLocation(p, name);
   const uView = u("u_view"), uModel = u("u_model"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog");
   const uSun = u("u_sun"), uConifer = u("u_conifer"), uTrunk = u("u_trunk"), uNeedles = u("u_needles"), uLeaves = u("u_leaves");
-  // One vertex array per kind: its mesh, and its trees as instances.
+  // Per kind its trees as instances, and a vertex array for each of its meshes (near, far) over them.
   const kinds = [trees.conifers, trees.broadleaf].map((data, k) => {
-    const vao = gl.createVertexArray(), ibuf = gl.createBuffer();
-    gl.bindVertexArray(vao);
-    meshes[k]!.buffers.forEach((b, a) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.enableVertexAttribArray(a);
-      gl.vertexAttribPointer(a, a === 2 ? 2 : 3, gl.FLOAT, false, 0, 0);
-    });
+    const ibuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    for (const [a, size, off] of [[3, 4, 0], [4, 3, 16]] as const) {
-      gl.enableVertexAttribArray(a);
-      gl.vertexAttribPointer(a, size, gl.FLOAT, false, 4 * TREE_STRIDE, off);
-      gl.vertexAttribDivisor(a, 1);
-    }
-    gl.bindVertexArray(null);
-    return { vao, ibuf, n: data.length / TREE_STRIDE, vertices: meshes[k]!.count };
+    const vaos = [meshes[k]!, meshes[k + 2]!].map((mesh) => {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      mesh.buffers.forEach((b, a) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(a, a === 2 ? 2 : 3, gl.FLOAT, false, 0, 0);
+      });
+      gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+      for (const [a, size, off] of [[3, 4, 0], [4, 3, 16]] as const) {
+        gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(a, size, gl.FLOAT, false, 4 * TREE_STRIDE, off);
+        gl.vertexAttribDivisor(a, 1);
+      }
+      gl.bindVertexArray(null);
+      return { vao, vertices: mesh.count };
+    });
+    return { ibuf, vaos, n: data.length / TREE_STRIDE };
   });
   return {
     count: kinds[0]!.n + kinds[1]!.n,
-    draw(f, model, sun) {
+    draw(f, model, sun, far) {
       gl.useProgram(p);
       gl.uniformMatrix4fv(uView, false, f.view);
       gl.uniformMatrix4fv(uModel, false, model);
@@ -113,9 +119,10 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
       kinds.forEach((k, i) => {
         if (k.n === 0) return;
         gl.uniform1i(uConifer, i === 0 ? 1 : 0);
-        gl.bindVertexArray(k.vao);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, k.vertices, k.n);
-        tris += (k.vertices / 3) * k.n;
+        const { vao, vertices } = k.vaos[far ? 1 : 0]!;
+        gl.bindVertexArray(vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, vertices, k.n);
+        tris += (vertices / 3) * k.n;
       });
       gl.bindVertexArray(null);
       return tris;
@@ -123,7 +130,7 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
     dispose() {
       for (const k of kinds) {
         gl.deleteBuffer(k.ibuf);
-        gl.deleteVertexArray(k.vao);
+        for (const v of k.vaos) gl.deleteVertexArray(v.vao);
       }
     },
   };
@@ -148,7 +155,7 @@ function sharedOf(gl: WebGL2RenderingContext): Shared {
     }),
     count: m.positions.length / 3,
   });
-  s = { program, meshes: [upload(coniferMesh()), upload(broadleafMesh())] };
+  s = { program, meshes: [coniferMesh(), broadleafMesh(), coniferFarMesh(), broadleafFarMesh()].map(upload) };
   shared.set(gl, s);
   return s;
 }

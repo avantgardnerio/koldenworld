@@ -158,8 +158,11 @@ const CAR_LOD_DISTANCE = 250;
 const ENGINES = 6;
 /** Cells within this distance (m) get traffic (cars are ~2,100 triangles each); beyond 1.3× it they lose it. */
 const CAR_DISTANCE = 1500;
-/** Fine cells closer than this (m, to their bounding sphere) have their trees drawn, grass under them; farther, canopy. */
-const TREE_DISTANCE = 1200;
+/**
+ * Fine cells closer than TREE_DISTANCE (m, to their bounding sphere) have their trees drawn, grass under them; out to
+ * FAR_TREE_DISTANCE as far meshes (a few triangles each); farther, canopy.
+ */
+const TREE_DISTANCE = 1200, FAR_TREE_DISTANCE = 3500;
 /** A shop's inside is built once the camera is this close to its door, m. */
 const INTERIOR_DISTANCE = 30;
 /** A shop's door opens for someone on foot this close to it (m), taking this long (s). */
@@ -356,6 +359,7 @@ interface CellGpu {
   graph?: FlatLayer;
   buildings?: SolidLayer;
   trees?: TreeLayer;    // a fine cell's trees on its forest (world trees.ts)
+  farTrees?: boolean;   // this frame: drawn as their far meshes
   streetSigns?: StreetSigns;  // the street name signs, gone or not
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
   roads?: RoadGraph;          // a fine cell's roads and building footprints, for the phone's map
@@ -1402,7 +1406,11 @@ async function start(): Promise<void> {
     streamer.forEachReady((g) => {
       frameToFrame(g.frame, vf, g.model);
       // Near enough, a fine cell's trees stand on its forest (and its ground there is grass); farther, canopy.
-      if (g.trees) g.ground.trees = Math.hypot(g.model[12]!, g.model[13]!, g.model[14]!) - g.radius < TREE_DISTANCE;
+      if (g.trees) {
+        const d = Math.hypot(g.model[12]!, g.model[13]!, g.model[14]!) - g.radius;
+        g.ground.trees = d < FAR_TREE_DISTANCE;
+        g.farTrees = d >= TREE_DISTANCE;
+      }
       if (g.roads) mapCells.push(g);
       const m = g.model, cz = g.centerZ;
       const seen = sphereVisible(planes, m[12]! + m[8]! * cz, m[13]! + m[9]! * cz, m[14]! + m[10]! * cz, g.radius);
@@ -1435,7 +1443,7 @@ async function start(): Promise<void> {
     dev.mark("ground");
     if (dev.on("buildings")) for (const g of visible) drawn.buildings += g.buildings?.draw(f, g.model, sun) ?? 0;
     dev.mark("buildings");
-    if (dev.on("trees")) for (const g of visible) if (g.trees && g.ground.trees) drawn.trees += g.trees.draw(f, g.model, sun);
+    if (dev.on("trees")) for (const g of visible) if (g.trees && g.ground.trees) drawn.trees += g.trees.draw(f, g.model, sun, g.farTrees ?? false);
     dev.mark("trees");
     // Coarse tiles' massing, less the shapes in fine cells that have their own buildings.
     for (const g of dev.on("massing") ? visible : []) {

@@ -68,7 +68,7 @@ export {
 } from "./vehicles.ts";
 export { groundFromArrow, type CellGround } from "./ground-arrow.ts";
 export { landCoverFromArrow, type LandCover } from "./landcover-arrow.ts";
-export { BROADLEAF_COLORS, broadleafMesh, coniferMesh, growTrees, TREE_SPACING, TREE_STRIDE, type Trees } from "./trees.ts";
+export { BROADLEAF_COLORS, broadleafFarMesh, broadleafMesh, coniferFarMesh, coniferMesh, growTrees, TREE_SPACING, TREE_STRIDE, type Trees } from "./trees.ts";
 export { surface, surfaceHeight, surfaceTriangle, type Surface } from "./surface.ts";
 export { clipConvex, pitchedRoof, type PitchedRoof, type RoofFace, type RoofShape } from "./roofs.ts";
 export {
