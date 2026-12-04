@@ -69,7 +69,12 @@ const ARC_TOLERANCE: f64 = 0.05;
 pub const TERRAIN_N: usize = 32;
 /// Bump when the ground, terrain, points of interest or massing tables change for the same input (built cells are
 /// kept in S3 by this, ROAD_GRAPH_VERSION and BUILDINGS_VERSION).
-pub const GROUND_VERSION: u32 = 17;
+pub const GROUND_VERSION: u32 = 18;
+/// A bridge's deck may dip this far under the ground, or a tunnel rise this far over it, m, NEAR_END m from its ends.
+const SLACK: f64 = 3.0;
+const NEAR_END: f64 = 20.0;
+/// A tunnel is this far under the ground (but near its ends), m.
+const COVER: f64 = 1.0;
 
 /// A cell: its cube face, its (s, t) square, its token.
 #[derive(Clone)]
@@ -499,6 +504,73 @@ pub fn build(
         crossed.split,
         crossed.touching
     ));
+    // Bridges and tunnels as OSM tags them, only where the terrain agrees; else roads on the ground like any other. By
+    // edge: a crossing (an overpass, an underpass) is a node, a junction on the ground (for now), so of a bridge over a
+    // road and a river, the stretch over the river can stay a bridge. A bridge only over water (for now: not over a road
+    // or a dry gully), its deck straight between the level roads at its edge's ends, over the ground all along (within
+    // SLACK, near its ends); a tunnel under it by COVER (near its ends, within SLACK over it).
+    // Over water, the ground is the water's level (as drawn), not the lattice's banks and bed.
+    let mut structure: Vec<u8> = (0..graph.edge_count())
+        .map(|e| ways.structure[graph.edge_way[e] as usize])
+        .collect();
+    let arc = options.simplify.max(ARC_TOLERANCE);
+    let all_water = water.paths(face, &metric, arc);
+    let mut levels = water_levels::WaterLevels::new(
+        |lat, lon| heights.height(lat, lon),
+        &all_water,
+        face,
+        cell,
+        &metric,
+    );
+    let (kept, dropped) = {
+        let mut ground = Ground::new(
+            |lat, lon| heights.height(lat, lon),
+            c.level,
+            options.terrain,
+        );
+        let mut at = |m: DVec2| {
+            let (lat, lon) = s2::st_to_lat_lon(face, metric.st(m).to_array());
+            ground.at(lat, lon)
+        };
+        let roads = road_heights::build(&graph, &ways, &structure, &metric, &mut at);
+        let (mut ok, mut wet) = (
+            vec![true; graph.edge_count()],
+            vec![false; graph.edge_count()],
+        );
+        for (e, p, h) in roads.samples() {
+            if structure[e] == 0 || !ok[e] {
+                continue;
+            }
+            wet[e] |= levels.wet(p);
+            let ends = [graph.edge_first[e], graph.edge_last[e]]
+                .map(|i| metric.metres(DVec2::from_array(ways.st[i as usize])));
+            let near = ends.iter().any(|&q| (p - q).length() <= NEAR_END);
+            let gh = if levels.wet(p) { levels.at(p) } else { at(p) };
+            ok[e] = match structure[e] {
+                1 => h >= gh - if near { SLACK } else { 0.0 },
+                _ => h <= gh + if near { SLACK } else { -COVER },
+            };
+        }
+        let (mut kept, mut dropped) = ([0; 2], [0; 2]);
+        for e in 0..graph.edge_count() {
+            if structure[e] == 0 {
+                continue;
+            }
+            ok[e] &= structure[e] != 1 || wet[e];
+            let k = structure[e] as usize - 1;
+            if ok[e] {
+                kept[k] += 1;
+            } else {
+                dropped[k] += 1;
+                structure[e] = 0;
+            }
+        }
+        (kept, dropped)
+    };
+    log.push(format!(
+        "structures: {} bridge and {} tunnel edges as tagged; {} bridge and {} tunnel edges on the ground",
+        kept[0], kept[1], dropped[0], dropped[1]
+    ));
 
     // 2. Regions: every block, with the road pieces inside it (their outside faces) as holes, and the cell around the
     // network (its outer edge no road), with the network's outside as a hole.
@@ -622,7 +694,6 @@ pub fn build(
         nonzero,
     );
     // Airports: road wins (service roads cross aprons), then runways over taxiways over aprons.
-    let arc = options.simplify.max(ARC_TOLERANCE);
     let [runway, taxiway, apron] = aeroways.paths(face, &metric, arc);
     let mut taken = road.clone();
     let [runway, taxiway, apron] = [runway, taxiway, apron].map(|kind| {
@@ -638,33 +709,42 @@ pub fn build(
         &[runway.clone(), taxiway.clone(), apron.clone()].concat(),
         nonzero,
     );
-    let all_water = water.paths(face, &metric, arc);
     let water = difference_64(
         &intersect_64(&all_water, &square, nonzero),
         &airports,
         nonzero,
     );
-    let bridges: Paths64 = (0..graph.edge_count())
-        .filter(|&e| ways.structure[graph.edge_way[e] as usize] == 1)
-        .flat_map(|e| {
-            let line: Path64 = ways.st[graph.edge_first[e] as usize..=graph.edge_last[e] as usize]
-                .iter()
-                .map(|&p| clip::point(metric.metres(DVec2::from_array(p)), MADE))
-                .collect();
-            let half = (0..2)
-                .map(|s| dart_widths[2 * e + s].iter().sum::<f64>())
-                .fold(0.0, f64::max);
-            inflate_paths_64(
-                &vec![line],
-                half * clip::UNITS,
-                JoinType::Round,
-                EndType::Butt,
-                4.0,
-                arc * clip::UNITS,
-            )
-        })
-        .collect();
-    let bridges = intersect_64(&union_subjects_64(&bridges, nonzero), &square, nonzero);
+    // Each bridge's or tunnel's strip (structure 1, 2), kerb to sidewalk either side of its centerline.
+    let strips = |kind: u8| -> Paths64 {
+        let strips: Paths64 = (0..graph.edge_count())
+            .filter(|&e| structure[e] == kind)
+            .flat_map(|e| {
+                let line: Path64 = ways.st
+                    [graph.edge_first[e] as usize..=graph.edge_last[e] as usize]
+                    .iter()
+                    .map(|&p| clip::point(metric.metres(DVec2::from_array(p)), MADE))
+                    .collect();
+                let half = (0..2)
+                    .map(|s| dart_widths[2 * e + s].iter().sum::<f64>())
+                    .fold(0.0, f64::max);
+                inflate_paths_64(
+                    &vec![line],
+                    half * clip::UNITS,
+                    JoinType::Round,
+                    EndType::Butt,
+                    4.0,
+                    arc * clip::UNITS,
+                )
+            })
+            .collect();
+        intersect_64(&union_subjects_64(&strips, nonzero), &square, nonzero)
+    };
+    let bridges = strips(1);
+    // A tunnel is under the hill: no road over it, the ground there grass (at its portals, the road ends against it).
+    let tunnels = difference_64(&strips(2), &bridges, nonzero);
+    let [asphalt, yellow, white, sidewalk] =
+        [&asphalt, &yellow, &white, &sidewalk].map(|k| difference_64(k, &tunnels, nonzero));
+    let taken = difference_64(&taken, &tunnels, nonzero);
     let under = union_subjects_64(&[water.clone(), bridges.clone()].concat(), nonzero);
     let over = |k: &Paths64| intersect_64(k, &under, nonzero);
     let decks = [
@@ -690,7 +770,7 @@ pub fn build(
     };
     let covered = union_subjects_64(&[covered, buildings.clone()].concat(), nonzero);
     let grass = difference_64(
-        &difference_64(&merge(1), &covered, nonzero),
+        &difference_64(&[merge(1), tunnels].concat(), &covered, nonzero),
         &bridges,
         nonzero,
     );
@@ -737,7 +817,7 @@ pub fn build(
     // cell); their pieces (pavement, markings, grass, sidewalk) at their heights, and the ground meeting their edges.
     let roads = {
         let mut ground = Ground::new(|lat, lon| heights.height(lat, lon), c.level, n);
-        road_heights::build(&graph, &ways, &metric, |m| {
+        road_heights::build(&graph, &ways, &structure, &metric, |m| {
             let (lat, lon) = s2::st_to_lat_lon(face, metric.st(m).to_array());
             ground.at(lat, lon)
         })
@@ -767,13 +847,6 @@ pub fn build(
     };
     // Water flat at its level, and the ground (but roads) meeting its shore.
     let (watered, deepest) = {
-        let mut levels = water_levels::WaterLevels::new(
-            |lat, lon| heights.height(lat, lon),
-            &all_water,
-            face,
-            cell,
-            &metric,
-        );
         road_heights::level(
             &mut draped,
             &metric,

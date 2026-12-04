@@ -7,8 +7,8 @@
 //! its roads' heights NODE_SAMPLE m out from it, flat for its first FLAT m (at most a quarter of the edge) and eased
 //! into the road's own profile over the next EASE m (at most what's left of its first half); where two meet, the same
 //! without the flat. Everything here is local (within about 60 m), so neighboring cells, each with its own graph of the
-//! ways around it, agree where they meet. A bridge runs straight between the level roads at its ends (a chain of bridge
-//! edges, by length along it); a tunnel has no level (the ground over it is the terrain's).
+//! ways around it, agree where they meet. A bridge or a tunnel runs straight between the level roads at its ends (a
+//! chain of its edges, by length along it); the ground knows nothing of either.
 //!
 //! A point takes the height of the nearest centerline (within REACH), interpolated along its segment.
 
@@ -29,19 +29,20 @@ const FLAT: f64 = 10.0;
 const EASE: f64 = 40.0;
 /// A point's nearest centerline counts this far out, m: past the widest road's pavement, grass and sidewalk.
 const REACH: f64 = 40.0;
-/// Rounds of settling the heights along chains of bridge edges.
+/// Rounds of settling the heights along chains of bridge or tunnel edges.
 const RELAX: usize = 200;
 /// Bucket size of the segment index, m.
 const BUCKET: f64 = 25.0;
 
-/// Centerline segments with heights at their ends, bucketed (CSR). A tunnel's have no level (NaN heights); a bridge's
-/// are only for its deck and what drives on it: the ground knows nothing of bridges.
+/// Centerline segments with heights at their ends, bucketed (CSR). A bridge's or a tunnel's are only for its deck and
+/// what drives on it: the ground knows nothing of them.
 pub struct RoadHeights {
     a: Vec<DVec2>,
     b: Vec<DVec2>,
     ha: Vec<f64>,
     hb: Vec<f64>,
-    bridge: Vec<bool>,
+    straight: Vec<bool>, // a bridge's or a tunnel's
+    edge: Vec<u32>,
     origin: DVec2,
     nx: usize,
     ny: usize,
@@ -49,15 +50,17 @@ pub struct RoadHeights {
     items: Vec<u32>,
 }
 
-/// Every edge's profile, from `ground` (metres around the cell → m above the ellipsoid: the drawn ground anywhere).
+/// Every edge's profile, from `ground` (metres around the cell → m above the ellipsoid: the drawn ground anywhere) and
+/// each edge's `structure` (as RoadWays').
 pub fn build(
     g: &RoadGraph,
     ways: &RoadWays,
+    structure: &[u8],
     metric: &Metric,
     mut ground: impl FnMut(DVec2) -> f64,
 ) -> RoadHeights {
     let edges = g.edge_count();
-    let level = |e: usize| ways.structure[g.edge_way[e] as usize] == 0;
+    let level = |e: usize| structure[e] == 0;
     // Each edge's centerline, resampled, with distances along it and the ground's smoothed heights.
     let lines: Vec<(Vec<DVec2>, Vec<f64>, Vec<f64>)> = (0..edges)
         .map(|e| {
@@ -116,10 +119,9 @@ pub fn build(
             if count > 0.0 { sum / count } else { f64::NAN }
         })
         .collect();
-    // Nodes only bridges reach: between the level roads at the chain's ends, by length (relaxed: each the average of
-    // its neighbors along bridges, weighted by nearness, till it settles).
+    // Nodes only bridges or tunnels reach: between the level roads at the chain's ends, by length (relaxed: each the
+    // average of its neighbors along them, weighted by nearness, till it settles).
     let mut node_h = node_h;
-    let bridge = |e: usize| ways.structure[g.edge_way[e] as usize] == 1;
     let free: Vec<usize> = (0..g.node_count())
         .filter(|&n| node_h[n].is_nan())
         .collect();
@@ -133,7 +135,7 @@ pub fn build(
                 } else {
                     g.edge_from[e]
                 } as usize;
-                if bridge(e) && other != n && !node_h[other].is_nan() {
+                if !level(e) && other != n && !node_h[other].is_nan() {
                     let w = 1.0 / lines[e].1.last().unwrap().max(1.0);
                     sum += w * node_h[other];
                     weight += w;
@@ -150,7 +152,8 @@ pub fn build(
         b: Vec::new(),
         ha: Vec::new(),
         hb: Vec::new(),
-        bridge: Vec::new(),
+        straight: Vec::new(),
+        edge: Vec::new(),
         origin: DVec2::ZERO,
         nx: 0,
         ny: 0,
@@ -186,7 +189,7 @@ pub fn build(
                     w0 * ends[0].0 + w1 * ends[1].0 + (1.0 - w0 - w1) * own
                 })
                 .collect()
-        } else if bridge(e) {
+        } else {
             let (h0, h1) = (
                 node_h[g.edge_from[e] as usize],
                 node_h[g.edge_to[e] as usize],
@@ -195,15 +198,14 @@ pub fn build(
                 .iter()
                 .map(|&s| h0 + (h1 - h0) * s / len.max(1e-9))
                 .collect()
-        } else {
-            smooth.clone()
         };
         for i in 1..pts.len() {
             out.a.push(pts[i - 1]);
             out.b.push(pts[i]);
             out.ha.push(h[i - 1]);
             out.hb.push(h[i]);
-            out.bridge.push(bridge(e));
+            out.straight.push(!level(e));
+            out.edge.push(e as u32);
         }
     }
     out.index();
@@ -211,8 +213,8 @@ pub fn build(
 }
 
 impl RoadHeights {
-    /// The height of the centerline nearest `p` (metres around the cell), if one is within REACH and it's level; on a
-    /// bridge, only for a `deck` (the ground under and beside it keeps the terrain's).
+    /// The height of the centerline nearest `p` (metres around the cell), if one is within REACH; on a bridge or in a
+    /// tunnel, only for a `deck` (the ground under, over and beside it keeps the terrain's).
     pub fn at(&self, p: DVec2, deck: bool) -> Option<f64> {
         if self.nx == 0 {
             return None;
@@ -238,11 +240,16 @@ impl RoadHeights {
             }
         }
         let (s, t) = best?;
-        if self.bridge[s] && !deck {
+        if self.straight[s] && !deck {
             return None;
         }
         let h = self.ha[s] + (self.hb[s] - self.ha[s]) * t;
         (!h.is_nan()).then_some(h)
+    }
+
+    /// Every segment's edge, first point and its height.
+    pub fn samples(&self) -> impl Iterator<Item = (usize, DVec2, f64)> + '_ {
+        (0..self.a.len()).map(|s| (self.edge[s] as usize, self.a[s], self.ha[s]))
     }
 
     /// Buckets every segment by its bounds.

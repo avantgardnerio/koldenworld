@@ -37,6 +37,7 @@ pub struct WaterLevels<F> {
     at: Vec<DVec2>,
     h: Vec<f64>,
     read: HashMap<(i64, i64), f64>,
+    shore: Vec<Vec<[DVec2; 2]>>, // the shoreline's edges, bucketed by rows from origin
 }
 
 /// The water's nonzero winding at a point: its shoreline's edges (by row) crossing the ray to its right.
@@ -152,7 +153,13 @@ impl<F: Fn(f64, f64) -> f64> WaterLevels<F> {
             at: sorted_at,
             h: sorted_h,
             read: HashMap::new(),
+            shore: edges,
         }
+    }
+
+    /// Whether `m` (metres around the cell, within REACH of it) is in the water.
+    pub fn wet(&self, m: DVec2) -> bool {
+        winding(&self.shore, self.origin, m) != 0
     }
 
     /// The water's level at `m` (metres around the cell), m above the ellipsoid.

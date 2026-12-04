@@ -5,8 +5,8 @@
 //!
 //! Draped on the drawn ground (decided 2026-11-26, docs/serverless-plan.md), not as the TS did: every node and point
 //! at the ground's height under it (cell::Ground), with a point added wherever an edge crosses a lattice row, column
-//! or diagonal, so the centreline lies on the drawn surface between points. Bridges and tunnels too (the ground draws
-//! them on the terrain); no fill skirts (drop 0).
+//! or diagonal, so the centreline lies on the drawn surface between points; a bridge or tunnel the ground keeps at its
+//! deck's height (road_heights). No fill skirts (drop 0).
 //!
 //!   nodes.arrow                          edges.arrow
 //!   x         float32                    from        uint32
@@ -46,8 +46,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground, then for who lives along each edge (in the US),
-/// then the world over.
-pub const ROAD_GRAPH_VERSION: u32 = 8;
+/// then the world over, then for bridges and tunnels only where the terrain agrees (a tunnel's edges through the hill).
+pub const ROAD_GRAPH_VERSION: u32 = 9;
 /// Edge structure, as the TS ROAD_STRUCTURES.
 const ROAD_STRUCTURES: [&str; 3] = ["ground", "bridge", "tunnel"];
 /// Lattice squares across a fine cell's ground (cell::TERRAIN_N): the grid the crossings are found on.
