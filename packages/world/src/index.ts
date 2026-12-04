@@ -32,7 +32,7 @@ export {
 export { buildingsFromArrow, buildingsToArrow } from "./buildings-arrow.ts";
 export {
   AO_BAND, BUILDING_MATERIALS, buildingMesh, overlapped, SINK, CREASE, floorHeight, idShade, ROOF_PAINTS, SHOPFRONT, streetTop, WALL_PAINTS,
-  WINDOW_STYLES, type BuildingMesh,
+  TIMBER_PAINTS, WINDOW_STYLES, type BuildingMesh,
   type WindowStyle,
 } from "./building-mesh.ts";
 export type { FileMetadata } from "./arrow-util.ts";

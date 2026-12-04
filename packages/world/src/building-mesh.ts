@@ -42,7 +42,7 @@
 import earcut from "earcut";
 import { BUILDING_GROUPS, buildingGroup, ROOF_SHAPES, signedArea2, type BuildingGroup, type Buildings } from "./buildings.ts";
 import { DOOR, doorIndex, doorsAlong, NO_DOORS, type Doors } from "./doors.ts";
-import { clipConvex, pitchedRoof, type PitchedRoof, type RoofShape } from "./roofs.ts";
+import { clipConvex, pitchedRoof, type PitchedRoof, type RoofOptions, type RoofShape } from "./roofs.ts";
 
 type Vec3 = [number, number, number];
 
@@ -63,20 +63,25 @@ export const WALL_PAINTS = 8;
 export const ROOF_PAINTS = 5;
 /**
  * Houses by region: their paints (the viewer's PAINTS: walls and roofs, each [first, count]; the default's, then
- * Japan's after them), how far their eaves reach (m), and the shapes untagged ones get, each [shape, weight]. Japan's
- * (UN M49 392): deeper eaves, mostly hip-and-gable (irimoya), then gabled (kirizuma) and hipped (yosemune).
+ * Japan's after them), their roofs (eaves, pitch, how high the ridge may rise, where irimoya hips stop), and the shapes
+ * untagged ones get, each [shape, weight]. Japan's (UN M49 392): deeper eaves, steeper roofs with big gables, mostly
+ * hip-and-gable (irimoya), then gabled (kirizuma) and hipped (yosemune).
  */
-interface HouseStyle { walls: [number, number]; roofs: [number, number]; eaves: number; shapes: [RoofShape, number][] }
+interface HouseStyle { walls: [number, number]; roofs: [number, number]; roof: RoofOptions & { overhang: number }; shapes: [RoofShape, number][] }
 const HOUSE_STYLES: Record<"default" | "japan", HouseStyle> = {
   default: {
-    walls: [1, WALL_PAINTS], roofs: [1 + WALL_PAINTS, ROOF_PAINTS], eaves: 0.6, shapes: [["gabled", 3], ["hipped", 2]],
+    walls: [1, WALL_PAINTS], roofs: [1 + WALL_PAINTS, ROOF_PAINTS], roof: { overhang: 0.6 },
+    shapes: [["gabled", 3], ["hipped", 2]],
   },
   japan: {
-    walls: [1 + WALL_PAINTS + ROOF_PAINTS, 5], roofs: [6 + WALL_PAINTS + ROOF_PAINTS, 4], eaves: 0.9,
+    walls: [1 + WALL_PAINTS + ROOF_PAINTS, 5], roofs: [6 + WALL_PAINTS + ROOF_PAINTS, 4],
+    roof: { overhang: 0.9, pitch: 38, maxRise: 6, hipCut: 0.4 },
     shapes: [["hip-and-gable", 5], ["gabled", 3], ["hipped", 2]],
   },
 };
 const JAPAN = 392;
+/** Wall paints whose façades are timber-framed (the viewer draws posts, beams, shōji and lattice for windows): Japan's. */
+export const TIMBER_PAINTS = HOUSE_STYLES.japan.walls;
 
 /**
  * Kinds that get a pitched roof when they have no roof:shape: houses, and what small untagged buildings almost always
@@ -219,7 +224,7 @@ export function buildingMesh(
       ix += 3;
     }
     at.paint = roofPaint;
-    const eaves = widened(ring, house.eaves);
+    const eaves = widened(ring, house.roof.overhang);
     for (const face of roof.faces) {
       let piece = Array.from(eaves);
       const r = face.region, m = r.length / 2;
@@ -263,7 +268,7 @@ export function buildingMesh(
     const p0 = b.pointStart[r0]!, p1 = b.pointStart[r1]!;
     const group = BUILDING_GROUPS[groups[b.kind[i]!]!]!;
     const shape = roofShape(b, i, house.shapes);
-    const roof = shape ? pitchedRoof(b.points, p0, p1, shape, house.eaves) : null;
+    const roof = shape ? pitchedRoof(b.points, p0, p1, shape, house.roof) : null;
     const { walls, roofs } = house;
     const wallPaint = group === "residential" || roof ? walls[0] + pick(b.osmId[i]!, 1, walls[1]) : 0;
     const roofPaint = roof ? roofs[0] + pick(b.osmId[i]!, 2, roofs[1]) : 0;

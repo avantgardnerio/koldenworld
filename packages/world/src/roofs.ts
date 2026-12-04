@@ -11,13 +11,14 @@
 // two faces (together they aren't convex).
 // Pure and deterministic, like every operator.
 
-/** Steepest pitch: 30°. Wide buildings get flatter roofs so the ridge stays under MAX_RISE. */
-const PITCH = Math.tan((30 * Math.PI) / 180);
-const MAX_RISE = 4;
+/**
+ * How a roof is pitched: the eaves past the rectangle (m), the steepest pitch (degrees: wide buildings get flatter roofs
+ * so the ridge stays under maxRise m), and where a hip-and-gable's hips stop (a share of the ridge's height).
+ */
+export interface RoofOptions { overhang?: number; pitch?: number; maxRise?: number; hipCut?: number }
+const DEFAULTS = { overhang: 0, pitch: 30, maxRise: 4, hipCut: 0.55 };
 
 export type RoofShape = "gabled" | "hipped" | "pyramidal" | "hip-and-gable";
-/** A hip-and-gable roof's hips stop this far up the ridge's height. */
-const HIP_CUT = 0.55;
 
 /** A face: where it's the roof (a convex polygon, x y interleaved, CCW) and its height above the eaves: gx·x + gy·y + c. */
 export interface RoofFace { region: number[]; gx: number; gy: number; c: number }
@@ -36,18 +37,21 @@ export interface PitchedRoof {
  * The roof over a footprint ring (points x y interleaved from `a` to `e`, CCW), its faces reaching `overhang` m past
  * the rectangle (the eaves: the same planes, carried on down).
  */
-export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, shape: RoofShape, overhang = 0): PitchedRoof {
+export function pitchedRoof(
+  points: ArrayLike<number>, a: number, e: number, shape: RoofShape, options: RoofOptions = {},
+): PitchedRoof {
+  const { overhang, pitch, maxRise, hipCut } = { ...DEFAULTS, ...options };
   const { cx, cy, ux, uy, l, w } = boundingRectangle(points, a, e);
   // The long axis u (half length l ≥ w), the short axis v.
   const vx = -uy, vy = ux;
-  const s = Math.min(PITCH, MAX_RISE / Math.max(w, 1e-6));
+  const s = Math.min(Math.tan((pitch * Math.PI) / 180), maxRise / Math.max(w, 1e-6));
   // A plane at the pitch rising from the line at `d` along `axis` (unit), toward the center: s·(d − axis·(p − c)).
   const plane = (ax: number, ay: number, d: number) => ({ gx: -s * ax, gy: -s * ay, c: s * (d + ax * cx + ay * cy) });
   const planes = [plane(vx, vy, w), plane(-vx, -vy, w)];
   if (shape !== "gabled") planes.push(plane(ux, uy, l), plane(-ux, -uy, l));
   const at = (k: number, x: number, y: number) => planes[k]!.gx * x + planes[k]!.gy * y + planes[k]!.c;
   // Where a hip-and-gable's hips stop (above the eaves), else nowhere; an end plane counts only below it.
-  const cut = shape === "hip-and-gable" ? HIP_CUT * s * w : Infinity;
+  const cut = shape === "hip-and-gable" ? hipCut * s * w : Infinity;
   const counts = (k: number, x: number, y: number) => k < 2 || at(k, x, y) <= cut;
 
   // Each face's region: the rectangle (with the eaves) where its plane is the lowest (half-planes clipping it).

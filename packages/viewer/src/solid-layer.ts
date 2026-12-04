@@ -7,7 +7,7 @@
 // Positions and normals are in a cell's frame, placed by its model matrix
 // (rigid, so it rotates normals too). Holds GPU handles only.
 
-import type { BuildingMesh, Frame as CellFrame, LandCover } from "@game/world";
+import { TIMBER_PAINTS, type BuildingMesh, type Frame as CellFrame, type LandCover } from "@game/world";
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
 import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 
@@ -175,6 +175,7 @@ out vec3 v_ecef;
 out vec3 v_cellNormal;     // in the cell's frame: its z is up
 out vec2 v_cell;           // in the cell's frame: where it is on the land cover's grid
 flat out float v_natural;
+flat out float v_timber;   // a timber-framed façade (Japan's walls): posts, beams, shōji and lattice for windows
 flat out float v_meadow;   // painted as a meadow (u_paint): 2 mapped grass, 1 a lot, 0 neither
 flat out float v_water;    // water: painted with ripples (u_paint)
 out vec3 v_wrapped;        // ECEF less a multiple of WRAP m: precise to a millimetre, for the strokes
@@ -196,6 +197,7 @@ void main() {
   v_facade = a_facade;
   v_start = a_start;
   v_shop = a_floor >= 128.0 ? 1.0 : 0.0;
+  v_timber = a_paint >= ${TIMBER_PAINTS[0]}u && a_paint < ${TIMBER_PAINTS[0] + TIMBER_PAINTS[1]}u ? 1.0 : 0.0;
   v_floor = mod(a_floor, 128.0) * 0.1;
   v_window = u_windows[a_mat];
   v_height = a_pos.z + dot(a_pos.xy, a_pos.xy) / (2.0 * 6371000.0);
@@ -234,6 +236,7 @@ in vec3 v_ecef;
 in vec3 v_cellNormal;
 in vec2 v_cell;
 flat in float v_natural;
+flat in float v_timber;
 flat in float v_meadow;
 flat in float v_water;
 in vec3 v_wrapped;
@@ -248,6 +251,37 @@ in vec4 v_window;
 out vec4 color;
 ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
+const vec3 TIMBER = vec3(0.2, 0.15, 0.11), PAPER = vec3(0.9, 0.87, 0.78), CEDAR = vec3(0.5, 0.36, 0.24);
+// A Japanese façade over the wall (its plaster or boards), in place of a Western house's windows: dark posts at every
+// bay's edge, a sill beam at each floor line, a head beam over the openings and one under the eaves; between the posts
+// sliding panels nearly bay to bay, shōji (paper in a thin grid) or, in about a quarter of the bays, wooden lattice
+// (koshi: slats). u, v: m along and up the wall; cell.x: from the bay's middle; top: the wall's height; far: how much
+// to draw averages instead of lines (fw: m per pixel).
+vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float top, float inside, float far, vec2 fw) {
+  float y = mod(v, fh), level = floor(v / fh);
+  float edge = 0.5 * bay;
+  float post = smoothstep(edge - 0.16 - fw.x, edge - 0.16 + fw.x, abs(cx));
+  float beam = max(1.0 - smoothstep(0.15 - fw.y, 0.15 + fw.y, y), smoothstep(top - 0.22 - fw.y, top - 0.22 + fw.y, v));
+  float sill = level < 0.5 ? 0.15 : 0.8, head = fh - 0.45;
+  beam = max(beam, step(head, y) * (1.0 - smoothstep(head + 0.14 - fw.y, head + 0.14 + fw.y, y)));
+  float panel = step(abs(cx), edge - 0.16) * step(sill, y) * step(y, head);
+  float frame = inside * max(post, beam);
+  // Far off, the average: about a third of the wall timber, half of it panel.
+  vec3 c = mix(wall, TIMBER, mix(frame, 0.3, far));
+  float h = fract(sin(dot(vec2(floor(u / bay), level), vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 fill;
+  if (h < 0.25) {
+    // Koshi: cedar slats 5 cm wide every 9 cm, over a dark inside.
+    float slat = 1.0 - smoothstep(0.55 - fw.x / 0.09, 0.55 + fw.x / 0.09, abs(fract(cx / 0.09) - 0.5) * 2.0);
+    fill = mix(TIMBER * 0.55, CEDAR, mix(slat, 0.55, smoothstep(0.02, 0.05, fw.x)));
+  } else {
+    // Shōji: paper in a grid of thin bars, 30 cm across, 40 cm up.
+    vec2 g = abs(fract(vec2(cx / 0.3, (y - sill) / 0.4)) - 0.5) * vec2(0.3, 0.4);
+    float bar = max(1.0 - smoothstep(0.012, 0.012 + fw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + fw.y, g.y));
+    fill = mix(PAPER, TIMBER, mix(bar, 0.12, smoothstep(0.01, 0.03, max(fw.x, fw.y))));
+  }
+  return mix(c, fill, inside * mix(panel, 0.5, far));
+}
 // The land cover's class here: its grid's pixel, the place nudged by noise (a few metres, or most of a pixel on coarse
 // grids) so edges come out brushed, not in squares.
 uint landCover() {
@@ -332,7 +366,8 @@ void main() {
     float glass = clamp((0.5 * ww - abs(cell.x)) / fw.x + 0.5, 0.0, 1.0) * clamp(min(cell.y, wh - cell.y) / fw.y + 0.5, 0.0, 1.0);
     float far = smoothstep(0.25, 0.6, max(fw.x / bay, fw.y / fh));
     glass = inside * mix(glass, (ww / bay) * (wh / fh), far);
-    surface = mix(surface, GLASS, 0.85 * glass);
+    if (v_timber > 0.5) surface = timber(surface, u, v, cell.x, fh, bay, top, inside, far, fw);
+    else surface = mix(surface, GLASS, 0.85 * glass);
   }
   float d = distance(v_world, u_eye);
   color = vec4(mix(surface * light, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
