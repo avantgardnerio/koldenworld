@@ -20,6 +20,8 @@ export interface TerrainStyle {
 
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
 const GRASS = 3, LOT = 5, WATER = 6;
+/** Room for this many paints (style.ts PAINTS: the houses' colors, by region). */
+const MAX_PAINTS = 32;
 const NATURAL = [GRASS, LOT, 10, 11, 12];
 /** The texture unit land cover is read from (weather.ts's noise is on 3). */
 const COVER_UNIT = 4;
@@ -161,7 +163,7 @@ in vec4 a_facade;     // m along the wall from its first bay, m above the floor 
 in float a_floor;     // floor height, dm (0: no windows), + 128 for a shop's ground floor
 in uint a_paint;      // index into u_paints; 0: the material's color
 in float a_start;     // where its windows (a shop's: its shopfront) start, m above the floor level
-uniform vec3 u_paints[${MAX_MATERIALS}];
+uniform vec3 u_paints[${MAX_PAINTS}];
 uniform vec4 u_windows[${MAX_MATERIALS}];  // per material: bay width, window width, sill, window height (m); 0: none
 uniform bool u_terrain;    // ground: natural kinds colored per pixel by height and slope
 uniform vec3 u_origin;     // the cell frame's origin, ECEF (m; a float's half metre is plenty for noise)
@@ -380,7 +382,8 @@ export function createSolidLayer(
   const p = program(gl);
   const u = (name: string) => gl.getUniformLocation(p, name);
   const uWindows = u("u_windows"), noWindows = new Float32Array(4 * MAX_MATERIALS);
-  const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_MATERIALS);
+  if ((paints?.length ?? 0) > 3 * MAX_PAINTS) throw new Error("too many paints");
+  const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_PAINTS);
   const uView = u("u_view"), uModel = u("u_model"), uColors = u("u_colors"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog"), uSun = u("u_sun");
   const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");

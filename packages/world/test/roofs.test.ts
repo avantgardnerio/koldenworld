@@ -14,16 +14,20 @@ const house = (osmId: number, extra: Partial<BuildingInput> = {}): BuildingInput
   polygons: [[rect(0, 0, 10, 8)]], ...extra,
 });
 const RISE = 4 * Math.tan(Math.PI / 6);  // half the width, at 30°
+const EAVES = 0.6, DROOP = EAVES * Math.tan(Math.PI / 6);  // past the walls, and how far below their top
 
-/** The roof's triangles (material 1: residential roof): their area seen from above, and their heights. */
-function roofOf(m: BuildingMesh) {
+/**
+ * The roof's triangles (material 1: residential roof) facing up (its top) or down (its underside): their area seen
+ * from above (counterclockwise seen from where they face: positive), and their heights.
+ */
+function roofOf(m: BuildingMesh, up = true) {
   let area = 0, z0 = Infinity, z1 = -Infinity;
   for (let t = 0; t < m.indices.length; t += 3) {
     const [a, b, c] = [m.indices[t]!, m.indices[t + 1]!, m.indices[t + 2]!];
-    if (m.material[a] !== 1) continue;
+    if (m.material[a] !== 1 || (m.normals[4 * a + 2]! > 0) !== up) continue;
     const p = (v: number) => [m.positions[3 * v]!, m.positions[3 * v + 1]!, m.positions[3 * v + 2]!];
     const [pa, pb, pc] = [p(a), p(b), p(c)];
-    area += ((pb[0]! - pa[0]!) * (pc[1]! - pa[1]!) - (pc[0]! - pa[0]!) * (pb[1]! - pa[1]!)) / 2;
+    area += (up ? 1 : -1) * ((pb[0]! - pa[0]!) * (pc[1]! - pa[1]!) - (pc[0]! - pa[0]!) * (pb[1]! - pa[1]!)) / 2;
     for (const q of [pa, pb, pc]) [z0, z1] = [Math.min(z0, q[2]!), Math.max(z1, q[2]!)];
   }
   return { area, z0, z1 };
@@ -44,12 +48,15 @@ describe("pitched roofs", () => {
     expect(gabled.breaks(0, 8, 0, 0)).toEqual([0.5]);
   });
 
-  it("covers the footprint exactly, eaves to ridge", () => {
+  it("covers the footprint and the eaves past it, eaves to ridge, with an underside", () => {
     for (const roofShape of ["gabled", "hipped"]) {
-      const r = roofOf(buildingMesh(buildBuildings([house(1, { roofShape })], origin)));
-      expect(r.area).toBeCloseTo(80, 3);
-      expect(r.z0).toBeCloseTo(6, 3);
-      expect(r.z1).toBeCloseTo(6 + RISE, 3);
+      const m = buildingMesh(buildBuildings([house(1, { roofShape })], origin));
+      const top = roofOf(m), under = roofOf(m, false);
+      expect(top.area).toBeCloseTo((10 + 2 * EAVES) * (8 + 2 * EAVES), 3);
+      expect(top.z0).toBeCloseTo(6 - DROOP, 3);  // the eaves carry the roof's slope on down past the walls
+      expect(top.z1).toBeCloseTo(6 + RISE, 3);
+      expect(under.area).toBeCloseTo(top.area, 3);
+      expect(under.z1).toBeCloseTo(top.z1 - 0.15, 3);
     }
   });
 

@@ -24,8 +24,11 @@ export interface PitchedRoof {
   breaks(x0: number, y0: number, x1: number, y1: number): number[];
 }
 
-/** The roof over a footprint ring (points x y interleaved from `a` to `e`, CCW). */
-export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, shape: RoofShape): PitchedRoof {
+/**
+ * The roof over a footprint ring (points x y interleaved from `a` to `e`, CCW), its faces reaching `overhang` m past
+ * the rectangle (the eaves: the same planes, carried on down).
+ */
+export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, shape: RoofShape, overhang = 0): PitchedRoof {
   const { cx, cy, ux, uy, l, w } = boundingRectangle(points, a, e);
   // The long axis u (half length l ≥ w), the short axis v.
   const vx = -uy, vy = ux;
@@ -36,10 +39,11 @@ export function pitchedRoof(points: ArrayLike<number>, a: number, e: number, sha
   if (shape !== "gabled") planes.push(plane(ux, uy, l), plane(-ux, -uy, l));
   const at = (k: number, x: number, y: number) => planes[k]!.gx * x + planes[k]!.gy * y + planes[k]!.c;
 
-  // Each face's region: the rectangle where its plane is the lowest (half-planes clipping the rectangle).
+  // Each face's region: the rectangle (with the eaves) where its plane is the lowest (half-planes clipping it).
+  const [L, W] = [l + overhang, w + overhang];
   const rect = [
-    cx - ux * l - vx * w, cy - uy * l - vy * w, cx + ux * l - vx * w, cy + uy * l - vy * w,
-    cx + ux * l + vx * w, cy + uy * l + vy * w, cx - ux * l + vx * w, cy - uy * l + vy * w,
+    cx - ux * L - vx * W, cy - uy * L - vy * W, cx + ux * L - vx * W, cy + uy * L - vy * W,
+    cx + ux * L + vx * W, cy + uy * L + vy * W, cx - ux * L + vx * W, cy - uy * L + vy * W,
   ];
   const faces = planes.map((p, k) => {
     let region = rect;

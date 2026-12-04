@@ -69,13 +69,16 @@ const BUILDING_COLORS: Record<BuildingGroup, [wall: string, roof: string]> = {
 export const BUILDING_COLORS_RGB = palette(BUILDING_GROUPS.flatMap((g) => BUILDING_COLORS[g]));
 
 /**
- * vec3 per paint index (building-mesh.ts): 0 unused (the material's color), then WALL_PAINTS house colors (white,
- * cream, tan, gray, sage, pale blue, brick, butter yellow), then ROOF_PAINTS roof colors (charcoal, brown, red-brown,
- * slate, moss).
+ * vec3 per paint index (building-mesh.ts HOUSE_PAINTS): 0 unused (the material's color), then the default house colors
+ * (white, cream, tan, gray, sage, pale blue, brick, butter yellow) and roofs (charcoal, brown, red-brown, slate, moss),
+ * then Japan's walls (dark timber, cedar, white plaster, warm plaster, weathered gray wood) and roofs (kawara tile:
+ * blue-gray, charcoal, slate blue; Sekishū red-brown).
  */
 export const PAINTS = palette([
   "#000000", "#e8e4da", "#e3d4b0", "#c9b28c", "#c2c4c0", "#a8b496", "#a9b9c6", "#9a5a46", "#e0c777",
   "#47474b", "#6a5446", "#7c4a3a", "#56606c", "#505d4a",
+  "#4a3a2e", "#7a5c43", "#ebe7dc", "#d8d0bf", "#8b7d6b",
+  "#424a56", "#2f3338", "#51607a", "#8a4a32",
 ]);
 
 /** vec4 per building material (as BUILDING_COLORS_RGB): its window style (bay, width, sill, height, m); roofs none. */

@@ -17,7 +17,8 @@
 //!   roof_shape     dictionary<uint8, utf8>    ROOF_SHAPES
 //!   rings          list<list<fixed_size_list<float32, 2>>>
 //!
-//! The schema metadata (values JSON-encoded) holds the cell's token and BUILDINGS_VERSION.
+//! The schema metadata (values JSON-encoded) holds the cell's token, BUILDINGS_VERSION, and the country at the cell's
+//! center (its UN M49 code, or null: for the houses' regional style).
 
 use crate::building_inputs::{BuildingInputs, HEIGHT_SOURCES};
 use crate::geodesy::{self, Frame};
@@ -33,7 +34,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The TS BUILDINGS_VERSION.
-pub const BUILDINGS_VERSION: u32 = 4;
+pub const BUILDINGS_VERSION: u32 = 5;
 /// OSM element types, as the TS OSM_TYPES; a row's osm_type is an index into this.
 const OSM_TYPES: [&str; 2] = ["way", "relation"];
 /// OSM roof:shape values told apart ("" for none or another), as the TS ROOF_SHAPES.
@@ -200,7 +201,11 @@ pub fn drape(mut t: Table, frame: &Frame, mut ground: impl FnMut(f64, f64) -> f6
 }
 
 /// buildings.arrow, as bytes.
-pub fn encode(t: &Table, token: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub fn encode(
+    t: &Table,
+    token: &str,
+    country: Option<u32>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let dictionary8 =
         |keys: &[u8], values: &[&str]| -> Result<ArrayRef, arrow_schema::ArrowError> {
             Ok(Arc::new(DictionaryArray::<UInt8Type>::try_new(
@@ -270,6 +275,10 @@ pub fn encode(t: &Table, token: &str) -> Result<Vec<u8>, Box<dyn std::error::Err
         (
             "buildingsVersion".to_string(),
             BUILDINGS_VERSION.to_string(),
+        ),
+        (
+            "country".to_string(),
+            country.map_or("null".to_string(), |c| c.to_string()),
         ),
     ]);
     let schema = Arc::new(Schema::new_with_metadata(

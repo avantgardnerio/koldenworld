@@ -131,10 +131,14 @@ export function cellToArrow(c: CellContents, metadata: FileMetadata = {}): CellF
 
 export function cellFromArrow(files: CellFiles): CellContents & { metadata: FileMetadata } {
   const { graph, metadata } = roadGraphFromArrow(files);
-  const { buildings } = buildingsFromArrow(files.buildings);
+  const { buildings, metadata: built } = buildingsFromArrow(files.buildings);
   if (typeof metadata.cell !== "string") throw new Error("cell files have no cell token in their metadata");
   const cell = cellFromToken(metadata.cell);
-  return { cell, frame: cellFrame(cell), graph, buildings, terrain: terrainFromArrow(files.terrain), pois: poisFromArrow(files.pois), metadata };
+  // The buildings' country (cellgen: its UN code at the cell's center), for the houses' regional style.
+  return {
+    cell, frame: cellFrame(cell), graph, buildings, terrain: terrainFromArrow(files.terrain), pois: poisFromArrow(files.pois),
+    metadata: { ...metadata, country: built.country ?? null },
+  };
 }
 
 // --- around a point -------------------------------------------------------------

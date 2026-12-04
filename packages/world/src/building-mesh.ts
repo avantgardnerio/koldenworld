@@ -31,7 +31,7 @@
 // pulled in YIELD m, so where their walls coincide the taller's is in front
 // instead of the two fighting for the same pixels.
 //
-// Houses (and buildings tagged roof:shape=gabled|hipped|pyramidal) get pitched
+// Houses, small untagged buildings (building=yes) and sheds (and buildings tagged roof:shape=gabled|hipped|pyramidal) get pitched
 // roofs (roofs.ts): untagged ones gabled or hipped by their OSM id (hipped on a
 // square footprint is pyramidal). Their walls rise to meet the roof (gable ends filled in), the
 // outline gaining a vertex wherever the roof changes face so every wall's top
@@ -61,9 +61,28 @@ export interface BuildingMesh {
 /** Paints (the viewer's PAINTS, from 1): this many wall colors, then this many roof colors. */
 export const WALL_PAINTS = 8;
 export const ROOF_PAINTS = 5;
+/**
+ * Houses' paints by region (the viewer's PAINTS): walls and roofs, each [first, count]. The default's, then Japan's
+ * (UN M49 392) after them.
+ */
+const HOUSE_PAINTS: Record<"default" | "japan", { walls: [number, number]; roofs: [number, number] }> = {
+  default: { walls: [1, WALL_PAINTS], roofs: [1 + WALL_PAINTS, ROOF_PAINTS] },
+  japan: { walls: [1 + WALL_PAINTS + ROOF_PAINTS, 5], roofs: [6 + WALL_PAINTS + ROOF_PAINTS, 4] },
+};
+const JAPAN = 392;
 
-/** House kinds that get a pitched roof when they have no roof:shape. */
-const HOUSES = new Set(["house", "detached", "semidetached_house", "terrace", "bungalow", "duplex", "cabin", "farm", "residential"]);
+/**
+ * Kinds that get a pitched roof when they have no roof:shape: houses, and what small untagged buildings almost always
+ * are (building=yes: most imported footprints), sheds and barns.
+ */
+const HOUSES = new Set([
+  "house", "detached", "semidetached_house", "terrace", "bungalow", "duplex", "cabin", "farm", "residential",
+  "yes", "hut", "shed", "barn", "farm_auxiliary", "garage", "stable",
+]);
+/** How far pitched roofs reach past their walls, m (the eaves), and how thick they are at the edge. */
+const EAVES = 0.6;
+const ROOF_THICKNESS = 0.15;
+
 /** Bigger than this (m²) or taller (m), a "house" is something else: its roof stays flat. */
 const HOUSE_AREA = 400;
 const HOUSE_HEIGHT = 15;
@@ -119,7 +138,9 @@ export function idShade(osmId: number): number {
  */
 export function buildingMesh(
   b: Buildings, shopfront?: Uint8Array, doors: Doors = NO_DOORS, level?: Float32Array, low?: Float32Array, high?: Float32Array,
+  country?: number | null,  // where they are (UN M49 code): their houses' colors
 ): BuildingMesh {
+  const housePaints = HOUSE_PAINTS[country === JAPAN ? "japan" : "default"];
   const byBuilding = doorIndex(doors, b.count);
   const totalPoints = b.points.length / 2;
   // Room for 6 vertices per wall (with its dark band) and one per roof point; grown if pitched roofs need more.
@@ -172,10 +193,14 @@ export function buildingMesh(
   const groups = b.kinds.map((k) => BUILDING_GROUPS.indexOf(buildingGroup(k)));
   const yields = overlapped(b);
 
-  /** A pitched roof's faces over an outline (with its breaks), each the outline clipped to where it's the roof. */
+  /**
+   * A pitched roof's faces over an outline (with its breaks) grown by the eaves, each clipped to where it's the roof;
+   * and under each, its underside (the eaves' soffit, seen from below), ROOF_THICKNESS lower.
+   */
   const pitched = (roof: PitchedRoof, ring: Float64Array, top: number, mat: number, sh: number) => {
+    const eaves = widened(ring, EAVES);
     for (const face of roof.faces) {
-      let piece = Array.from(ring);
+      let piece = Array.from(eaves);
       const r = face.region, m = r.length / 2;
       for (let k = 0; k < m && piece.length >= 6; k++) {
         const [px, py, qx, qy] = [r[2 * k]!, r[2 * k + 1]!, r[(2 * k + 2) % r.length]!, r[(2 * k + 3) % r.length]!];
@@ -185,19 +210,22 @@ export function buildingMesh(
       const tris = earcut(piece, null, 2);
       const len = Math.hypot(face.gx, face.gy, 1);
       const [nx, ny, nz] = [-face.gx / len, -face.gy / len, 1 / len];
-      room(piece.length / 2, tris.length);
-      const first = v;
-      for (let k = 0; k < piece.length; k += 2) {
-        const x = piece[k]!, y = piece[k + 1]!;
-        vertex(x, y, top + face.gx * x + face.gy * y + face.c, nx, ny, nz, mat, sh);
-      }
-      for (let t = 0; t < tris.length; t += 3) {
-        const a = tris[t]!, c = tris[t + 1]!, d = tris[t + 2]!;
-        const area = (piece[2 * c]! - piece[2 * a]!) * (piece[2 * d + 1]! - piece[2 * a + 1]!)
-          - (piece[2 * d]! - piece[2 * a]!) * (piece[2 * c + 1]! - piece[2 * a + 1]!);
-        if (area >= 0) indices.set([first + a, first + c, first + d], ix);
-        else indices.set([first + a, first + d, first + c], ix);
-        ix += 3;
+      for (const under of [false, true]) {
+        room(piece.length / 2, tris.length);
+        const first = v, s = under ? -1 : 1, drop = under ? ROOF_THICKNESS : 0;
+        for (let k = 0; k < piece.length; k += 2) {
+          const x = piece[k]!, y = piece[k + 1]!;
+          vertex(x, y, top + face.gx * x + face.gy * y + face.c - drop, s * nx, s * ny, s * nz, mat, sh);
+        }
+        for (let t = 0; t < tris.length; t += 3) {
+          const a = tris[t]!, c = tris[t + 1]!, d = tris[t + 2]!;
+          const area = (piece[2 * c]! - piece[2 * a]!) * (piece[2 * d + 1]! - piece[2 * a + 1]!)
+            - (piece[2 * d]! - piece[2 * a]!) * (piece[2 * c + 1]! - piece[2 * a + 1]!);
+          // Counterclockwise seen from outside: from above for the roof, from below for its underside.
+          if ((area >= 0) !== under) indices.set([first + a, first + c, first + d], ix);
+          else indices.set([first + a, first + d, first + c], ix);
+          ix += 3;
+        }
       }
     }
   };
@@ -214,9 +242,10 @@ export function buildingMesh(
     const p0 = b.pointStart[r0]!, p1 = b.pointStart[r1]!;
     const group = BUILDING_GROUPS[groups[b.kind[i]!]!]!;
     const shape = roofShape(b, i);
-    const roof = shape ? pitchedRoof(b.points, p0, p1, shape) : null;
-    const wallPaint = group === "residential" ? 1 + pick(b.osmId[i]!, 1, WALL_PAINTS) : 0;
-    const roofPaint = roof ? 1 + WALL_PAINTS + pick(b.osmId[i]!, 2, ROOF_PAINTS) : 0;
+    const roof = shape ? pitchedRoof(b.points, p0, p1, shape, EAVES) : null;
+    const { walls, roofs } = housePaints;
+    const wallPaint = group === "residential" || roof ? walls[0] + pick(b.osmId[i]!, 1, walls[1]) : 0;
+    const roofPaint = roof ? roofs[0] + pick(b.osmId[i]!, 2, roofs[1]) : 0;
     // The roof's height over the walls' top at a point (0 for a flat roof).
     const rise = (x: number, y: number) => (roof ? roof.rise(x, y) : 0);
 
@@ -515,6 +544,21 @@ export function overlapped(b: Buildings): Uint8Array {
 }
 
 /** A ring (x, y pairs, counterclockwise) pulled in `d` m: each corner along its edges' inward normals' mean. */
+/** A ring grown outward by d m (mitred: each edge moves out d, corners where the moved edges meet, as sharp as 2d). */
+function widened(ring: Float64Array, d: number): Float64Array {
+  const n = ring.length / 2, out = new Float64Array(ring.length);
+  const edges = wallNormals(ring, 0, n);
+  for (let k = 0; k < n; k++) {
+    const p = (k + n - 1) % n;
+    let [nx, ny] = [edges[2 * k]! + edges[2 * p]!, edges[2 * k + 1]! + edges[2 * p + 1]!];
+    const len = Math.hypot(nx, ny) || 1;
+    [nx, ny] = [nx / len, ny / len];
+    const miter = d / Math.max(0.5, nx * edges[2 * k]! + ny * edges[2 * k + 1]!);
+    [out[2 * k], out[2 * k + 1]] = [ring[2 * k]! + nx * miter, ring[2 * k + 1]! + ny * miter];
+  }
+  return out;
+}
+
 function pullIn(ring: Float64Array, d: number): void {
   const n = ring.length / 2;
   if (n < 3) return;

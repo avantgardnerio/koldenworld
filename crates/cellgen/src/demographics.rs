@@ -593,6 +593,14 @@ pub fn people(
     Ok((mix, mixes))
 }
 
+/// The country at a point (its UN M49 code, as world-2024/cells.parquet has it); None at sea, or without that file.
+pub fn country(lat: f64, lon: f64) -> Result<Option<u32>, String> {
+    let (face, st) = crate::s2::lat_lon_to_face_st(lat, lon);
+    let id = crate::s2::cell_id(face, st, 30);
+    let url = format!("{}/world-2024/cells.parquet", root());
+    Ok(lookup(&url, "country", &[id])?.into_iter().next().flatten())
+}
+
 /// Each id's value in a table of cell ranges (cells_parquet's: first, last, `value`), or none: reading only the row
 /// groups that might hold them (their first ids reaching to the highest, last ids from the lowest).
 fn lookup(url: &str, value: &str, ids: &[u64]) -> Result<Vec<Option<u32>>, String> {

@@ -465,7 +465,7 @@ async function start(): Promise<void> {
         [low[i], high[i]] = [Math.min(low[i]!, z), Math.max(high[i]!, z)];
       }
     }
-    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level, low, high);
+    const tris = buildingMesh(c.buildings, shops.shopfront, shops.doors, shops.level, low, high, c.metadata.country as number | null);
     const signTable = streetSigns(c.graph, (x, y) => {
       const [lon, lat] = enuUnprojection(frame)(x, y);
       return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;

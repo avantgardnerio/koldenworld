@@ -832,7 +832,14 @@ pub fn build(
                 p.osm_id.len()
             ));
             (
-                Some(building_table::encode(&table, &c.token)?),
+                Some(building_table::encode(&table, &c.token, {
+                    // The country at the cell's center, for its houses' style; a build without it is still a build.
+                    let (lat, lon) = s2::st_to_lat_lon(c.face, c.center());
+                    crate::demographics::country(lat, lon).unwrap_or_else(|e| {
+                        log.push(format!("no country: {e}"));
+                        None
+                    })
+                })?),
                 Some(poi_table::encode(&pois, &c.token)?),
             )
         }
