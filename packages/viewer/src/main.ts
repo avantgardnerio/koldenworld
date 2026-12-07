@@ -122,7 +122,7 @@ declare global {
 
 /** Nothing loads beyond this, m: the far tier out to well past the Front Range seen from Denver. */
 const MAX_RADIUS = 150_000;
-/** ?paint=lines, ?paint=pool or ?paint=raw (the frame unpainted, its meadow still on): one part of the watercolour look on its own (paint.ts), to see what draws what. */
+/** The watercolour look is on unless ?paint=0. ?paint=lines, ?paint=pool or ?paint=raw (the frame unpainted, its meadow still on): one part of the watercolour look on its own (paint.ts), to see what draws what. */
 const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2, raw: 3 };
 /** The coarse tier's S2 level (as cellgen's COARSE_LEVEL): ground and massing, drawn where fine cells aren't. */
 const COARSE_LEVEL = 10;
@@ -274,7 +274,7 @@ const walking = showPeople && params.get("traffic") !== "0";
 const status: ViewerStatus = (window.viewer = {
   state: "loading", cells: { ready: 0, loading: 0, queued: 0, failed: 0, missing: 0, coarse: 0, drawn: 0 }, radius: 0,
   nodes: 0, edges: 0, surfaceTriangles: 0, buildings: 0, buildingTriangles: 0, carModels: 0, cars: 0, carTriangles: 0, drawn: { ground: 0, buildings: 0, trees: 0, massing: 0, cars: 0 }, simTime: 0, aircraft: 0, people: 0,
-  graphOverlay: params.get("graph") === "1", paint: params.has("paint"), frames: 0,
+  graphOverlay: params.get("graph") === "1", paint: params.get("paint") !== "0", frames: 0,
 });
 
 /** What can be seen from this height above the ground (mountains included), out to MAX_RADIUS. */
@@ -2126,13 +2126,13 @@ async function start(): Promise<void> {
     history.replaceState(null, "", url);
     render();
   });
-  // P: the watercolour look (paint.ts), kept in the URL like the graph.
+  // P: the watercolour look (paint.ts), on by default; off kept in the URL (?paint=0).
   addEventListener("keydown", (e) => {
     if (e.code !== "KeyP" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
     status.paint = !status.paint;
     const url = new URL(location.href);
-    if (status.paint) url.searchParams.set("paint", "1");
-    else url.searchParams.delete("paint");
+    if (status.paint) url.searchParams.delete("paint");
+    else url.searchParams.set("paint", "0");
     history.replaceState(null, "", url);
     render();
   });
