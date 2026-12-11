@@ -11,6 +11,7 @@ import { TIMBER_PAINTS, type BuildingMesh, type Frame as CellFrame, type LandCov
 import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
 import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 import { FIELD_STYLES } from "./style.ts";
+import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -244,6 +245,7 @@ uniform bool u_terrain;
 uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
 uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a meadow
 ${CLOUD_GLSL}
+${LIGHT_GLSL}
 in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
@@ -420,7 +422,8 @@ vec3 natural(vec3 plains, float up, out float open, out float forest, out float 
 }
 void main() {
   vec3 n = normalize(v_normal);
-  float light = (0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
+  float direct = max(dot(n, u_sun), 0.0);
+  float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
   float open = 1.0, forest = 0.0, crop = 0.0;
   vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest, crop) : v_color;
   if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
@@ -436,6 +439,7 @@ void main() {
   if (u_terrain && u_cloudCover > 0.0 && sunUp > 0.05 && v_height < u_cloudBase) {
     float shadow = cloudDensity(v_ecef + u_sunEcef * ((u_cloudBase - v_height) / sunUp), 2);
     light *= 1.0 - 0.3 * shadow * min(1.0, length(u_sunEcef));
+    direct *= 1.0 - shadow;
   }
   vec2 fw = max(fwidth(v_facade.xy), vec2(1e-4));  // m per pixel along and up the wall (outside the branch)
   float fh = v_floor, bay = v_window.x;
@@ -463,7 +467,7 @@ void main() {
     else surface = mix(surface, GLASS, 0.85 * glass);
   }
   float d = distance(v_world, u_eye);
-  color = vec4(mix(surface * light, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
+  color = vec4(mix(surface * light * tint(direct), u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
 export interface SolidLayer {
@@ -571,6 +575,7 @@ export function createSolidLayer(
       gl.uniform3fv(uColors, colors);
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(uSky, f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform1i(uTerrain, terrain ? 1 : 0);

@@ -30,14 +30,17 @@ describe("sunNoNight", () => {
     const midnight = at("2026-06-21T07:00:00Z");
     expect(midnight.real).toBe(false);
     expect(midnight.elevation).toBeGreaterThan(60);
-    // Just before the real sunrise, the replay is setting in the west; just after, the real sun rises in the east.
+    // Just before the real sunrise, the replay is setting in the west; just after, the real sun rises in the east,
+    // both low, the light still strong (golden hour into golden dawn).
     const before = at("2026-06-21T11:25:00Z"), after = at("2026-06-21T11:40:00Z");
     expect(before.real).toBe(false);
     expect(before.direction[0]).toBeLessThan(0);
-    expect(before.strength).toBeLessThan(0.5);
+    expect(before.elevation).toBeLessThan(5);
+    expect(before.strength).toBeGreaterThanOrEqual(0.7);
     expect(after.real).toBe(true);
     expect(after.direction[0]).toBeGreaterThan(0);
-    expect(after.strength).toBeLessThan(0.5);
+    expect(after.elevation).toBeLessThan(5);
+    expect(after.strength).toBeGreaterThanOrEqual(0.7);
   });
 
   it("keeps the real sun through polar day and an equinox arc through polar night", () => {

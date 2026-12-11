@@ -5,6 +5,7 @@
 import { broadleafFarMesh, broadleafMesh, coniferFarMesh, coniferMesh, TREE_STRIDE, type ModelMesh, type Trees } from "@game/world";
 import { compile } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
+import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 import { CONIFER, TREE_PALETTE, TRUNK } from "./style.ts";
 
 const VERTEX = `#version 300 es
@@ -43,6 +44,7 @@ uniform bool u_conifer;
 uniform vec3 u_trunk;
 uniform vec3 u_needles;
 uniform vec3 u_leaves[${TREE_PALETTE.length / 3}];
+${LIGHT_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 flat in float v_material;
@@ -52,9 +54,10 @@ out vec4 color;
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
-  float light = 0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z;
+  float direct = max(dot(n, u_sun), 0.0);
+  float light = 0.55 + 0.45 * direct + 0.08 * n.z;
   vec3 c = v_material < 0.5 ? u_trunk : u_conifer ? u_needles : u_leaves[int(v_color)];
-  c *= v_shade * light;
+  c *= v_shade * light * tint(direct);
   float d = distance(v_world, u_eye);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
@@ -109,6 +112,7 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
       gl.uniformMatrix4fv(uModel, false, model);
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(uSky, f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform3fv(uTrunk, TRUNK);

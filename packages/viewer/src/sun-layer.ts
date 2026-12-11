@@ -20,12 +20,13 @@ void main() {
 
 const FRAGMENT = `#version 300 es
 precision highp float;
+uniform vec3 u_color;
 out vec4 color;
 void main() {
   float r = length(gl_PointCoord - 0.5) * 2.0;           // 0 at the center, 1 at the edge
   if (r > 1.0) discard;
   float edge = 1.0 - smoothstep(0.8, 1.0, r);
-  color = vec4(1.0, 0.92, 0.45, edge);
+  color = vec4(u_color, edge);
 }`;
 
 function compile(gl: WebGL2RenderingContext, type: GLenum, source: string): WebGLShader {
@@ -48,7 +49,7 @@ export function createSunLayer(gl: WebGL2RenderingContext): SunLayer {
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
   const uView = gl.getUniformLocation(p, "u_view"), uDir = gl.getUniformLocation(p, "u_dir");
-  const uSize = gl.getUniformLocation(p, "u_size");
+  const uSize = gl.getUniformLocation(p, "u_size"), uColor = gl.getUniformLocation(p, "u_color");
   const vao = gl.createVertexArray();  // no attributes: one point, all from uniforms
   const [, maxPoint] = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array;
   return {
@@ -58,6 +59,7 @@ export function createSunLayer(gl: WebGL2RenderingContext): SunLayer {
       gl.useProgram(p);
       gl.bindVertexArray(vao);
       gl.uniformMatrix4fv(uView, false, f.view);
+      gl.uniform3fv(uColor, f.light.disc);
       gl.uniform3f(uDir, dir[0] / n, dir[1] / n, dir[2] / n);
       gl.uniform1f(uSize, Math.min(maxPoint, ((SUN_DIAMETER_DEG * Math.PI) / 180 / FOV_Y) * heightPx));
       gl.enable(gl.BLEND);

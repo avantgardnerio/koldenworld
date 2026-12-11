@@ -56,6 +56,7 @@ import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
+import { lightAt } from "./light.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
@@ -87,7 +88,7 @@ import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } 
 import { signedIn } from "./sign-in.ts";
 import { createPaint } from "./paint.ts";
 import {
-  BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SKY, SUN, UNIT_COLOR,
+  BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SUN, UNIT_COLOR,
   terrainStyle,
 } from "./style.ts";
 
@@ -1357,15 +1358,19 @@ async function start(): Promise<void> {
   status.carModels = CAR_MODEL_COUNT;
 
   const visible: CellGpu[] = [];  // reused every frame
+  const light = lightAt(90);      // the light's colours, refreshed every frame
   /** Renders a frame; dt (s) advances the traffic. */
   const render = (dt = 0) => {
     const t0 = performance.now();
     dev.mark("player");
-    // Toward the sun, as long as its direct light is strong: it fades out at the horizon (shaders take n · sun).
-    const sun: [number, number, number] = fixedSun ? SUN : (() => {
-      const { direction: [e, n, u], strength } = sunNoNight(gameTime(), camera.lat, camera.lon);
-      return [e * strength, n * strength, u * strength];
-    })();
+    // Toward the sun, as long as its direct light is strong (shaders take n · sun), and the light's colours by its height:
+    // golden low down (light.ts).
+    let sun: [number, number, number] = SUN;
+    if (!fixedSun) {
+      const { direction: [e, n, u], strength, elevation } = sunNoNight(gameTime(), camera.lat, camera.lon);
+      sun = [e * strength, n * strength, u * strength];
+      lightAt(elevation, light);
+    }
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
     if (promoCamera) camera = promo.cameraAt(ground);
@@ -1380,7 +1385,7 @@ async function start(): Promise<void> {
     const painted = status.paint && dev.on("paint");
     if (painted) paint.begin(w, h);
     gl.viewport(0, 0, w, h);
-    gl.clearColor(SKY[0]!, SKY[1]!, SKY[2]!, 1);
+    gl.clearColor(light.sky[0]!, light.sky[1]!, light.sky[2]!, 1);
     gl.enable(gl.DEPTH_TEST);
     gl.clearStencil(0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
@@ -1392,7 +1397,8 @@ async function start(): Promise<void> {
     const f = {
       view: viewProjection(local, aspect(), near),
       eye: local.pos,
-      sky: SKY,
+      sky: light.sky,
+      light,
       fog: fogRange(status.radius),
       clouds,
       paint: painted,

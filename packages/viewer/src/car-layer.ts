@@ -8,6 +8,7 @@
 
 import type { ModelMesh } from "@game/world";
 import type { Frame } from "./flat-layer.ts";
+import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
@@ -45,6 +46,7 @@ uniform vec3 u_eye;
 uniform vec3 u_sky;
 uniform vec2 u_fog;
 uniform vec3 u_sun;
+${LIGHT_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 in vec2 v_uv;
@@ -52,8 +54,9 @@ out vec4 color;
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
-  float light = 0.55 + 0.45 * max(dot(n, u_sun), 0.0) + 0.08 * n.z;
-  vec3 c = texture(u_tex, v_uv).rgb * light;
+  float direct = max(dot(n, u_sun), 0.0);
+  float light = 0.55 + 0.45 * direct + 0.08 * n.z;
+  vec3 c = texture(u_tex, v_uv).rgb * light * tint(direct);
   float d = distance(v_world, u_eye);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
@@ -219,6 +222,7 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

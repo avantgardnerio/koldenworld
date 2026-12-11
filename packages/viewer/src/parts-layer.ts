@@ -9,6 +9,7 @@ import { PART, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
 import { LOOK_UV } from "./person-layer.ts";
 import type { Frame } from "./flat-layer.ts";
+import { setLightUniforms } from "./light.ts";
 
 /** Floats per instance: the part's middle (x, y, z), then its turn (3×3, column-major), then whose look (sim's ancestry). */
 export const PART_STRIDE = 13;
@@ -135,6 +136,7 @@ export function createPartsRenderer(gl: WebGL2RenderingContext, mesh: PersonMesh
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

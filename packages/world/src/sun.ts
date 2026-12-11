@@ -1,15 +1,17 @@
 // The sun, with no night: where it really is in the sky while the sun is really up, and through the real night the
 // day's arc again (sunrise to sunset, stretched or squeezed to fit the night), so it rises again as soon as it sets
-// and is back where it really is at the real sunrise. Direct sunlight fades out toward the horizon, so the jump from
-// sunset back to sunrise has no light to flip.
+// and is back where it really is at the real sunrise. Direct sunlight stays strong down to the horizon (golden hour,
+// coloured by the viewer), so sunset goes straight into a golden dawn: the light swings from west to east at once.
 //
 // The real position is NOAA's general solar position (declination and equation of time from the fractional year;
 // about 0.1°, plenty for lighting). The sun's hour angle, its angle west of the local meridian, is what's remapped:
 // within ±H0 (the hour angle of sunset) it's real; outside, the night's share of the turn maps back onto −H0..H0.
 // Polar day keeps the real sun all day; polar night (no real daylight) uses an equinox arc.
 
-/** Degrees of elevation over which direct sunlight fades in from the horizon. */
+/** Degrees of elevation over which direct sunlight comes up to full from SUN_FLOOR at the horizon. */
 export const SUN_FADE_DEG = 10;
+/** Direct sunlight's strength at the horizon: golden hour, not dusk. */
+export const SUN_FLOOR = 0.7;
 
 const DEG = Math.PI / 180;
 
@@ -18,7 +20,7 @@ export interface SunState {
   direction: [east: number, north: number, up: number];
   /** Degrees above the horizon (never below 0 here). */
   elevation: number;
-  /** 0 at the horizon to 1 from SUN_FADE_DEG up: how much direct light there is. */
+  /** SUN_FLOOR at the horizon to 1 from SUN_FADE_DEG up: how much direct light there is. */
   strength: number;
   /** Whether this is the real sun (the real day), not the night's replay of it. */
   real: boolean;
@@ -54,7 +56,7 @@ export function sunNoNight(time: Date, lat: number, lon: number): SunState {
   return {
     direction: [east, north, Math.max(0, up)],
     elevation,
-    strength: Math.min(1, elevation / SUN_FADE_DEG),
+    strength: SUN_FLOOR + (1 - SUN_FLOOR) * Math.min(1, elevation / SUN_FADE_DEG),
     real,
   };
 }

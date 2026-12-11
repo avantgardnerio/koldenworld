@@ -7,6 +7,7 @@
 import { SIGN, type BusinessSign, type StreetSigns } from "@game/world";
 import { businessColor } from "./style.ts";
 import type { Frame } from "./flat-layer.ts";
+import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 
 const POLE = { height: 3.0, half: 0.04 };
 const BLADE = { length: 0.95, height: 0.2, half: 0.012, at: [2.85, 2.6] };  // heights of the two blades' centers
@@ -41,6 +42,7 @@ uniform vec3 u_eye;
 uniform vec3 u_sky;
 uniform vec2 u_fog;
 uniform vec3 u_sun;
+${LIGHT_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 in vec2 v_uv;
@@ -48,8 +50,9 @@ out vec4 color;
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
-  float light = 0.6 + 0.4 * max(dot(n, u_sun), 0.0);
-  vec3 c = texture(u_tex, v_uv).rgb * light;
+  float direct = max(dot(n, u_sun), 0.0);
+  float light = 0.6 + 0.4 * direct;
+  vec3 c = texture(u_tex, v_uv).rgb * light * tint(direct);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, distance(v_world, u_eye))), 1.0);
 }`;
 
@@ -299,6 +302,7 @@ export function createSignLayer(gl: WebGL2RenderingContext, boxes: TextBox[]): S
       gl.uniformMatrix4fv(u("u_model"), false, model);
       gl.uniform3f(u("u_eye"), f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(u("u_sky"), f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(u("u_fog"), f.fog[0], f.fog[1]);
       gl.uniform3f(u("u_sun"), sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

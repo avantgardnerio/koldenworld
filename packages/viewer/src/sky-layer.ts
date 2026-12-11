@@ -1,14 +1,17 @@
 // The sky, full screen, in two passes. First, before anything else: a gradient from the horizon's color (the color
-// fog fades to) to a deeper blue overhead, warmer toward the sun; below the horizon, grass, lit as the ground is and
+// fog fades to) to a deeper blue overhead, warmer toward the sun (at golden hour, light.ts: peach-pink to lavender, an
+// amber glow toward the sun); below the horizon, grass, lit as the ground is and
 // fogged by how far off the ray meets the Earth (at the height of the ground under the camera), so a gap anywhere in
 // what's drawn (a crack at a wall's foot, a seam between tiles, ground not loaded yet) shows ground, not sky. Then, after the scene: the cumulus layer
 // (weather.ts), where each pixel's ray meets the layer's height (the Earth's curve counted), with that point's depth,
 // so terrain and buildings in front hide it and, from above, it hides the ground. Bases grey where thick, a bright
-// rim toward the sun; tops white; faded into the horizon far off. Blended, without writing depth. Holds GPU handles
+// rim toward the sun; tops white; at golden hour pink, lavender where thick, lit amber toward the sun; faded into the
+// horizon far off. Blended, without writing depth. Holds GPU handles
 // only.
 
 import type { Frame as GeoFrame } from "@game/world";
 import type { Frame } from "./flat-layer.ts";
+import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 import { CLOUD_GLSL, setCloudUniforms, type Clouds } from "./weather.ts";
 
 /** Clouds fade out from here to MAX_CLOUD_M, m along the ray. */
@@ -36,10 +39,13 @@ uniform bool u_clouds;   // the cloud pass (else the gradient)
 uniform float u_ground;  // the ground under the camera, m above the ellipsoid
 uniform vec3 u_grass;    // its color (the ground's grass)
 uniform vec2 u_fog;      // start, end (m), as the scene's
+uniform vec3 u_zenith;   // the sky overhead
+uniform vec3 u_glow;     // the horizon toward the sun
+uniform float u_golden;  // how golden the hour is (light.ts)
 ${CLOUD_GLSL}
+${LIGHT_GLSL}
 in vec2 v_ndc;
 out vec4 color;
-const vec3 ZENITH = vec3(0.30, 0.52, 0.84);
 const float R = 6371000.0;
 void main() {
   vec4 a = u_unview * vec4(v_ndc, -1.0, 1.0), b = u_unview * vec4(v_ndc, 1.0, 1.0);
@@ -51,12 +57,16 @@ void main() {
     float ga = (1.0 - dir.z * dir.z) / (2.0 * R), gc = u_eye.z - u_ground, gd = dir.z * dir.z - 4.0 * ga * gc;
     if (gc > 0.0 && dir.z < 0.0 && gd >= 0.0) {
       float t = 2.0 * gc / (-dir.z + sqrt(gd));
-      vec3 lit = u_grass * (0.63 + 0.45 * max(u_sun.z, 0.0));  // solid-layer's light, facing up
+      vec3 lit = u_grass * (0.63 + 0.45 * max(u_sun.z, 0.0)) * tint(max(u_sun.z, 0.0));  // solid-layer's light, facing up
       color = vec4(mix(lit, u_sky, smoothstep(u_fog.x, u_fog.y, t)), 1.0);
       return;
     }
-    vec3 c = mix(u_sky, ZENITH, smoothstep(0.0, 0.7, dir.z));
-    color = vec4(c + vec3(1.0, 0.94, 0.78) * 0.16 * pow(toSun, 6.0), 1.0);
+    // The horizon glows toward the sun (broadly, along the horizon), up into the zenith's colour.
+    float along = length(dir.xy) > 0.0 && length(sun.xy) > 0.0 ? max(dot(normalize(dir.xy), normalize(sun.xy)), 0.0) : 0.0;
+    vec3 horizon = mix(u_sky, u_glow, pow(along, 2.0) * (1.0 - smoothstep(0.0, 0.35, dir.z)));
+    vec3 c = mix(horizon, u_zenith, smoothstep(0.0, mix(0.7, 0.55, u_golden), dir.z));
+    c += mix(vec3(1.0, 0.94, 0.78), u_sunColor, u_golden) * mix(0.16, 0.3, u_golden) * pow(toSun, mix(6.0, 12.0, u_golden));
+    color = vec4(c, 1.0);
     return;
   }
   // Where the ray is at the layer's height: eye.z + t dz + t² (1 - dz²) / 2R = base, the root ahead (the stable form).
@@ -76,9 +86,14 @@ void main() {
     // From below: grey where thick, a bright rim where thin toward the sun.
     c = mix(vec3(0.97, 0.97, 0.98), vec3(0.60, 0.63, 0.69), 0.85 * d);
     c += vec3(1.0, 0.96, 0.86) * 0.35 * pow(toSun, 10.0) * (1.0 - d);
+    // Golden hour: the low sun lights them from the side, pink, lavender where thick, amber toward the sun.
+    vec3 gold = mix(vec3(1.0, 0.80, 0.74), vec3(0.64, 0.54, 0.72), 0.75 * d);
+    gold += vec3(1.0, 0.64, 0.32) * 0.55 * pow(toSun, 3.0) * (1.0 - 0.5 * d);
+    c = mix(c, gold, u_golden);
   } else {
     // From above: sunlit tops.
     c = vec3(0.98) * (0.86 + 0.14 * max(sun.z, 0.0)) * (0.92 + 0.08 * d);
+    c *= mix(vec3(1.0), vec3(1.04, 0.84, 0.78), u_golden);
   }
   c = mix(c, u_sky, smoothstep(0.3, 1.0, t / ${MAX_CLOUD_M.toFixed(1)}));
   vec4 clip = u_view * vec4(p, 1.0);
@@ -110,6 +125,7 @@ export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [numb
   const uView = u("u_view"), uUnview = u("u_unview"), uEye = u("u_eye"), uSky = u("u_sky"), uSun = u("u_sun");
   const uOrigin = u("u_origin"), uAxes = u("u_axes"), uClouds = u("u_clouds");
   const uGround = u("u_ground"), uGrass = u("u_grass"), uFog = u("u_fog");
+  const uZenith = u("u_zenith"), uGlow = u("u_glow"), uGolden = u("u_golden");
   const unview = new Float32Array(16), axes = new Float32Array(9);
 
   const draw = (f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds, pass: boolean, ground = 0) => {
@@ -127,6 +143,10 @@ export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [numb
     gl.uniform1f(uGround, ground);
     gl.uniform3f(uGrass, grass[0], grass[1], grass[2]);
     gl.uniform2f(uFog, f.fog[0], f.fog[1]);
+    gl.uniform3fv(uZenith, f.light.zenith);
+    gl.uniform3fv(uGlow, f.light.glow);
+    gl.uniform1f(uGolden, f.light.golden);
+    setLightUniforms(gl, p, f.light);
     setCloudUniforms(gl, p, clouds);
     gl.bindVertexArray(null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

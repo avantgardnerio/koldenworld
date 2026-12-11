@@ -20,6 +20,7 @@ import { drawAncestry, HAIR, HAIR_COLORS, lookOf, SKIN_TONES, skinLab } from "@g
 import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PEOPLE_PALETTE, PEOPLE_SWATCH, PORT, SHOULDER, type PersonMesh } from "@game/world";
 import { compile, FRAGMENT } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
+import { setLightUniforms } from "./light.ts";
 
 /** Radians at full gait. */
 const LEG_SWING = 0.45, ARM_SWING = 0.35;
@@ -316,6 +317,7 @@ export function createPersonRenderer(gl: WebGL2RenderingContext, mesh: PersonMes
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
+      setLightUniforms(gl, p, f.light);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

@@ -11,6 +11,7 @@
 // ALWAYS) while still writing depth, so that buildings drawn afterwards are
 // depth-tested against the ground and against each other. Fog blends toward the sky color by distance.
 
+import type { Light } from "./light.ts";
 import type { Clouds } from "./weather.ts";
 
 export const MAX_MATERIALS = 16;
@@ -60,7 +61,8 @@ export interface FlatMesh {
 export interface Frame {
   view: Float32Array;  // view frame → clip
   eye: readonly [number, number, number];
-  sky: Float32Array;
+  sky: Float32Array;   // the horizon's colour (light.sky), which fog fades to
+  light: Light;        // the light's colours by the sun's height (light.ts)
   fog: readonly [number, number];
   clouds?: Clouds;     // the cloud layer, for the ground's shadows (weather.ts)
   paint?: boolean;     // the watercolour look (paint.ts): the ground paints its grass as a meadow
