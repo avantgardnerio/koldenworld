@@ -137,6 +137,7 @@ export function createPartsRenderer(gl: WebGL2RenderingContext, mesh: PersonMesh
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      f.shadows?.bind(p);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

@@ -9,12 +9,14 @@
 import type { ModelMesh } from "@game/world";
 import type { Frame } from "./flat-layer.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
+import { castLastFrame, depthProgram, keep, kept, SHADOW_GLSL } from "./shadow.ts";
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
 uniform mat4 u_model;
 uniform vec3 u_eye;
 uniform float u_bias;
+uniform bool u_shadowPass;  // into the sun's shadow map (u_view its light): not nudged toward the eye
 in vec3 a_pos;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -32,7 +34,7 @@ void main() {
   v_world = world.xyz;
   vec3 toEye = u_eye - world.xyz;
   float d = length(toEye);
-  world.xyz += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
+  if (!u_shadowPass) world.xyz += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
   gl_Position = u_view * world;
   v_normal = mat3(u_model) * (basis * a_normal);
   v_uv = a_uv;
@@ -47,6 +49,7 @@ uniform vec3 u_sky;
 uniform vec2 u_fog;
 uniform vec3 u_sun;
 ${LIGHT_GLSL}
+${SHADOW_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 in vec2 v_uv;
@@ -54,8 +57,11 @@ out vec4 color;
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
-  float direct = max(dot(n, u_sun), 0.0);
-  float light = 0.55 + 0.45 * direct + 0.08 * n.z;
+  // In a shadow (shadow.ts): no direct sun, and a little dimmer.
+  float facing = max(dot(n, u_sun), 0.0);
+  float sunlight = facing > 0.0 ? sunlit(v_world, n) : 1.0;
+  float direct = facing * sunlight;
+  float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.25 * (1.0 - sunlight));
   vec3 c = texture(u_tex, v_uv).rgb * light * tint(direct);
   float d = distance(v_world, u_eye);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
@@ -77,6 +83,7 @@ export interface CarModels {
   standIns: GpuMesh[];
   texture: WebGLTexture;
   program: WebGLProgram;
+  depth: WebGLProgram;  // the same placement, into the sun's shadow map (shadow.ts)
 }
 
 /** Uploads the models and their palette texture once. */
@@ -112,7 +119,8 @@ export function createCarModels(gl: WebGL2RenderingContext, models: ModelMesh[],
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return { meshes, standIns, texture, program: p };
+  const depth = depthProgram(gl, VERTEX, ["a_pos", "a_normal", "a_uv", "i_pos", "i_fwd"]);
+  return { meshes, standIns, texture, program: p, depth };
 }
 
 /** A model's far stand-in: a body (the bounding box's lower 55%) and a cabin above it (inset), in its main swatch. */
@@ -208,11 +216,33 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
     }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     gl.bindVertexArray(null);
-    return { vao, ibuf, mesh };
+    return { vao, ibuf, mesh, cast: kept() };
   };
   const near = models.meshes.map(bind), far = models.standIns.map(bind);
   // Each model's instances split by distance, reused every frame.
   let nearData = new Float32Array(0), farData = new Float32Array(0);
+
+  // Their shadows: last frame's instances, as drawn.
+  const d = models.depth;
+  const dView = gl.getUniformLocation(d, "u_view"), dModel = gl.getUniformLocation(d, "u_model");
+  const dPass = gl.getUniformLocation(d, "u_shadowPass"), sets = [...near, ...far];
+  castLastFrame(gl, (light, frame) => {
+    let used = false;
+    for (const { vao, ibuf, mesh, cast } of sets) {
+      if (cast.frame !== frame || cast.length === 0) continue;
+      if (!used) {
+        gl.useProgram(d);
+        gl.uniformMatrix4fv(dView, false, light);
+        gl.uniformMatrix4fv(dModel, false, IDENTITY);
+        gl.uniform1i(dPass, 1);
+        used = true;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+      gl.bufferData(gl.ARRAY_BUFFER, cast.data.subarray(0, cast.length), gl.DYNAMIC_DRAW);
+      gl.bindVertexArray(vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0, cast.length / 6);
+    }
+  });
 
   return {
     draw(f, sun, bias, cars) {
@@ -223,6 +253,7 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      f.shadows?.bind(p);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);
@@ -231,8 +262,9 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       gl.depthFunc(gl.LEQUAL);
       let tris = 0;
       const lod2 = lodDistance * lodDistance;
-      const drawSet = ({ vao, ibuf, mesh }: (typeof near)[number], data: Float32Array, n: number) => {
+      const drawSet = ({ vao, ibuf, mesh, cast }: (typeof near)[number], data: Float32Array, n: number) => {
         if (n === 0) return;
+        if (f.shadows) keep(cast, f.shadows.frame, data.subarray(0, 6 * n));
         gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
         gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, 6 * n), gl.DYNAMIC_DRAW);
         gl.bindVertexArray(vao);

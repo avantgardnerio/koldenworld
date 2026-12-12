@@ -41,12 +41,47 @@ float sunlit(vec3 world, vec3 n) {
   return mix(lit / 5.0, 1.0, fade);
 }`;
 
-/** Draws depth for the map: light (view frame → the map's clip space) and the cell's model. */
-export type DepthDraw = (light: Float32Array, model: Float32Array) => void;
+/**
+ * Things posed and drawn later in the frame than the map (cars, people) cast as they were drawn the frame before: each
+ * renderer keeps its draws' instances (keep) and registers a replay (castLastFrame), which draws those kept that frame.
+ */
+export type Replay = (light: Float32Array, frame: number) => void;
+const replays = new WeakMap<WebGL2RenderingContext, Replay[]>();
+
+export function castLastFrame(gl: WebGL2RenderingContext, replay: Replay): void {
+  let r = replays.get(gl);
+  if (!r) replays.set(gl, r = []);
+  r.push(replay);
+}
+
+/** One instanced draw's instances over a frame (its draws that frame, appended), for its shadows the frame after. */
+export interface Kept {
+  data: Float32Array;
+  length: number;  // floats
+  frame: number;
+}
+
+export function kept(): Kept {
+  return { data: new Float32Array(0), length: 0, frame: -1 };
+}
+
+/** Appends a draw's instances to k for `frame` (starting over on a new frame). */
+export function keep(k: Kept, frame: number, src: Float32Array): void {
+  if (k.frame !== frame) [k.frame, k.length] = [frame, 0];
+  if (k.data.length < k.length + src.length) {
+    const grown = new Float32Array(Math.max(2 * k.data.length, k.length + src.length));
+    grown.set(k.data.subarray(0, k.length));
+    k.data = grown;
+  }
+  k.data.set(src, k.length);
+  k.length += src.length;
+}
 
 export interface Shadows {
   /** Whether the map holds this frame's shadows. */
   on: boolean;
+  /** Counts maps drawn: what Kept instances belong to. */
+  frame: number;
   /** View frame → the map's clip space, this frame. */
   light: Float32Array;
   /** Its planes, for picking the casters to draw. */
@@ -56,7 +91,7 @@ export interface Shadows {
    * frame z), the camera's height and its forward. False (and `on` false) when there are no shadows to draw.
    */
   begin(sun: readonly number[], ground: number, eyeZ: number, forward: readonly number[]): boolean;
-  /** Ends it: the framebuffer and viewport back to what they were. */
+  /** Ends it, after the last frame's cars and people (castLastFrame): the framebuffer and viewport back as they were. */
   end(): void;
   /** Sets SHADOW_GLSL's uniforms on the program in use. */
   bind(p: WebGLProgram): void;
@@ -88,9 +123,11 @@ export function createShadows(gl: WebGL2RenderingContext): Shadows {
 
   const shadows: Shadows = {
     on: false,
+    frame: 0,
     light,
     planes: frustumPlanes(light),
     begin(sun, ground, eyeZ, forward) {
+      shadows.frame++;
       const len = Math.hypot(sun[0]!, sun[1]!, sun[2]!);
       shadows.on = len > 0 && eyeZ - ground < SHADOW_CEILING;
       if (!shadows.on) return false;
@@ -149,6 +186,8 @@ export function createShadows(gl: WebGL2RenderingContext): Shadows {
       return true;
     },
     end() {
+      for (const replay of replays.get(gl) ?? []) replay(light, shadows.frame - 1);
+      gl.bindVertexArray(null);
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
       gl.viewport(viewport[0]!, viewport[1]!, viewport[2]!, viewport[3]!);

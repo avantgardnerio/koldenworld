@@ -21,6 +21,7 @@ import { ARM_X, CLING, ELBOW, HIP, KNEE, PART, PATROL, PEOPLE_PALETTE, PEOPLE_SW
 import { compile, FRAGMENT } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 import { setLightUniforms } from "./light.ts";
+import { castLastFrame, depthProgram, keep, kept } from "./shadow.ts";
 
 /** Radians at full gait. */
 const LEG_SWING = 0.45, ARM_SWING = 0.35;
@@ -108,6 +109,7 @@ const VERTEX = `#version 300 es
 uniform mat4 u_view;
 uniform vec3 u_eye;
 uniform float u_bias;
+uniform bool u_shadowPass;  // into the sun's shadow map (u_view its light): not nudged toward the eye
 in vec3 a_pos;
 in vec3 a_normal;
 in vec2 a_uv;
@@ -250,7 +252,7 @@ void main() {
   v_world = world;
   vec3 toEye = u_eye - world;
   float d = length(toEye);
-  world += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
+  if (!u_shadowPass) world += toEye / d * min(d * 0.5, u_bias + 0.001 * d);
   gl_Position = u_view * vec4(world, 1.0);
   v_normal = basis * n;
   v_uv = lookUv(a_uv, i_look);
@@ -309,15 +311,32 @@ export function createPersonRenderer(gl: WebGL2RenderingContext, mesh: PersonMes
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
+  // Their shadows: last frame's people, as drawn.
+  const d = depthProgram(gl, VERTEX, ["a_pos", "a_normal", "a_uv", "a_part", "i_pos", "i_fwd", "i_walk", "i_look"]);
+  const dView = gl.getUniformLocation(d, "u_view"), dPass = gl.getUniformLocation(d, "u_shadowPass");
+  const cast = kept();
+  castLastFrame(gl, (light, frame) => {
+    if (cast.frame !== frame || cast.length === 0) return;
+    gl.useProgram(d);
+    gl.uniformMatrix4fv(dView, false, light);
+    gl.uniform1i(dPass, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, ibuf);
+    gl.bufferData(gl.ARRAY_BUFFER, cast.data.subarray(0, cast.length), gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, cast.length / PERSON_STRIDE);
+  });
+
   return {
     draw(f, sun, bias, people) {
       if (people.count === 0) return 0;
+      if (f.shadows) keep(cast, f.shadows.frame, people.data.subarray(0, PERSON_STRIDE * people.count));
       gl.useProgram(p);
       gl.uniformMatrix4fv(uView, false, f.view);
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform1f(uBias, bias);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      f.shadows?.bind(p);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);
