@@ -57,6 +57,7 @@ import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
 import { lightAt } from "./light.ts";
+import { createShadows } from "./shadow.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
@@ -1358,7 +1359,9 @@ async function start(): Promise<void> {
   status.carModels = CAR_MODEL_COUNT;
 
   const visible: CellGpu[] = [];  // reused every frame
+  const fine: CellGpu[] = [];     // the fine cells ready, this frame: what may cast the sun's shadows
   const light = lightAt(90);      // the light's colours, refreshed every frame
+  const shadows = createShadows(gl);
   /** Renders a frame; dt (s) advances the traffic. */
   const render = (dt = 0) => {
     const t0 = performance.now();
@@ -1402,6 +1405,7 @@ async function start(): Promise<void> {
       fog: fogRange(status.radius),
       clouds,
       paint: painted,
+      shadows,
     };
     // Each cell's frame → the view frame, computed in f64, then cast (decision 20).
     // Frustum culling: a cell's frame origin lands at the model matrix's translation.
@@ -1411,9 +1415,11 @@ async function start(): Promise<void> {
     const planes = frustumPlanes(f.view);
     refreshCells(planes, vf);
     visible.length = 0;
+    fine.length = 0;
     mapCells.length = 0;
     streamer.forEachReady((g) => {
       frameToFrame(g.frame, vf, g.model);
+      if (!g.coarse) fine.push(g);
       // Near enough, a fine cell's trees stand on its forest (and its ground there is grass); farther, canopy.
       if (g.trees) {
         const d = Math.hypot(g.model[12]!, g.model[13]!, g.model[14]!) - g.radius;
@@ -1429,6 +1435,19 @@ async function start(): Promise<void> {
     });
     status.cells.drawn = visible.length;
     dev.mark("streaming");
+    // The sun's shadows near the camera (shadow.ts): the fine cells' ground, buildings and trees in its map's reach,
+    // seen from the sun, in camera view or not (what's behind the camera casts shadows in front of it).
+    if (dev.on("shadows") && shadows.begin(sun, ground, local.pos[2], forward(local))) {
+      for (const g of fine) {
+        const m = g.model, cz = g.centerZ;
+        if (!sphereVisible(shadows.planes, m[12]! + m[8]! * cz, m[13]! + m[9]! * cz, m[14]! + m[10]! * cz, g.radius)) continue;
+        if (dev.on("ground")) g.ground.drawDepth(shadows.light, m);
+        if (dev.on("buildings")) g.buildings?.drawDepth(shadows.light, m);
+        if (dev.on("trees")) g.trees?.drawDepth(shadows.light, m);
+      }
+      shadows.end();
+    } else shadows.on = false;
+    dev.mark("shadows");
     const groundOn = dev.on("ground");
     // The ground first (airports are part of it), then buildings; everything depth-tested.
     // Finest first. A coarse or far tile leaves out its children that are loaded (its ground there is coarser, and

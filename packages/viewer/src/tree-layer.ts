@@ -6,6 +6,7 @@ import { broadleafFarMesh, broadleafMesh, coniferFarMesh, coniferMesh, TREE_STRI
 import { compile } from "./car-layer.ts";
 import type { Frame } from "./flat-layer.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
+import { depthProgram, SHADOW_GLSL } from "./shadow.ts";
 import { CONIFER, TREE_PALETTE, TRUNK } from "./style.ts";
 
 const VERTEX = `#version 300 es
@@ -45,6 +46,7 @@ uniform vec3 u_trunk;
 uniform vec3 u_needles;
 uniform vec3 u_leaves[${TREE_PALETTE.length / 3}];
 ${LIGHT_GLSL}
+${SHADOW_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 flat in float v_material;
@@ -54,29 +56,48 @@ out vec4 color;
 void main() {
   vec3 n = normalize(v_normal);
   if (!gl_FrontFacing) n = -n;
-  float direct = max(dot(n, u_sun), 0.0);
-  float light = 0.55 + 0.45 * direct + 0.08 * n.z;
+  // In another tree's (or a building's) shadow (shadow.ts): no direct sun, and a little dimmer.
+  float facing = max(dot(n, u_sun), 0.0);
+  float sunlight = facing > 0.0 ? sunlit(v_world, n) : 1.0;
+  float direct = facing * sunlight;
+  float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.25 * (1.0 - sunlight));
   vec3 c = v_material < 0.5 ? u_trunk : u_conifer ? u_needles : u_leaves[int(v_color)];
   c *= v_shade * light * tint(direct);
   float d = distance(v_world, u_eye);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
+// The same placement, for the sun's shadow map (shadow.ts): depth only.
+const DEPTH_VERTEX = `#version 300 es
+uniform mat4 u_light;
+uniform mat4 u_model;
+in vec3 a_pos;
+in vec4 i_foot;
+in vec3 i_form;
+void main() {
+  float c = cos(i_form.y), s = sin(i_form.y);
+  vec3 p = vec3(mat2(c, s, -s, c) * (a_pos.xy * i_form.x), a_pos.z * i_foot.w);
+  gl_Position = u_light * u_model * vec4(i_foot.xyz + p, 1.0);
+}`;
+
 export interface TreeLayer {
   count: number;  // trees
   /** far: as their far meshes. */
   draw(f: Frame, model: Float32Array, sun: readonly [number, number, number], far: boolean): number;  // triangles drawn
+  /** Into the sun's shadow map (shadow.ts), as their near meshes: light, the view frame → its clip space. */
+  drawDepth(light: Float32Array, model: Float32Array): void;
   dispose(): void;
 }
 
 interface Shared {
   program: WebGLProgram;
+  depth: { p: WebGLProgram; light: WebGLUniformLocation | null; model: WebGLUniformLocation | null };
   meshes: { buffers: WebGLBuffer[]; count: number }[];  // conifer, broadleaf; then their far meshes
 }
 const shared = new WeakMap<WebGL2RenderingContext, Shared>();
 
 export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeLayer {
-  const { program: p, meshes } = sharedOf(gl);
+  const { program: p, meshes, depth } = sharedOf(gl);
   const u = (name: string) => gl.getUniformLocation(p, name);
   const uView = u("u_view"), uModel = u("u_model"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog");
   const uSun = u("u_sun"), uConifer = u("u_conifer"), uTrunk = u("u_trunk"), uNeedles = u("u_needles"), uLeaves = u("u_leaves");
@@ -113,6 +134,7 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      f.shadows?.bind(p);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform3fv(uTrunk, TRUNK);
@@ -130,6 +152,18 @@ export function createTreeLayer(gl: WebGL2RenderingContext, trees: Trees): TreeL
       });
       gl.bindVertexArray(null);
       return tris;
+    },
+    drawDepth(light, model) {
+      gl.useProgram(depth.p);
+      gl.uniformMatrix4fv(depth.light, false, light);
+      gl.uniformMatrix4fv(depth.model, false, model);
+      for (const k of kinds) {
+        if (k.n === 0) continue;
+        const { vao, vertices } = k.vaos[0]!;
+        gl.bindVertexArray(vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, vertices, k.n);
+      }
+      gl.bindVertexArray(null);
     },
     dispose() {
       for (const k of kinds) {
@@ -159,7 +193,9 @@ function sharedOf(gl: WebGL2RenderingContext): Shared {
     }),
     count: m.positions.length / 3,
   });
-  s = { program, meshes: [coniferMesh(), broadleafMesh(), coniferFarMesh(), broadleafFarMesh()].map(upload) };
+  const dp = depthProgram(gl, DEPTH_VERTEX, ["a_pos", "", "", "i_foot", "i_form"]);
+  const depth = { p: dp, light: gl.getUniformLocation(dp, "u_light"), model: gl.getUniformLocation(dp, "u_model") };
+  s = { program, depth, meshes: [coniferMesh(), broadleafMesh(), coniferFarMesh(), broadleafFarMesh()].map(upload) };
   shared.set(gl, s);
   return s;
 }

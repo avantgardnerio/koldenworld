@@ -12,6 +12,7 @@ import { MAX_MATERIALS, type Frame } from "./flat-layer.ts";
 import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 import { FIELD_STYLES } from "./style.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
+import { depthProgram, SHADOW_GLSL } from "./shadow.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -247,6 +248,7 @@ uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a
 uniform float u_golden;   // how golden the hour is (light.ts): the lamps come on with it
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
+${SHADOW_GLSL}
 in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
@@ -293,6 +295,8 @@ const vec3 GLASS = vec3(0.13, 0.17, 0.22);
 // A lit window's lamplight, and the share of windows lit at golden hour (shops always are: they're open).
 const vec3 LAMP = vec3(1.0, 0.76, 0.44);
 const float LIT = 0.6;
+// How much dimmer a cast shadow is than the sky's light alone (beyond losing the sun's).
+const float SHADE = 0.25;
 // Autumn fields (it always is): ripe gold, straw stubble, ploughed earth, and a few still green.
 const vec3 RIPE = vec3(0.84, 0.7, 0.32), STUBBLE = vec3(0.79, 0.71, 0.5), PLOUGHED = vec3(0.47, 0.36, 0.25);
 const vec3 DRY = vec3(0.74, 0.66, 0.46), IRRIGATED = vec3(0.4, 0.58, 0.24);
@@ -432,8 +436,11 @@ vec3 natural(vec3 plains, float up, out float open, out float forest, out float 
 }
 void main() {
   vec3 n = normalize(v_normal);
-  float direct = max(dot(n, u_sun), 0.0);
-  float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.45 * v_occluded);
+  // In something's shadow (shadow.ts): no direct sun, and the sky's light a little dimmer there too.
+  float facing = max(dot(n, u_sun), 0.0);
+  float sunlight = facing > 0.0 ? sunlit(v_world, n) : 1.0;
+  float direct = facing * sunlight;
+  float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.45 * v_occluded) * (1.0 - SHADE * (1.0 - sunlight));
   float open = 1.0, forest = 0.0, crop = 0.0;
   vec3 surface = v_natural > 0.5 ? natural(v_color, normalize(v_cellNormal).z, open, forest, crop) : v_color;
   if (u_paint && (v_meadow > 0.5 || v_natural > 0.5)) {
@@ -499,8 +506,17 @@ export interface SolidLayer {
   trees: boolean;
   /** runs: only these (first index, index count) pairs, the first `runCount` of them; triangles drawn. */
   draw(f: Frame, model: Float32Array, sun: readonly [number, number, number], runs?: Uint32Array, runCount?: number): number;
+  /** Into the sun's shadow map (shadow.ts): light, the view frame → its clip space. */
+  drawDepth(light: Float32Array, model: Float32Array): void;
   dispose(): void;
 }
+
+const DEPTH_VERTEX = `#version 300 es
+uniform mat4 u_light;
+uniform mat4 u_model;
+in vec3 a_pos;
+void main() { gl_Position = u_light * u_model * vec4(a_pos, 1.0); }`;
+const depthPrograms = new WeakMap<WebGL2RenderingContext, { p: WebGLProgram; light: WebGLUniformLocation | null; model: WebGLUniformLocation | null }>();
 
 function compile(gl: WebGL2RenderingContext, type: GLenum, source: string): WebGLShader {
   const s = gl.createShader(type)!;
@@ -600,6 +616,7 @@ export function createSolidLayer(
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      f.shadows?.bind(p);
       gl.uniform1f(uGolden, f.light.golden);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
@@ -640,6 +657,20 @@ export function createSolidLayer(
       gl.bindVertexArray(null);
       gl.disable(gl.CULL_FACE);
       return drawn / 3;
+    },
+    drawDepth(light, model) {
+      if (count === 0) return;
+      let d = depthPrograms.get(gl);
+      if (!d) {
+        const dp = depthProgram(gl, DEPTH_VERTEX, ["a_pos"]);
+        depthPrograms.set(gl, d = { p: dp, light: gl.getUniformLocation(dp, "u_light"), model: gl.getUniformLocation(dp, "u_model") });
+      }
+      gl.useProgram(d.p);
+      gl.uniformMatrix4fv(d.light, false, light);
+      gl.uniformMatrix4fv(d.model, false, model);
+      gl.bindVertexArray(vao);
+      gl.drawElements(gl.TRIANGLES, count, indexType, 0);
+      gl.bindVertexArray(null);
     },
     dispose() {
       if (cover) gl.deleteTexture(coverTexture);
