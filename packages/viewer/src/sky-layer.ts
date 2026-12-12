@@ -17,6 +17,8 @@ import { CLOUD_GLSL, setCloudUniforms, type Clouds } from "./weather.ts";
 /** Clouds fade out from here to MAX_CLOUD_M, m along the ray. */
 const FADE_CLOUD_M = 60_000;
 const MAX_CLOUD_M = 140_000;
+/** The cumulus slab's depth over the cloud base, m, and the steps a ray takes through it. */
+const THICK = 2200, STEPS = 32;
 
 const VERTEX = `#version 300 es
 out vec2 v_ndc;
@@ -47,6 +49,48 @@ ${LIGHT_GLSL}
 in vec2 v_ndc;
 out vec4 color;
 const float R = 6371000.0;
+// The cumulus: a slab THICK m deep from the base, marched in STEPS (over MAX_SPAN m at most); light fades through
+// them by EXTINCTION per m at full density.
+const float THICK = ${THICK.toFixed(1)};
+const int STEPS = ${STEPS};
+const float MAX_SPAN = 30000.0;
+const float EXTINCTION = 0.012;
+const float FAR = 1e9;
+// Along the ray (from the eye, dz its up, qa the Earth's curve: (1 − dz²) / 2R), the first t ahead at height h, or FAR.
+float ahead(float h, float dz, float qa) {
+  float c = u_eye.z - h, disc = dz * dz - 4.0 * qa * c;
+  if (disc < 0.0) return FAR;
+  float s = sqrt(disc);
+  if (c < 0.0) return 2.0 * c / (-dz - s);
+  return dz < 0.0 ? 2.0 * c / (-dz + s) : FAR;
+}
+// From above, the second: where the ray climbs back out past h (the Earth curving away).
+float beyond(float h, float dz, float qa) {
+  float c = u_eye.z - h, disc = dz * dz - 4.0 * qa * c;
+  if (disc < 0.0 || c < 0.0 || dz >= 0.0) return FAR;
+  float far = -dz - sqrt(disc);
+  return far > 0.0 ? 2.0 * c / far : FAR;
+}
+// Cumulus density (0..1) at a point (ECEF) h of the way up the slab: the cloud field's noise (as cloudDensity's, so
+// their shadows on the ground fall under them), cut so about u_cloudCover of the sky has them; flat bases; tops domed,
+// as the cut tightens with height; how tall each grows from slow noise, some low, some towering.
+float cumulus(vec3 e, float h) {
+  if (h < 0.0 || h > 1.0) return 0.0;
+  vec3 q = (e - u_cloudOffset) / 1800.0;
+  float tall = 0.3 + 0.7 * smoothstep(0.3, 0.75, noise(q * 0.35 + 41.0));
+  float f = h / tall;
+  if (f > 1.0) return 0.0;
+  float edge = 0.66 - 0.3 * u_cloudCover + 0.22 * f * f;
+  // The first octave; the rest can add at most 0.375 (of 0.875): no cloud here if that can't reach the cut.
+  float n = 0.5 * noise(q);
+  if ((n + 0.375) / 0.875 < edge) return 0.0;
+  q = q * 2.03 + 17.0;
+  n += 0.25 * noise(q);
+  n += 0.125 * noise(q * 2.03 + 17.0);
+  // Below a little density, none: long rays would pile thin wisps up into haze over the whole sky.
+  float d = smoothstep(edge, edge + 0.12, n / 0.875) * smoothstep(0.0, 0.04, h);
+  return d < 0.08 ? 0.0 : d;
+}
 void main() {
   vec4 a = u_unview * vec4(v_ndc, -1.0, 1.0), b = u_unview * vec4(v_ndc, 1.0, 1.0);
   vec3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
@@ -69,37 +113,60 @@ void main() {
     color = vec4(c, 1.0);
     return;
   }
-  // Where the ray is at the layer's height: eye.z + t dz + t² (1 - dz²) / 2R = base, the root ahead (the stable form).
-  float dz = dir.z, qa = (1.0 - dz * dz) / (2.0 * R), qc = u_eye.z - u_cloudBase;
-  float disc = dz * dz - 4.0 * qa * qc;
-  if (disc < 0.0 || (qc > 0.0 && dz >= 0.0)) discard;
-  float s = sqrt(disc);
-  float t = qc < 0.0 ? 2.0 * qc / (-dz - s) : 2.0 * qc / (-dz + s);
-  if (t <= 0.0 || t > ${MAX_CLOUD_M.toFixed(1)}) discard;
-  vec3 p = u_eye + dir * t;
-  float d = cloudDensity(u_origin + u_axes * p, 4);
-  float fade = 1.0 - smoothstep(${FADE_CLOUD_M.toFixed(1)}, ${MAX_CLOUD_M.toFixed(1)}, t);
-  float alpha = 0.95 * smoothstep(0.0, 0.35, d) * fade;
-  if (alpha < 0.004) discard;
-  vec3 c;
-  if (qc < 0.0) {
-    // From below: grey where thick, a bright rim where thin toward the sun.
-    c = mix(vec3(0.97, 0.97, 0.98), vec3(0.60, 0.63, 0.69), 0.85 * d);
-    c += vec3(1.0, 0.96, 0.86) * 0.35 * pow(toSun, 10.0) * (1.0 - d);
-    // Golden hour: the low sun lights them from the side, pink, lavender where thick, amber toward the sun.
-    vec3 gold = mix(vec3(1.0, 0.80, 0.74), vec3(0.64, 0.54, 0.72), 0.75 * d);
-    gold += vec3(1.0, 0.64, 0.32) * 0.55 * pow(toSun, 3.0) * (1.0 - 0.5 * d);
-    c = mix(c, gold, u_golden);
+  // The slab from the base up THICK m: where the ray enters and leaves it (the Earth's curve counted), then marched.
+  float dz = dir.z, qa = (1.0 - dz * dz) / (2.0 * R);
+  float base = u_cloudBase, top = u_cloudBase + THICK;
+  float t0, t1;
+  if (u_eye.z < base) {
+    t0 = ahead(base, dz, qa);
+    t1 = ahead(top, dz, qa);
+  } else if (u_eye.z <= top) {
+    t0 = 0.0;
+    t1 = dz < 0.0 ? min(ahead(base, dz, qa), ahead(top, dz, qa)) : ahead(top, dz, qa);
   } else {
-    // From above: sunlit tops.
-    c = vec3(0.98) * (0.86 + 0.14 * max(sun.z, 0.0)) * (0.92 + 0.08 * d);
-    c *= mix(vec3(1.0), vec3(1.04, 0.84, 0.78), u_golden);
+    t0 = ahead(top, dz, qa);
+    t1 = min(ahead(base, dz, qa), beyond(top, dz, qa));
   }
-  c = mix(c, u_sky, smoothstep(0.3, 1.0, t / ${MAX_CLOUD_M.toFixed(1)}));
-  vec4 clip = u_view * vec4(p, 1.0);
+  if (t0 >= ${MAX_CLOUD_M.toFixed(1)} || t1 <= t0) discard;
+  t1 = min(t1, min(t0 + MAX_SPAN, ${MAX_CLOUD_M.toFixed(1)}));
+  float span = t1 - t0;
+  vec3 sum = vec3(0.0);
+  float through = 1.0, hit = -1.0;
+  // The sun's light on them (golden: pinker than the ground's amber), the sky's in their shade (never storm grey).
+  vec3 sunLight = mix(vec3(1.06, 1.03, 0.98), u_sunColor * vec3(1.0, 0.84, 0.86), u_golden);
+  vec3 shade = mix(vec3(0.70, 0.75, 0.84), vec3(0.66, 0.58, 0.78), u_golden);
+  float forward = 1.0 + 1.2 * pow(toSun, 8.0);  // brighter toward the sun: light through their thin edges
+  for (int i = 0; i < STEPS; i++) {
+    // Steps short near the eye, longer farther in (t from t0 by the square of how far along): no random jitter (it
+    // reads as grain, worse under the paint pass), and the near edges, where banding would show, finely stepped.
+    float x = (float(i) + 0.5) / float(STEPS);
+    float t = t0 + span * x * x, dt = span * 2.0 * x / float(STEPS);
+    vec3 p = u_eye + dir * t;
+    float h = (u_eye.z + t * dz + t * t * qa - base) / THICK;
+    vec3 e = u_origin + u_axes * p;
+    float d = cumulus(e, h);
+    if (d > 0.0) {
+      // Toward the sun, twice: how much of its light gets this far in.
+      float l1 = cumulus(e + u_sunEcef * 120.0, h + sun.z * 120.0 / THICK);
+      float l2 = cumulus(e + u_sunEcef * 420.0, h + sun.z * 420.0 / THICK);
+      float lit = exp(-EXTINCTION * (120.0 * l1 + 300.0 * l2));
+      vec3 c = mix(shade * (0.88 + 0.22 * h), sunLight * forward, lit);
+      float a = 1.0 - exp(-EXTINCTION * d * dt);
+      sum += through * a * c;
+      through *= 1.0 - a;
+      if (hit < 0.0 && through < 0.7) hit = t;
+      if (through < 0.03) break;
+    }
+  }
+  float alpha = 1.0 - through;
+  if (alpha < 0.004 || hit < 0.0) discard;
+  vec3 c = sum / alpha;
+  float fade = 1.0 - smoothstep(${FADE_CLOUD_M.toFixed(1)}, ${MAX_CLOUD_M.toFixed(1)}, hit);
+  c = mix(c, u_sky, smoothstep(0.3, 1.0, hit / ${MAX_CLOUD_M.toFixed(1)}));
+  vec4 clip = u_view * vec4(u_eye + dir * hit, 1.0);
   if (clip.w <= 0.0) discard;
   gl_FragDepth = clamp(0.5 * clip.z / clip.w + 0.5, 0.0, 1.0);
-  color = vec4(c, alpha);
+  color = vec4(c, alpha * fade);
 }`;
 
 export interface SkyLayer {

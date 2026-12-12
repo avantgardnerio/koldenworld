@@ -13,8 +13,8 @@ const REFRESH_MS = 15 * 60_000;
 const MOVE_DEG = 0.5;
 const MIN_COVER = 0.08;
 const MAX_COVER = 0.6;
-/** The cloud base, m above the ground: no fog on the ground, no clouds out of sight. */
-const BASE_AGL: [number, number] = [600, 3000];
+/** The cloud base, m above the ground: in the sky, over the hills (not a fog bank down the valley), not out of sight. */
+const BASE_AGL: [number, number] = [1200, 3000];
 /** The noise texture's side, texels: its pattern repeats every NOISE_SIZE features (64: 115 km for the clouds). */
 const NOISE_SIZE = 64;
 /** The texture unit it stays bound to (the other layers use unit 0). */
@@ -44,6 +44,13 @@ export class Weather {
   private last?: number;      // when the drift last advanced, ms
   readonly clouds: Clouds = { cover: FAIR.cover, base: 0, offset: new Float32Array(3), sun: new Float32Array(3) };
 
+  private readonly fixedCover?: number;
+
+  /** cover: the cloud cover to keep, whatever the weather says (the base and wind still real). */
+  constructor(cover?: number) {
+    this.fixedCover = cover;
+  }
+
   /** Advances the drift (by the clock: idle frames come with no time step) and fills `clouds` for a camera over
    * (lat, lon) with view frame `vf`; asks for fresh weather when due. `ground`: the ground's height there, until an
    * answer gives one. */
@@ -58,7 +65,7 @@ export class Weather {
     const [we, wn] = this.wind;
     for (let i = 0; i < 3; i++) this.drift[i]! += (vf.east[i]! * we + vf.north[i]! * wn) * dt;
     const c = this.clouds;
-    c.cover = this.cover;
+    c.cover = this.fixedCover ?? this.cover;
     c.base = (this.ground || ground) + this.baseAgl;
     c.offset.set(this.drift);
     for (let i = 0; i < 3; i++) c.sun[i] = vf.east[i]! * sun[0] + vf.north[i]! * sun[1] + vf.up[i]! * sun[2];

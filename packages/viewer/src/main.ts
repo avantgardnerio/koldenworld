@@ -266,6 +266,8 @@ const clockStart = params.has("time") ? Date.parse(params.get("time")!) : promoS
 const timescale = Number(params.get("timescale") ?? 1) || 1;
 const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart + (performance.now() - clockOrigin) * timescale);
+/** ?clouds=<0..1>: the cloud cover, whatever the weather (to look at the clouds). */
+const cloudCover = params.has("clouds") ? Number(params.get("clouds")) : undefined;
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
 const showPeople = params.get("people") !== "0";
 const armed = params.get("armed") === "1";
@@ -1289,7 +1291,7 @@ async function start(): Promise<void> {
   const sunLayer = createSunLayer(gl);
   const skyLayer = createSkyLayer(gl, [GROUND[3 * 3]!, GROUND[3 * 3 + 1]!, GROUND[3 * 3 + 2]!]);  // grass: KINDS' 4th
   // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
-  const weather = fixedSun ? undefined : new Weather();
+  const weather = fixedSun ? undefined : new Weather(cloudCover);
   air.onUpdate = () => wake();
 
   // --- which cells: every frame, from what's in view ---
