@@ -82,7 +82,7 @@ import { forgetPlace, lastPlace, pickPlace, rememberPlace } from "./place-picker
 import { attachPlaceSearch } from "./place-search.ts";
 import { businessSignBoxes, carriedSignBoxes, carriedSignPoints, createSignLayer, droppedSignBoxes, streetSignBoxes, swingCarried, type SignLayer, type TextBox } from "./sign-layer.ts";
 import { createSolidLayer, type SolidLayer } from "./solid-layer.ts";
-import { createTreeLayer, type TreeLayer } from "./tree-layer.ts";
+import { createTreeLayer, LEAF_DISTANCE, type TreeLayer } from "./tree-layer.ts";
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
 import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } from "./traffic-view.ts";
@@ -1492,6 +1492,16 @@ async function start(): Promise<void> {
     dev.mark("buildings");
     if (dev.on("trees")) for (const g of visible) if (g.trees && g.ground.trees) drawn.trees += g.trees.draw(f, g.model, sun, g.farTrees ?? false);
     dev.mark("trees");
+    // Autumn leaves falling from the trees near the camera (time kept short: a float's precision).
+    if (dev.on("leaves")) {
+      const time = (performance.now() / 1000) % 3600;
+      for (const g of visible) {
+        const m = g.model, cz = g.centerZ;
+        const d = Math.hypot(m[12]! + m[8]! * cz, m[13]! + m[9]! * cz, m[14]! + m[10]! * cz - local.pos[2]!) - g.radius;
+        if (g.trees && d < LEAF_DISTANCE) g.trees.drawLeaves(f, m, sun, time);
+      }
+    }
+    dev.mark("leaves");
     // Coarse tiles' massing, less the shapes in fine cells that have their own buildings.
     for (const g of dev.on("massing") ? visible : []) {
       const { massing, children, massingRanges, runs } = g;

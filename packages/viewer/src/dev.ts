@@ -12,7 +12,7 @@
 
 /** The parts, in frame order, as the frame marks them. */
 export const PARTS = [
-  "player", "sky", "streaming", "shadows", "ground", "buildings", "trees", "massing", "signs", "shops", "traffic sim", "traffic poses", "police",
+  "player", "sky", "streaming", "shadows", "ground", "buildings", "trees", "leaves", "massing", "signs", "shops", "traffic sim", "traffic poses", "police",
   "cars draw", "player draw", "people sim", "people draw", "vagrants", "aircraft", "clouds", "contrails", "effects",
   "graph", "god rays", "paint", "instruments", "phone & route", "sound",
 ] as const;
