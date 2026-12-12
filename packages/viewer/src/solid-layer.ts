@@ -244,6 +244,7 @@ uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
 uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
 uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a meadow
+uniform float u_golden;   // how golden the hour is (light.ts): the lamps come on with it
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
 in vec3 v_world;
@@ -289,6 +290,9 @@ float turned() {
 }
 ${MEADOW_GLSL}
 const vec3 GLASS = vec3(0.13, 0.17, 0.22);
+// A lit window's lamplight, and the share of windows lit at golden hour (shops always are: they're open).
+const vec3 LAMP = vec3(1.0, 0.76, 0.44);
+const float LIT = 0.6;
 // Autumn fields (it always is): ripe gold, straw stubble, ploughed earth, and a few still green.
 const vec3 RIPE = vec3(0.84, 0.7, 0.32), STUBBLE = vec3(0.79, 0.71, 0.5), PLOUGHED = vec3(0.47, 0.36, 0.25);
 const vec3 DRY = vec3(0.74, 0.66, 0.46), IRRIGATED = vec3(0.4, 0.58, 0.24);
@@ -356,8 +360,9 @@ const vec3 TIMBER = vec3(0.2, 0.15, 0.11), PAPER = vec3(0.9, 0.87, 0.78), CEDAR 
 // bay's edge, a sill beam at each floor line, a head beam over the openings and one under the eaves; between the posts
 // sliding panels nearly bay to bay, shōji (paper in a thin grid) or, in about a quarter of the bays, wooden lattice
 // (koshi: slats). u, v: m along and up the wall; cell.x: from the bay's middle; top: the wall's height; far: how much
-// to draw averages instead of lines (fw: m per pixel).
-vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float top, float inside, float far, vec2 fw) {
+// to draw averages instead of lines (fw: m per pixel). glow: how much of the pixel lamplight shows through (paper, or
+// the gaps between slats a little).
+vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float top, float inside, float far, vec2 fw, out float glow) {
   float y = mod(v, fh), level = floor(v / fh);
   float edge = 0.5 * bay;
   float post = smoothstep(edge - 0.16 - fw.x, edge - 0.16 + fw.x, abs(cx));
@@ -373,13 +378,18 @@ vec3 timber(vec3 wall, float u, float v, float cx, float fh, float bay, float to
   if (h < 0.25) {
     // Koshi: cedar slats 5 cm wide every 9 cm, over a dark inside.
     float slat = 1.0 - smoothstep(0.55 - fw.x / 0.09, 0.55 + fw.x / 0.09, abs(fract(cx / 0.09) - 0.5) * 2.0);
-    fill = mix(TIMBER * 0.55, CEDAR, mix(slat, 0.55, smoothstep(0.02, 0.05, fw.x)));
+    float s = mix(slat, 0.55, smoothstep(0.02, 0.05, fw.x));
+    fill = mix(TIMBER * 0.55, CEDAR, s);
+    glow = 0.35 * (1.0 - s);
   } else {
     // Shōji: paper in a grid of thin bars, 30 cm across, 40 cm up.
     vec2 g = abs(fract(vec2(cx / 0.3, (y - sill) / 0.4)) - 0.5) * vec2(0.3, 0.4);
     float bar = max(1.0 - smoothstep(0.012, 0.012 + fw.x, g.x), 1.0 - smoothstep(0.012, 0.012 + fw.y, g.y));
-    fill = mix(PAPER, TIMBER, mix(bar, 0.12, smoothstep(0.01, 0.03, max(fw.x, fw.y))));
+    float b = mix(bar, 0.12, smoothstep(0.01, 0.03, max(fw.x, fw.y)));
+    fill = mix(PAPER, TIMBER, b);
+    glow = 0.8 * (1.0 - b);
   }
+  glow *= inside * mix(panel, 0.5, far);
   return mix(c, fill, inside * mix(panel, 0.5, far));
 }
 // Natural ground by height and slope (decision 26, back from the Rust land cover's flat triangles): the plains keep
@@ -443,6 +453,7 @@ void main() {
   }
   vec2 fw = max(fwidth(v_facade.xy), vec2(1e-4));  // m per pixel along and up the wall (outside the branch)
   float fh = v_floor, bay = v_window.x;
+  float lamp = 0.0;  // how much of the pixel is a lit window
   if (fh > 0.0 && bay > 0.0) {
     float ww = v_window.y, sill = v_window.z, wh = min(v_window.w, fh - sill - 0.3);
     float u = v_facade.x, v = v_facade.y, span = v_facade.z, top = v_facade.w, start = v_start;
@@ -463,11 +474,24 @@ void main() {
     float glass = clamp((0.5 * ww - abs(cell.x)) / fw.x + 0.5, 0.0, 1.0) * clamp(min(cell.y, wh - cell.y) / fw.y + 0.5, 0.0, 1.0);
     float far = smoothstep(0.25, 0.6, max(fw.x / bay, fw.y / fh));
     glass = inside * mix(glass, (ww / bay) * (wh / fh), far);
-    if (v_timber > 0.5) surface = timber(surface, u, v, cell.x, fh, bay, top, inside, far, fw);
-    else surface = mix(surface, GLASS, 0.85 * glass);
+    // Which windows are lit: an integer hash of the bay, the floor and the wall (its span, rounded: interpolated, it
+    // wobbles per pixel), so it holds still; far off, the share.
+    ivec3 key = ivec3(floor(u / bay), floor(v / fh), round(span * 4.0)) & 0xffff;
+    float h = float(pcg3d(uvec3(key) + uvec3(31u, 17u, 7u)).x) / 4294967295.0;
+    float lit = v_shop > 0.5 && v < street ? 1.0 : mix(step(h, LIT), LIT, far);
+    if (v_timber > 0.5) {
+      float glow;
+      surface = timber(surface, u, v, cell.x, fh, bay, top, inside, far, fw, glow);
+      lamp = glow * lit;
+    } else {
+      surface = mix(surface, GLASS, 0.85 * glass);
+      lamp = glass * lit;
+    }
   }
   float d = distance(v_world, u_eye);
-  color = vec4(mix(surface * light * tint(direct), u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
+  // Lamplight is its own light: over the lit surface, not lit by the sun.
+  vec3 shaded = mix(surface * light * tint(direct), LAMP, 0.9 * clamp(lamp * u_golden, 0.0, 1.0));
+  color = vec4(mix(shaded, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
 export interface SolidLayer {
@@ -519,7 +543,7 @@ export function createSolidLayer(
   if ((paints?.length ?? 0) > 3 * MAX_PAINTS) throw new Error("too many paints");
   const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_PAINTS);
   const uView = u("u_view"), uModel = u("u_model"), uColors = u("u_colors"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog"), uSun = u("u_sun");
-  const uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
+  const uGolden = u("u_golden"), uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
   const uFields = u("u_fields"), uTrees = u("u_trees"), uHasCover = u("u_hasCover"), uLandCover = u("u_landCover"), uCoverGrid = u("u_coverGrid");
@@ -576,6 +600,7 @@ export function createSolidLayer(
       gl.uniform3f(uEye, f.eye[0], f.eye[1], f.eye[2]);
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
+      gl.uniform1f(uGolden, f.light.golden);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform1i(uTerrain, terrain ? 1 : 0);
