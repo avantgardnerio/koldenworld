@@ -56,7 +56,7 @@ import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
-import { lightAt } from "./light.ts";
+import { lightAt, type Light } from "./light.ts";
 import { createShadows } from "./shadow.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
@@ -125,7 +125,7 @@ declare global {
 /** Nothing loads beyond this, m: the far tier out to well past the Front Range seen from Denver. */
 const MAX_RADIUS = 150_000;
 /** The watercolour look is on unless ?paint=0. ?paint=lines, ?paint=pool or ?paint=raw (the frame unpainted, its meadow still on): one part of the watercolour look on its own (paint.ts), to see what draws what. */
-const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2, raw: 3 };
+const PAINT_SHOW: Record<string, number> = { lines: 1, pool: 2, raw: 3, rays: 4 };
 /** The coarse tier's S2 level (as cellgen's COARSE_LEVEL): ground and massing, drawn where fine cells aren't. */
 const COARSE_LEVEL = 10;
 /** Coarse tiles load within this distance (m) of the camera; the far tier beyond. */
@@ -1360,6 +1360,23 @@ async function start(): Promise<void> {
     createCarModels(gl, carMeshes(SEDAN, PICKUP_TRUCK), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1)), CAR_LOD_DISTANCE);
   status.carModels = CAR_MODEL_COUNT;
 
+  // God rays (paint.ts): the sun's place on the screen, and their colour, strong at golden hour, faint by day, fading
+  // as the sun goes off the screen; none with it behind the camera.
+  const raysSun: [number, number] = [0, 0], raysColor: [number, number, number] = [0, 0, 0];
+  const rays = { sun: raysSun, color: raysColor };
+  const godRays = (view: Float32Array, sun: readonly number[], l: Light) => {
+    const [x, y, z] = sun as [number, number, number];
+    const cx = view[0]! * x + view[4]! * y + view[8]! * z, cy = view[1]! * x + view[5]! * y + view[9]! * z;
+    const cw = view[3]! * x + view[7]! * y + view[11]! * z;
+    raysColor.fill(0);
+    if (!dev.on("god rays") || cw <= 0) return rays;
+    const [nx, ny] = [cx / cw, cy / cw];
+    const off = Math.max(Math.abs(nx), Math.abs(ny));
+    const strength = (0.2 + 0.6 * l.golden) * (1 - Math.min(1, Math.max(0, (off - 0.8) / 0.8)));
+    [raysSun[0], raysSun[1]] = [0.5 * nx + 0.5, 0.5 * ny + 0.5];
+    for (let i = 0; i < 3; i++) raysColor[i] = Math.min(1.2, l.sun[i]!) * strength;
+    return rays;
+  };
   const visible: CellGpu[] = [];  // reused every frame
   const fine: CellGpu[] = [];     // the fine cells ready, this frame: what may cast the sun's shadows
   const light = lightAt(90);      // the light's colours, refreshed every frame
@@ -1799,7 +1816,7 @@ async function start(): Promise<void> {
       }
     }
     dev.mark("graph");
-    if (painted) paint.end(near, PAINT_SHOW[params.get("paint") ?? ""] ?? 0);
+    if (painted) paint.end(near, PAINT_SHOW[params.get("paint") ?? ""] ?? 0, godRays(f.view, sun, light));
     dev.mark("paint");
     status.frames++;
     cpuMs = performance.now() - t0;

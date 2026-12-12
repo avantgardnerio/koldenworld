@@ -26,7 +26,10 @@ uniform highp sampler2D u_depth;  // samplers default to lowp: depth would come 
 uniform vec2 u_px;     // one pixel, in uv
 uniform float u_dpr;   // pixels per CSS pixel: brush and paper keep their size on any screen
 uniform vec2 u_clip;   // near, far (m)
-uniform int u_show;    // 0: the painting; 1: only the lines; 2: only the pooling (white: none); 3: the frame as drawn
+uniform int u_show;    // 0: the painting; 1: only the lines; 2: only the pooling (white: none); 3: the frame as drawn;
+                       // 4: only the god rays
+uniform sampler2D u_rays;    // the god rays (RAYS), a quarter the size
+uniform vec3 u_raysColor;    // their colour and strength
 in vec2 v_uv;
 out vec4 color;
 
@@ -112,17 +115,59 @@ void main() {
   painted *= 1.0 - 0.14 * dense * (0.5 - grain);
   painted *= 0.97 + 0.06 * fbm(paper / 180.0);
   painted = mix(painted, vec3(0.97, 0.95, 0.89), 0.06);  // the paper's warmth through thin paint
+  // God rays (RAYS), screened over the painting in the sun's light.
+  painted = 1.0 - (1.0 - painted) * (1.0 - clamp(texture(u_rays, v_uv).r * u_raysColor, 0.0, 1.0));
   color = vec4(painted, 1.0);
   if (u_show == 1) color = vec4(vec3(1.0 - line), 1.0);
   if (u_show == 2) color = vec4(vec3(1.0 - pool / 0.3), 1.0);
   if (u_show == 3) color = texture(u_color, v_uv);
+  if (u_show == 4) color = vec4(texture(u_rays, v_uv).rrr, 1.0);
 }`;
+
+// God rays: open sky bright enough (the glow around the sun), blurred out from the sun along the screen, so whatever
+// stands in front of it (ridges, trees, clouds) leaves shafts of shadow through the light, and gaps let shafts through. A quarter the frame's size; the painting adds them in the sun's colour.
+const RAYS = `#version 300 es
+precision highp float;
+uniform sampler2D u_color;
+uniform highp sampler2D u_depth;
+uniform vec2 u_sun;  // the sun on the screen, uv (may be off it)
+in vec2 v_uv;
+out vec4 color;
+const int SAMPLES = 48;
+// Open sky, bright enough: not the scene in front of it, and only as much as the clouds over it let through (the
+// cloud pass leaves that in alpha, sky-layer.ts).
+float source(vec2 uv) {
+  if (texture(u_depth, uv).r < 1.0) return 0.0;
+  vec4 c = texture(u_color, uv);
+  // The sun's disc (amber, darker than the glow around it) shines most of all.
+  float disc = 1.0 - smoothstep(0.015, 0.03, distance(uv, u_sun));
+  return c.a * max(disc, smoothstep(0.55, 0.9, dot(c.rgb, vec3(0.299, 0.587, 0.114))));
+}
+void main() {
+  vec2 to = u_sun - v_uv;
+  float sum = 0.0, weight = 1.0, total = 0.0;
+  for (int i = 0; i < SAMPLES; i++) {
+    vec2 uv = v_uv + to * (float(i) / float(SAMPLES));
+    if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) sum += source(uv) * weight;
+    total += weight;
+    weight *= 0.97;
+  }
+  // Strongest near the sun.
+  float near = 1.0 - 0.6 * smoothstep(0.0, 0.9, length(to));
+  color = vec4(vec3(sum / total * near), 1.0);
+}`;
+
+/** The god rays for a frame: where the sun is on the screen (uv), and their colour times strength (0: none). */
+export interface Rays {
+  sun: readonly [number, number];
+  color: readonly [number, number, number];
+}
 
 export interface Paint {
   /** Directs the frame's drawing off screen, at this size (px). */
   begin(width: number, height: number): void;
-  /** Paints the frame onto the screen; near: this frame's near plane (m). */
-  end(near: number, show?: number): void;
+  /** Paints the frame onto the screen; near: this frame's near plane (m); rays: the god rays, if any. */
+  end(near: number, show?: number, rays?: Rays): void;
 }
 
 export function createPaint(gl: WebGL2RenderingContext): Paint {
@@ -134,6 +179,15 @@ export function createPaint(gl: WebGL2RenderingContext): Paint {
   const uColor = gl.getUniformLocation(p, "u_color"), uDepth = gl.getUniformLocation(p, "u_depth");
   const uPx = gl.getUniformLocation(p, "u_px"), uDpr = gl.getUniformLocation(p, "u_dpr");
   const uClip = gl.getUniformLocation(p, "u_clip"), uShow = gl.getUniformLocation(p, "u_show");
+  const uRays = gl.getUniformLocation(p, "u_rays"), uRaysColor = gl.getUniformLocation(p, "u_raysColor");
+  const r = gl.createProgram();
+  gl.attachShader(r, compile(gl, gl.VERTEX_SHADER, VERTEX));
+  gl.attachShader(r, compile(gl, gl.FRAGMENT_SHADER, RAYS));
+  gl.linkProgram(r);
+  if (!gl.getProgramParameter(r, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(r)}`);
+  const rColor = gl.getUniformLocation(r, "u_color"), rDepth = gl.getUniformLocation(r, "u_depth"), rSun = gl.getUniformLocation(r, "u_sun");
+  const raysFb = gl.createFramebuffer(), raysTex = gl.createTexture();
+  let rw = 1, rh = 1;
   const vao = gl.createVertexArray();  // no attributes: the triangle comes from the vertex ids
   const samples = Math.min(SAMPLES, gl.getParameter(gl.MAX_SAMPLES) as number);
   // Drawn into (multisampled renderbuffers), then resolved into textures to paint from.
@@ -162,6 +216,13 @@ export function createPaint(gl: WebGL2RenderingContext): Paint {
     gl.bindFramebuffer(gl.FRAMEBUFFER, resolved);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, depthTex, 0);
+    [rw, rh] = [Math.max(1, w >> 2), Math.max(1, h >> 2)];
+    gl.bindTexture(gl.TEXTURE_2D, raysTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, rw, rh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    clampTo(gl, gl.LINEAR);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, raysFb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, raysTex, 0);
   };
 
   return {
@@ -169,19 +230,34 @@ export function createPaint(gl: WebGL2RenderingContext): Paint {
       if (width !== w || height !== h) resize(width, height);
       gl.bindFramebuffer(gl.FRAMEBUFFER, drawn);
     },
-    end(near, show = 0) {
+    end(near, show = 0, rays) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, drawn);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, resolved);
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT, gl.NEAREST);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.disable(gl.DEPTH_TEST);
-      gl.useProgram(p);
       gl.bindVertexArray(vao);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, colorTex);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, depthTex);
+      const raying = !!rays && rays.color.some((c) => c > 0);
+      if (raying) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, raysFb);
+        gl.viewport(0, 0, rw, rh);
+        gl.useProgram(r);
+        gl.uniform1i(rColor, 0);
+        gl.uniform1i(rDepth, 1);
+        gl.uniform2f(rSun, rays.sun[0], rays.sun[1]);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.viewport(0, 0, w, h);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, raysTex);
+      gl.useProgram(p);
+      gl.uniform1i(uRays, 2);
+      gl.uniform3fv(uRaysColor, raying ? rays.color : [0, 0, 0]);
       gl.uniform1i(uColor, 0);
       gl.uniform1i(uDepth, 1);
       gl.uniform2f(uPx, 1 / w, 1 / h);
@@ -189,6 +265,8 @@ export function createPaint(gl: WebGL2RenderingContext): Paint {
       gl.uniform2f(uClip, near, FAR);
       gl.uniform1i(uShow, show);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, null);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, null);

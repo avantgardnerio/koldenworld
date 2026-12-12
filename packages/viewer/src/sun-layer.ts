@@ -63,7 +63,8 @@ export function createSunLayer(gl: WebGL2RenderingContext): SunLayer {
       gl.uniform3f(uDir, dir[0] / n, dir[1] / n, dir[2] / n);
       gl.uniform1f(uSize, Math.min(maxPoint, ((SUN_DIAMETER_DEG * Math.PI) / 180 / FOV_Y) * heightPx));
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // Alpha kept: it's the open sky the god rays shine from (sky-layer.ts, paint.ts).
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
       gl.depthMask(false);
       gl.depthFunc(gl.LEQUAL);
       gl.drawArrays(gl.POINTS, 0, 1);

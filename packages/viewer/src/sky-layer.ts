@@ -17,8 +17,8 @@ import { CLOUD_GLSL, setCloudUniforms, type Clouds } from "./weather.ts";
 /** Clouds fade out from here to MAX_CLOUD_M, m along the ray. */
 const FADE_CLOUD_M = 60_000;
 const MAX_CLOUD_M = 140_000;
-/** The cumulus slab's depth over the cloud base, m, and the steps a ray takes through it. */
-const THICK = 2200, STEPS = 32;
+/** The cumulus slab's depth over the cloud base, m, and the most steps a ray takes through it. */
+const THICK = 2200, STEPS = 96;
 
 const VERTEX = `#version 300 es
 out vec2 v_ndc;
@@ -49,11 +49,12 @@ ${LIGHT_GLSL}
 in vec2 v_ndc;
 out vec4 color;
 const float R = 6371000.0;
-// The cumulus: a slab THICK m deep from the base, marched in STEPS (over MAX_SPAN m at most); light fades through
+// The cumulus: a slab THICK m deep from the base, marched in at most STEPS (over MAX_SPAN m at most); light fades through
 // them by EXTINCTION per m at full density.
 const float THICK = ${THICK.toFixed(1)};
 const int STEPS = ${STEPS};
-const float MAX_SPAN = 30000.0;
+const float STRIDE = 0.035, MIN_STEP = 60.0;
+const float MAX_SPAN = 25000.0;
 const float EXTINCTION = 0.012;
 const float FAR = 1e9;
 // Along the ray (from the eye, dz its up, qa the Earth's curve: (1 − dz²) / 2R), the first t ahead at height h, or FAR.
@@ -73,23 +74,27 @@ float beyond(float h, float dz, float qa) {
 }
 // Cumulus density (0..1) at a point (ECEF) h of the way up the slab: the cloud field's noise (as cloudDensity's, so
 // their shadows on the ground fall under them), cut so about u_cloudCover of the sky has them; flat bases; tops domed,
-// as the cut tightens with height; how tall each grows from slow noise, some low, some towering.
-float cumulus(vec3 e, float h) {
+// as the cut tightens with height; how tall each grows from slow noise, some low, some towering. pace: the march's step
+// there (m): octaves finer than it would alias into stripes, so they fade to their average as it grows.
+float cumulus(vec3 e, float h, float pace) {
   if (h < 0.0 || h > 1.0) return 0.0;
   vec3 q = (e - u_cloudOffset) / 1800.0;
+  // The first octave; the rest can add at most 0.375 (of 0.875): no cloud here if that can't reach the cut (at its
+  // lowest, at the base), so clear air costs one fetch.
+  float n = 0.5 * noise(q), edge = 0.66 - 0.3 * u_cloudCover;
+  if ((n + 0.375) / 0.875 < edge) return 0.0;
   float tall = 0.3 + 0.7 * smoothstep(0.3, 0.75, noise(q * 0.35 + 41.0));
   float f = h / tall;
   if (f > 1.0) return 0.0;
-  float edge = 0.66 - 0.3 * u_cloudCover + 0.22 * f * f;
-  // The first octave; the rest can add at most 0.375 (of 0.875): no cloud here if that can't reach the cut.
-  float n = 0.5 * noise(q);
+  edge += 0.22 * f * f;
   if ((n + 0.375) / 0.875 < edge) return 0.0;
   q = q * 2.03 + 17.0;
-  n += 0.25 * noise(q);
-  n += 0.125 * noise(q * 2.03 + 17.0);
-  // Below a little density, none: long rays would pile thin wisps up into haze over the whole sky.
-  float d = smoothstep(edge, edge + 0.12, n / 0.875) * smoothstep(0.0, 0.04, h);
-  return d < 0.08 ? 0.0 : d;
+  float w2 = 1.0 - smoothstep(300.0, 600.0, pace), w3 = 1.0 - smoothstep(150.0, 300.0, pace);
+  n += 0.25 * (w2 > 0.0 ? mix(0.5, noise(q), w2) : 0.5);
+  n += 0.125 * (w3 > 0.0 ? mix(0.5, noise(q * 2.03 + 17.0), w3) : 0.5);
+  // Thin wisps taken away (long rays would pile them up into haze over the whole sky), softly, not cut.
+  float d = smoothstep(edge, edge + 0.12, n / 0.875) * smoothstep(0.0, 0.08, h);
+  return max(0.0, (d - 0.08) / 0.92);
 }
 void main() {
   vec4 a = u_unview * vec4(v_ndc, -1.0, 1.0), b = u_unview * vec4(v_ndc, 1.0, 1.0);
@@ -129,7 +134,7 @@ void main() {
   }
   if (t0 >= ${MAX_CLOUD_M.toFixed(1)} || t1 <= t0) discard;
   t1 = min(t1, min(t0 + MAX_SPAN, ${MAX_CLOUD_M.toFixed(1)}));
-  float span = t1 - t0;
+  float t = t0;
   vec3 sum = vec3(0.0);
   float through = 1.0, hit = -1.0;
   // The sun's light on them (golden: pinker than the ground's amber), the sky's in their shade (never storm grey).
@@ -137,18 +142,19 @@ void main() {
   vec3 shade = mix(vec3(0.70, 0.75, 0.84), vec3(0.66, 0.58, 0.78), u_golden);
   float forward = 1.0 + 1.2 * pow(toSun, 8.0);  // brighter toward the sun: light through their thin edges
   for (int i = 0; i < STEPS; i++) {
-    // Steps short near the eye, longer farther in (t from t0 by the square of how far along): no random jitter (it
-    // reads as grain, worse under the paint pass), and the near edges, where banding would show, finely stepped.
-    float x = (float(i) + 0.5) / float(STEPS);
-    float t = t0 + span * x * x, dt = span * 2.0 * x / float(STEPS);
+    // Steps a share of the distance (STRIDE, at least MIN_STEP m): fine near, where a slice would show, long far off,
+    // where a cloud is small on the screen; no random jitter (it reads as grain, worse under the paint pass).
+    if (t >= t1) break;
+    float dt = min(max(MIN_STEP, STRIDE * t), t1 - t);
+    t += 0.5 * dt;
     vec3 p = u_eye + dir * t;
     float h = (u_eye.z + t * dz + t * t * qa - base) / THICK;
     vec3 e = u_origin + u_axes * p;
-    float d = cumulus(e, h);
+    float d = cumulus(e, h, dt);
     if (d > 0.0) {
       // Toward the sun, twice: how much of its light gets this far in.
-      float l1 = cumulus(e + u_sunEcef * 120.0, h + sun.z * 120.0 / THICK);
-      float l2 = cumulus(e + u_sunEcef * 420.0, h + sun.z * 420.0 / THICK);
+      float l1 = cumulus(e + u_sunEcef * 120.0, h + sun.z * 120.0 / THICK, max(dt, 120.0));
+      float l2 = cumulus(e + u_sunEcef * 420.0, h + sun.z * 420.0 / THICK, max(dt, 300.0));
       float lit = exp(-EXTINCTION * (120.0 * l1 + 300.0 * l2));
       vec3 c = mix(shade * (0.88 + 0.22 * h), sunLight * forward, lit);
       float a = 1.0 - exp(-EXTINCTION * d * dt);
@@ -157,6 +163,7 @@ void main() {
       if (hit < 0.0 && through < 0.7) hit = t;
       if (through < 0.03) break;
     }
+    t += 0.5 * dt;
   }
   float alpha = 1.0 - through;
   if (alpha < 0.004 || hit < 0.0) discard;
@@ -231,7 +238,10 @@ export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [numb
       gl.depthFunc(gl.LESS);
       gl.depthMask(false);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // Painted (off screen), the frame's alpha keeps how much open sky shows past them, for the god rays (paint.ts):
+      // clouds block the sun's light, gaps between them let it through. On screen, alpha would show the page through.
+      if (f.paint) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       draw(f, vf, sun, clouds, true);
       gl.disable(gl.BLEND);
       gl.depthMask(true);
