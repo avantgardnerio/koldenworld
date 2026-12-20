@@ -22,9 +22,16 @@ export type VehicleModel = (typeof VEHICLE_MODELS)[number];
  */
 const BODY_SHARE: Record<(typeof BODIES)[number], number> = {
   sedan: 38, pickup: 17.8, hatchback: 6, crossover: 17, suv: 12.8, minivan: 5.4, coupe: 2.5,
-  chrysler300: 0, charger: 0, rangeRover: 0, crosstrek: 0, x5: 0, prius: 0, tahoe: 0, suburban: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
+  // The signature models: placed by neighborhood (placeVehicles: SIGNATURE_SHARE), not nationally.
+  chrysler300: 0, charger: 0, rangeRover: 0, crosstrek: 0, x5: 0, prius: 0, tahoe: 0, suburban: 0,
 };
 const POLICE_SHARE = 2;
+/**
+ * The share of a neighborhood's cars drawn from its signature models (where cellgen says which: its mix's cars, the
+ * models standing out among who lives there, cars.rs), by their weights. Exaggerated, as it's a game: which models
+ * stand out is measured, how many there are isn't.
+ */
+const SIGNATURE_SHARE = 0.25;
 /** Each placed car's model and how common it is: every body in every paint, and the police car on patrol. */
 const CHOICES: { model: number; weight: number }[] = [
   ...BODIES.flatMap((b, body) => {
@@ -65,14 +72,28 @@ export function rng(seed: number) {
 /** Lanes in a direction: lanesFwd for +1, lanesBack for −1. */
 export const edgeLanes = (g: RoadGraph, e: number, dir: number) => (dir > 0 ? g.edges.lanesFwd[e]! : g.edges.lanesBack[e]!);
 
-/** Where cars start in a cell: spaced by road class along every lane, clear of intersections. */
+/**
+ * Where cars start in a cell: spaced by road class along every lane, clear of intersections; SIGNATURE_SHARE of them,
+ * where the edge's mix has signature cars, one of those.
+ */
 export function placeVehicles(g: RoadGraph, seed: number): VehiclePlacements {
   const rand = rng(seed);
-  const total = CHOICES.reduce((a, c) => a + c.weight, 0);
-  const pick = () => {
-    let r = rand() * total, i = 0;
-    while (i + 1 < CHOICES.length && r >= CHOICES[i]!.weight) r -= CHOICES[i++]!.weight;
-    return CHOICES[i]!.model;
+  const weighted = <T>(items: readonly T[], weight: (t: T) => number) => {
+    let r = rand() * items.reduce((a, t) => a + weight(t), 0), i = 0;
+    while (i + 1 < items.length && r >= weight(items[i]!)) r -= weight(items[i++]!);
+    return items[i]!;
+  };
+  // Each mix's signature bodies (BODIES' indices), with their weights; none for a mix without.
+  const signatures = (g.people?.mixes ?? []).map((m) => (Array.isArray(m) || !("cars" in m) ? [] : (m.cars ?? []))
+    .map(([name, w]) => [BODIES.indexOf(name as (typeof BODIES)[number]), w] as const).filter(([b]) => b >= 0));
+  const pick = (e: number) => {
+    const mix = g.edges.mix?.[e], sig = mix !== undefined ? signatures[mix] : undefined;
+    if (sig?.length && rand() < SIGNATURE_SHARE) {
+      const [body] = weighted(sig, ([, w]) => w);
+      const paints = bodyPaints(body);
+      return bodyModel(body, paints.indexOf(weighted(paints, ([, w]) => w)));
+    }
+    return weighted(CHOICES, (c) => c.weight).model;
   };
   const radius = nodeRadii(g);
   const out = { model: [] as number[], edge: [] as number[], dir: [] as number[], lane: [] as number[], s: [] as number[] };
@@ -85,7 +106,7 @@ export function placeVehicles(g: RoadGraph, seed: number): VehiclePlacements {
       const b = length - radius[dir > 0 ? g.edges.to[e]! : g.edges.from[e]!]! - CLEAR;
       for (let lane = 0; lane < edgeLanes(g, e, dir) && b - a >= 6; lane++) {
         for (let s = a + rand() * gap; s < b; s += gap * (0.4 + 1.2 * rand())) {
-          out.model.push(pick());
+          out.model.push(pick(e));
           out.edge.push(e);
           out.dir.push(dir);
           out.lane.push(lane);

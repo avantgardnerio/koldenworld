@@ -6,6 +6,7 @@ mod boxes;
 mod building_inputs;
 mod building_table;
 mod buildings;
+mod cars;
 mod cell;
 mod clip;
 mod cover;
@@ -66,11 +67,13 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
-  cellgen demographics [us | world | acs]       the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
+  cellgen demographics [us | world | acs | households]
+                                                the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
                                                 not, by race; demographics.rs), the world's countries, who was
-                                                born where (UN International Migrant Stock 2024; migrants.rs), or
-                                                the US's tracts, each group's origins (ACS 2020-2024; acs.rs),
-                                                fetched and written to S3
+                                                born where (UN International Migrant Stock 2024; migrants.rs), the
+                                                US's tracts, each group's origins (ACS 2020-2024; acs.rs), or the
+                                                US's block groups' households by income, age and kids (ACS
+                                                2020-2024; cars.rs), fetched and written to S3
   cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
                                                 fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
   cellgen worldcover <lat> <lon> [<km>]         ESA WorldCover's classes around a point (default 3 km square), in
@@ -425,6 +428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None | Some("us") => runtime.block_on(demographics::import(|m| println!("{m}")))?,
                 Some("world") => runtime.block_on(migrants::import(|m| println!("{m}")))?,
                 Some("acs") => runtime.block_on(acs::import(|m| println!("{m}")))?,
+                Some("households") => runtime.block_on(cars::import(|m| println!("{m}")))?,
                 _ => return Err(USAGE.into()),
             }
             Ok(())

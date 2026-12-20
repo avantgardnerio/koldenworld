@@ -74,14 +74,15 @@ export const NO_MIX = 0xffff;
 
 /**
  * Who lives along a cell's roads, as cellgen sends: mixes, each either a US block group's counts by census group (a
- * count per `groups`' group; or with its tract's split of its groups, by ancestries: {counts, splits}) or a country's
- * rows ([share, ancestry, ancestry, Hispanic 0/1]: sim's ANCESTRY names; "us": the US's own mix).
+ * count per `groups`' group; or with its tract's split of its groups, by ancestries, and its signature cars, the car
+ * bodies standing out there with their weights: {counts, splits?, cars?}) or a country's rows ([share, ancestry,
+ * ancestry, Hispanic 0/1]: sim's ANCESTRY names; "us": the US's own mix).
  */
 export interface RoadPeople {
   groups: string[];
   mixes: (
     | number[]
-    | { counts: number[]; splits: Record<string, [number, string, string][]> }
+    | { counts: number[]; splits?: Record<string, [number, string, string][]>; cars?: [string, number][] }
     | { country: number; rows: [number, string, string, number][] }
   )[];
 }

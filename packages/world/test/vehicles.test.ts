@@ -177,6 +177,26 @@ describe("placeVehicles", () => {
   const g = buildRoadGraph([road(1, [1, 2], [[0, 0], [2000, 0]]), road(2, [3, 4], [[0, 100], [0, 1100]], { lanesBack: 0, lanesFwd: 2 })],
     enuProjection(frame));
 
+  it("draws about a quarter of a neighborhood's cars from its signature models, none where it hasn't any", () => {
+    // Edge 0's mix has signatures (the 300 most), edge 1's doesn't.
+    const withMix = {
+      ...g, edges: { ...g.edges, mix: Uint16Array.from([0, 1]) },
+      people: { groups: [], mixes: [{ counts: [1], cars: [["chrysler300", 0.7], ["charger", 0.3]] as [string, number][] }, [1]] },
+    };
+    let sig = 0, all = 0, other = 0;
+    for (let seed = 0; seed < 40; seed++) {
+      const v = placeVehicles(withMix, seed);
+      for (let i = 0; i < v.count; i++) {
+        const body = bodyOf(v.model[i]!), signature = body === BODY.chrysler300 || body === BODY.charger;
+        if (v.edge[i] === 0) [all, sig] = [all + 1, sig + (signature ? 1 : 0)];
+        else other += signature ? 1 : 0;
+      }
+    }
+    expect(sig / all).toBeGreaterThan(0.18);
+    expect(sig / all).toBeLessThan(0.32);
+    expect(other).toBe(0);
+  });
+
   it("is deterministic per seed, and different across seeds", () => {
     expect(placeVehicles(g, 7)).toEqual(placeVehicles(g, 7));
     expect(placeVehicles(g, 7).count).not.toBe(0);

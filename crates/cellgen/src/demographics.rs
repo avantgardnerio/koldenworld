@@ -508,8 +508,8 @@ pub const GROUPS: [&str; 12] = [
 /// block-groups.parquet, read once (whole: it's small) and kept; empty where there's no such file.
 static COUNTS_BY_ROW: std::sync::OnceLock<Result<Vec<Counted>, String>> =
     std::sync::OnceLock::new();
-/// A block group's counts (GROUPS') and tract.
-type Counted = ([u32; 12], u64);
+/// A block group's counts (GROUPS'), tract and land (m²).
+type Counted = ([u32; 12], u64, f32);
 /// Every country's mix (migrants.rs: world-2024/mixes.parquet), as a road graph's metadata has it, by UN code; read
 /// once and kept; empty where there's no such file.
 static COUNTRY_MIXES: std::sync::OnceLock<Result<HashMap<u32, serde_json::Value>, String>> =
@@ -517,8 +517,8 @@ static COUNTRY_MIXES: std::sync::OnceLock<Result<HashMap<u32, serde_json::Value>
 
 /// Who lives along each of a road graph's edges (in `frame`): each edge's mix, by its midpoint (the US block group its
 /// cell is in, else the country; as an index into the mixes; u16::MAX: none, at sea or where no country's counted),
-/// and the mixes (as road_table's metadata has them: a block group's GROUPS' counts, with its tract's splits where
-/// there are any; or a country's rows).
+/// and the mixes (as road_table's metadata has them: a block group's GROUPS' counts, with its tract's splits and its
+/// signature cars (cars.rs) where there are any; or a country's rows).
 pub fn people(
     points: &[[f32; 2]],
     point_start: &[i32],
@@ -555,17 +555,30 @@ pub fn people(
         // A tract's groups' finer split, where the ACS says (else the viewer splits them as the nation's).
         let splits = tract_splits(&tracts)?;
         for (e, g) in group.into_iter().enumerate() {
-            let Some((row, (c, tract))) = g.and_then(|row| Some((row, counts.get(row as usize)?)))
+            let Some((row, (c, tract, land))) =
+                g.and_then(|row| Some((row, counts.get(row as usize)?)))
             else {
                 continue;
             };
-            mix[e] = *index.entry((false, row)).or_insert_with(|| {
-                mixes.push(match splits.get(tract) {
-                    Some(s) => serde_json::json!({ "counts": c, "splits": s }),
-                    None => serde_json::json!(c),
-                });
-                (mixes.len() - 1) as u16
+            if let Some(&m) = index.get(&(false, row)) {
+                mix[e] = m;
+                continue;
+            }
+            let cars = crate::cars::signatures(row, c, *land, *tract)?;
+            let mut m = serde_json::json!({ "counts": c });
+            if let Some(s) = splits.get(tract) {
+                m["splits"] = s.clone();
+            }
+            if !cars.is_empty() {
+                m["cars"] = serde_json::json!(cars);
+            }
+            mixes.push(if m.as_object().is_some_and(|o| o.len() == 1) {
+                serde_json::json!(c)
+            } else {
+                m
             });
+            mix[e] = (mixes.len() - 1) as u16;
+            index.insert((false, row), mix[e]);
         }
     }
     let countries = COUNTRY_MIXES
@@ -736,13 +749,21 @@ fn read_counts() -> Result<Vec<Counted>, String> {
             .column_by_name("geoid")
             .and_then(|c| c.as_any().downcast_ref::<StringArray>())
             .ok_or(format!("{url}: no geoid"))?;
+        let land = batch
+            .column_by_name("land")
+            .and_then(|c| c.as_any().downcast_ref::<arrow_array::Float64Array>())
+            .ok_or(format!("{url}: no land"))?;
         for r in 0..batch.num_rows() {
             let tract = geoid
                 .value(r)
                 .get(..11)
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(0);
-            out.push((std::array::from_fn(|k| cols[k].value(r)), tract));
+            out.push((
+                std::array::from_fn(|k| cols[k].value(r)),
+                tract,
+                land.value(r) as f32,
+            ));
         }
     }
     Ok(out)

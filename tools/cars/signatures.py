@@ -11,7 +11,10 @@ Only vehicles of model year SINCE on count. The candidates are the models that r
 the ones at least MIN_LIFT over-represented, ranked by share^ALPHA x ln lift (between the KL contribution, which
 favors the common, and lift, which favors the rare); the roster is which are signatures for the most people.
 
-Run from data/nhts: .venv/bin/python -I ../../tools/cars/signatures.py; writes signatures.tsv (the roster) there.
+Run from data/nhts: .venv/bin/python -I ../../tools/cars/signatures.py; writes signatures.tsv (the roster) there,
+and every model's lifts to crates/cellgen/src/car_lifts.tsv (LIFTS), which cellgen builds in to find each block
+group's signature cars as it makes a cell (cars.rs): a row per model, its game body (us_signature_models.tsv's: empty
+where we haven't built it), its survey count and national share, then its lift on each trait level (trait_level).
 """
 import csv
 import os
@@ -31,6 +34,7 @@ TOP = 5             # signatures per block group
 MIN_LIFT = 1.5      # how over-represented a signature must be at least
 ALPHA = 0.5         # ranking: share^ALPHA x ln lift (1: the KL contribution, favoring the common; 0: lift alone)
 ACS = '../acs/acsdt5y2023-{}.dat'
+LIFTS = f'{HERE}/../../crates/cellgen/src/car_lifts.tsv'
 BLOCK_GROUPS = '../demographics/us-2020/block-groups.parquet'
 
 # Trait levels, in order; each block group gets a distribution over each trait's levels.
@@ -63,10 +67,12 @@ SPOTS = [
 def main():
     con = duckdb.connect()
     models, base, lifts, n = model_lifts(con)
+    with open(f'{HERE}/us_signature_models.tsv') as f:
+        listed = list(csv.DictReader(f, delimiter='\t'))
+    write_lifts(models, base, lifts, n, {(r['make'], r['model']): r['body'] for r in listed})
     geoid, people, q, lat, lon = block_groups(con)
     # Each listed model into its build; the rest aren't candidates.
-    with open(f'{HERE}/us_signature_models.tsv') as f:
-        build_of = {(r['make'], r['model']): r['build'] for r in csv.DictReader(f, delimiter='\t')}
+    build_of = {(r['make'], r['model']): r['build'] for r in listed}
     names = sorted(set(build_of.values()))
     A = np.zeros((len(models), len(names)), dtype=np.float32)
     for i, m in enumerate(models):
@@ -109,6 +115,16 @@ def main():
         i = int(np.argmin((lat - la) ** 2 + ((lon - lo) * np.cos(np.radians(la))) ** 2))
         sig = ', '.join(f'{names[m]} x{lift[i, m]:.1f} ({100 * share[i, m]:.1f}%)' for m in top[i] if characteristic[i, m] > 0)
         print(f'{name} ({geoid[i]}): {sig}')
+
+
+def write_lifts(models, base, lifts, n, body_of):
+    levels = [f'{t}_{level}' for t, ls in TRAITS.items() for level in ls]
+    with open(LIFTS, 'w') as f:
+        f.write('\t'.join(['model', 'body', 'n', 'base', *levels]) + '\n')
+        for i, m in enumerate(models):
+            row = [f'{m[0]} {m[1]}', body_of.get(m, ''), str(n[i]), f'{base[i]:.6g}']
+            row += [f'{lifts[t][i, j]:.4f}' for t, ls in TRAITS.items() for j in range(len(ls))]
+            f.write('\t'.join(row) + '\n')
 
 
 def model_lifts(con):
