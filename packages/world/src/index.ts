@@ -48,8 +48,8 @@ export {
 } from "./water.ts";
 export { ACTIONS, SIGN_SETBACK, signText, streetSigns, type StreetSigns } from "./signs.ts";
 export {
-  BODIES, BODY, bodyModel, bodyOf, BROKEN, brokenModel, CAR_MODEL_COUNT, CAR_PAINTS, CAR_PALETTE, carFineMeshes, carMeshes, isPickup, isPolice, LIGHTS, PAINT_WEIGHTS, PICKUP_MODEL, pickupMesh, pickupModel, POLICE_MODEL, policeModel,
-  sedanMesh, withLights, type CarShape,
+  BODIES, BODY, bodyModel, bodyOf, bodyPaints, BROKEN, brokenModel, CAR_MODEL_COUNT, CAR_PAINTS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, isPickup, isPolice, LIGHTS, PAINT_WEIGHTS, PICKUP_MODEL, pickupMesh, pickupModel, POLICE_MODEL, policeModel,
+  sedanMesh, withLights, type CarShape, type Paint,
 } from "./cars.ts";
 export { GLYPH_H, GLYPH_W, textColumns, textRuns } from "./glyphs.ts";
 export type { ModelMesh } from "./model-mesh.ts";

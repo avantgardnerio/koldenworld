@@ -6,7 +6,7 @@
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
-//   showroom[=<paint>]: every car body in a row ahead of the camera (showroom.ts); pick=1: the place picker
+//   showroom[=<paint>|paints]: every car body in a row ahead of the camera, or in all its paints (showroom.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
 //   job=cash|boost|piece: someone near hails them with that job at once (on foot); job=heist: a heist from the start (its
 //   meet the nearest place, its target a bank near); job=pickup: a pickup from the start (at an airfield or port near); job=unload: at a port.
@@ -34,7 +34,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -1365,7 +1365,7 @@ async function start(): Promise<void> {
 
   // Vehicle models: generated, every body (sim's BODY_SPECS) in each paint.
   const carRenderer: CarRenderer = createCarRenderer(gl,
-    createCarModels(gl, carMeshes(BODY_SPECS), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1), carFineMeshes(BODY_SPECS)),
+    createCarModels(gl, carMeshes(BODY_SPECS), new ImageData(new Uint8ClampedArray(CAR_PALETTE), CAR_PALETTE_SIZE, 1), carFineMeshes(BODY_SPECS)),
     CAR_LOD_DISTANCE, CAR_FINE_DISTANCE);
   status.carModels = CAR_MODEL_COUNT;
 

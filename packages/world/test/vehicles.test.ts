@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BODIES, BODY, bodyModel, bodyOf, buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carFineMeshes, carMeshes, isPickup, isPolice, pickupModel, LIGHTS, policeModel, POLICE_MODEL, withLights, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
+  BODIES, BODY, bodyModel, bodyOf, bodyPaints, CAR_PAINTS, CAR_PALETTE_SIZE, buildRoadGraph, enuFrame, enuProjection, enuUnprojection, BROKEN, brokenModel, CAR_MODEL_COUNT, carFineMeshes, carMeshes, isPickup, isPolice, pickupModel, LIGHTS, policeModel, POLICE_MODEL, withLights, laneGeometry, lanePoint, placeVehicles, VEHICLE_MODELS,
   type RoadWayInput,
 } from "../src/index.ts";
 
@@ -16,6 +16,7 @@ const OTHER_SHAPES = [
   { length: 5.04, width: 1.9, height: 1.48, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.24 },
   { length: 5.04, width: 1.9, height: 1.46, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.25 },
   { length: 5.0, width: 1.98, height: 1.84, wheelbase: 2.92, track: 1.69, wheelRadius: 0.4, wheelWidth: 0.27 },
+  { length: 4.48, width: 1.8, height: 1.62, wheelbase: 2.67, track: 1.55, wheelRadius: 0.35, wheelWidth: 0.23 },
 ];
 
 describe("sedanMesh", () => {
@@ -98,7 +99,7 @@ describe("sedanMesh", () => {
     const behind = (m: { positions: Float32Array; uvs: Float32Array }) => {
       const tail = -OTHER_SHAPES[BODY.chrysler300 - 2]!.length / 2, xs: number[] = [];
       for (let i = 0; i < m.positions.length / 3; i++) {
-        const chrome = Math.round(m.uvs[2 * i]! * 32 - 0.5) === 21;
+        const chrome = Math.round(m.uvs[2 * i]! * CAR_PALETTE_SIZE - 0.5) === 21;
         if (chrome && m.positions[3 * i + 1]! < tail - 0.004) xs.push(m.positions[3 * i]!);
       }
       return xs;
@@ -109,8 +110,21 @@ describe("sedanMesh", () => {
     expect(behind(meshes[model]!)).toHaveLength(0);
   });
 
+  it("paints a signature model in its own colors, each slot its own, the common ones where it shares them", () => {
+    const swatches = (m: { uvs: Float32Array }) =>
+      new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * CAR_PALETTE_SIZE - 0.5)));
+    const paints = bodyPaints(BODY.crosstrek);
+    expect(paints).toHaveLength(VEHICLE_MODELS.length);
+    expect(paints.map(([p]) => p)).toContain("sunshineOrange");
+    const orange = swatches(meshes[bodyModel(BODY.crosstrek, paints.findIndex(([p]) => p === "sunshineOrange"))]!);
+    const white = swatches(meshes[bodyModel(BODY.crosstrek, paints.findIndex(([p]) => p === "white"))]!);
+    expect([...orange].some((s) => s >= 22)).toBe(true);  // a model color, past the common swatches
+    expect(white.has(0)).toBe(true);                       // the common white
+    expect(bodyPaints(BODY.sedan).map(([p]) => p)).toEqual([...CAR_PAINTS]);
+  });
+
   it("has a police car: black and white, a light bar dark or flashing, its own broken windows", () => {
-    const sw = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 32 - 0.5)));
+    const sw = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * CAR_PALETTE_SIZE - 0.5)));
     const [off, red, blue] = [LIGHTS.off, LIGHTS.red, LIGHTS.blue].map((l) => sw(meshes[policeModel(BROKEN.none, l)]!));
     expect(isPolice(POLICE_MODEL)).toBe(true);
     expect(isPolice(0)).toBe(false);
@@ -128,7 +142,7 @@ describe("sedanMesh", () => {
   });
 
   it("breaks a front window out, on the side asked, the rest of the glass intact", () => {
-    const swatches = (m: { uvs: Float32Array }) => Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * 32 - 0.5));
+    const swatches = (m: { uvs: Float32Array }) => Array.from({ length: m.uvs.length / 2 }, (_, i) => Math.round(m.uvs[2 * i]! * CAR_PALETTE_SIZE - 0.5));
     // Glass corners (swatch 8) on one side (x < 0: the left; x > 0: the right).
     const glass = (m: { uvs: Float32Array; positions: Float32Array }, side: number) =>
       swatches(m).filter((s, i) => s === 8 && Math.sign(m.positions[3 * i]!) === side).length;
@@ -145,7 +159,7 @@ describe("sedanMesh", () => {
     const uv = (m: { uvs: Float32Array }) => new Set(Array.from({ length: m.uvs.length / 2 }, (_, i) => m.uvs[2 * i]!));
     expect(meshes[1]!.positions).toEqual(meshes[0]!.positions);
     expect(uv(meshes[0]!)).not.toEqual(uv(meshes[1]!));
-    expect(uv(meshes[0]!).has((8 + 0.5) / 32)).toBe(true);  // the glass swatch
+    expect(uv(meshes[0]!).has(Math.fround((8 + 0.5) / CAR_PALETTE_SIZE))).toBe(true);  // the glass swatch
   });
 });
 

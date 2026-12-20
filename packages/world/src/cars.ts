@@ -45,7 +45,8 @@
 // a slit, a big upright chrome grille); the Dodge Charger (its platform, lower,
 // a fastback roof, a slim grille, one taillight across the tail); the Range
 // Rover (upright and square, its roof floating on black pillars, its name
-// across the hood).
+// across the hood); the Subaru Crosstrek (a lifted hatchback in black
+// cladding, roof rails).
 
 import { Builder } from "./aircraft.ts";
 import { GLYPH_H, textColumns, textRuns } from "./glyphs.ts";
@@ -57,22 +58,46 @@ export interface CarShape {
   wheelbase: number; track: number; wheelRadius: number; wheelWidth: number;
 }
 
-/** Paints, by how common they are on the road. */
+/** Paints, by how common they are on the road: every body's, unless it has its own (Lines' paints). */
 export const CAR_PAINTS = ["white", "black", "gray", "silver", "blue", "red", "beige", "green"] as const;
 export const PAINT_WEIGHTS = [24, 20, 17, 14, 10, 9, 3, 3];
 const PAINT_COLORS = ["#e9eaec", "#1c1e22", "#6b7077", "#b4b8bd", "#2c4f86", "#a5262a", "#c9b994", "#2f5a43"];
+/** Signature models' own factory colors, by name (each after the real one it stands for). */
+const MODEL_COLORS = {
+  maroon: "#5a1a22",          // Chrysler's Velvet Red, Land Rover's Firenze Red
+  navy: "#1e2c4a",            // Jazz Blue, Loire Blue
+  champagne: "#b9a37e",       // Cashmere, Aruba
+  racingGreen: "#24382e",     // Aintree Green
+  torRed: "#c8321e",          // Dodge's TorRed
+  goMango: "#e2631a",         // Go Mango
+  plumCrazy: "#4b2a6b",       // Plum Crazy
+  b5Blue: "#2a6fd1",          // B5 Blue
+  sunshineOrange: "#e87722",  // Subaru's Sunshine Orange
+  plasmaYellow: "#d9c53a",    // Plasma Yellow
+  khaki: "#8b8f7e",           // Cool Gray Khaki
+  horizonBlue: "#6f8fae",     // Horizon Blue
+} as const;
+export type Paint = (typeof CAR_PAINTS)[number] | keyof typeof MODEL_COLORS;
 
 const SWATCH = {
   glass: 8, tire: 9, rim: 10, dark: 11, headlight: 12, taillight: 13,  // 14: unused (was broken glass)
   redOff: 15, redOn: 16, blueOff: 17, blueOn: 18, policeWhite: 19, policeBlack: 20, chrome: 21,
 } as const;
+const MODEL_COLOR_SWATCH = 22;  // the first of MODEL_COLORS'
 const PALETTE = [
   ...PAINT_COLORS, "#283542", "#1a1a1a", "#a9adb2", "#2a2c2f", "#f4f1e0", "#c0221e", "#d3d9de",
-  "#4a1212", "#ff2b2b", "#132046", "#3a78ff", "#f2f3f5", "#141619", "#dfe3e7",
+  "#4a1212", "#ff2b2b", "#132046", "#3a78ff", "#f2f3f5", "#141619", "#dfe3e7", ...Object.values(MODEL_COLORS),
 ];
-const PALETTE_SIZE = 32;
+const PALETTE_SIZE = 64;
+/** How many swatches wide the cars' palette texture is. */
+export const CAR_PALETTE_SIZE = PALETTE_SIZE;
+/** A paint's swatch. */
+const paintSwatch = (p: Paint) => {
+  const common = CAR_PAINTS.indexOf(p as (typeof CAR_PAINTS)[number]);
+  return common >= 0 ? common : MODEL_COLOR_SWATCH + Object.keys(MODEL_COLORS).indexOf(p);
+};
 
-/** RGBA, 32 × 1: the texture cars' uvs point at. */
+/** RGBA, CAR_PALETTE_SIZE × 1: the texture cars' uvs point at. */
 export const CAR_PALETTE: Uint8Array = (() => {
   const out = new Uint8Array(4 * PALETTE_SIZE);
   PALETTE.forEach((hex, i) => {
@@ -90,10 +115,11 @@ export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
 
 /** The bodies, by index (sim's BODY_SPECS in the same order). */
 export const BODIES = [
-  "sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger", "rangeRover",
+  "sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger", "rangeRover", "crosstrek",
 ] as const;
 export const BODY = {
   sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7, charger: 8, rangeRover: 9,
+  crosstrek: 10,
 } as const;
 
 /**
@@ -155,6 +181,9 @@ interface Lines {
   fenderVents?: boolean;       // a slot on each front fender, behind the wheel
   sillTrim?: boolean;          // a chrome strip along each side between the wheels
   noseLetters?: string;        // spelled across the nose above the grille, up close
+  cladding?: boolean;          // black plastic: flared arches, the sills, the bumpers' feet
+  roofRails?: boolean;         // a rail along each side of the roof (the roof that much lower, under the car's height)
+  paints?: readonly (readonly [Paint, number])[];  // its own eight paints and how common each is (CAR_PAINTS', unless)
   badge?: readonly [string, string];  // its brand and model, on the tail: left and right as seen from behind
 }
 const SEDAN_LINES: Lines = {
@@ -216,6 +245,7 @@ const CHRYSLER_300_LINES: Lines = {
   belt: { nose: 0.84, hood: 0.93, cowl: 1.02, deck: 1.07, tail: 1.0 }, roofWidth: 0.7,
   nose: 0.4, tail: 0.44, widest: 0.74, grille: 0.42,
   grilleWidth: 0.5, chromeGrille: 4, chromeRims: true, badge: ["Christer", "400"],
+  paints: [["black", 35], ["white", 14], ["gray", 16], ["silver", 12], ["maroon", 9], ["navy", 6], ["blue", 4], ["champagne", 4]],
 };
 /**
  * The Dodge Charger's (2015 on), the 300's platform made mean: lower, the roof short and falling away fastback-style
@@ -228,6 +258,7 @@ const CHARGER_LINES: Lines = {
   belt: { nose: 0.74, hood: 0.86, cowl: 0.96, deck: 1.0, tail: 0.96 }, roofWidth: 0.7,
   nose: 0.36, tail: 0.42, widest: 0.7, grille: 0.38,
   slimGrille: true, racetrack: true, spoiler: true, badge: ["Dodger", "Chaser"],
+  paints: [["black", 24], ["white", 14], ["gray", 16], ["silver", 12], ["torRed", 11], ["goMango", 7], ["plumCrazy", 6], ["b5Blue", 10]],
 };
 /**
  * The Range Rover's (2013 to 2021): big, upright and square, short overhangs, a flat clamshell hood, the waist rising a
@@ -241,11 +272,31 @@ const RANGE_ROVER_LINES: Lines = {
   nose: 0.55, tail: 0.6, widest: 0.95, grille: 0.55,
   slimGrille: true, blackPillars: true, fenderVents: true, sillTrim: true, noseLetters: "RoveRanger",
   badge: ["Landroamer", "RoveRanger"],
+  paints: [["black", 30], ["white", 24], ["gray", 16], ["silver", 10], ["navy", 8], ["racingGreen", 4], ["maroon", 4], ["champagne", 4]],
+};
+/**
+ * The Subaru Crosstrek's (2018 to 2023): a compact hatchback lifted high, a big gap over its tires; black cladding on
+ * its flared arches, sills and bumpers, roof rails, a dark grille with a chrome bar across it.
+ */
+const CROSSTREK_LINES: Lines = {
+  sill: 0.42, archClear: 0.08, cowl: 0.9, roofFront: 0.05, roofBack: -1.6, deck: -1.98,
+  aPillar: 0.27, bPillar: [-0.3, -0.4], cPillar: 0.22, doors: [0.8, -0.95],
+  belt: { nose: 0.86, hood: 1.0, cowl: 1.06, deck: 1.1, tail: 1.02 }, roofWidth: 0.76,
+  nose: 0.52, tail: 0.56, widest: 0.8, grille: 0.58,
+  grilleWidth: 0.34, chromeGrille: 1, cladding: true, roofRails: true, badge: ["Subaroo", "Crosstrack"],
+  paints: [
+    ["sunshineOrange", 14], ["khaki", 16], ["horizonBlue", 12], ["plasmaYellow", 8], ["white", 15], ["black", 12], ["gray", 13], ["red", 10],
+  ],
 };
 const BODY_LINES: readonly Lines[] = [
   SEDAN_LINES, PICKUP_LINES, HATCHBACK_LINES, CROSSOVER_LINES, SUV_LINES, MINIVAN_LINES, COUPE_LINES, CHRYSLER_300_LINES,
-  CHARGER_LINES, RANGE_ROVER_LINES,
+  CHARGER_LINES, RANGE_ROVER_LINES, CROSSTREK_LINES,
 ];
+
+/** A body's eight paints (its models' paint slots, in order) and how common each is. */
+export function bodyPaints(body: number): readonly (readonly [Paint, number])[] {
+  return BODY_LINES[body]!.paints ?? CAR_PAINTS.map((p, i) => [p, PAINT_WEIGHTS[i]!] as const);
+}
 
 /** Every car model (CAR_MODEL_COUNT of them, in their order), from each body's shape (BODIES' order: sim's BODY_SPECS). */
 export function carMeshes(shapes: readonly CarShape[]): ModelMesh[] {
@@ -285,7 +336,7 @@ export function sedanMesh(s: CarShape, paint: number, broken: number = BROKEN.no
 /** A body lofted along its lines (see the file's notes), and all on it; `fine`, the up-close one. */
 function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?: number, fine = false): ModelMesh {
   const police = lights !== undefined;
-  if (police) paint = SWATCH.policeBlack;
+  paint = police ? SWATCH.policeBlack : paintSwatch(S.paints?.[paint]?.[0] ?? CAR_PAINTS[paint]!);  // the slot's swatch
   const b = new Builder(PALETTE_SIZE), W = s.width / 2, [yF, yR] = [s.length / 2, -s.length / 2];
   const [axleF, axleR, r] = [s.wheelbase / 2, -s.wheelbase / 2, s.wheelRadius];
 
@@ -300,7 +351,8 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
   const belt = smooth([
     [yF, S.belt.nose], [yF - 0.25, S.belt.hood], [S.cowl, S.belt.cowl], [S.deck, S.belt.deck], [yR + 0.2, S.belt.deck], [yR, S.belt.tail],
   ]);
-  const cabin = smooth([[S.cowl, S.belt.cowl], [S.roofFront, s.height], [S.roofBack, s.height - 0.03], [S.deck, S.belt.deck]]);
+  const RAILS = 0.05, roof = s.height - (S.roofRails ? RAILS : 0);  // m: rails stand on the roof, up to the car's height
+  const cabin = smooth([[S.cowl, S.belt.cowl], [S.roofFront, roof], [S.roofBack, roof - 0.03], [S.deck, S.belt.deck]]);
   const roofWidth = smooth([[S.cowl, 0.95 * W], [S.roofFront, S.roofWidth * W], [S.roofBack, S.roofWidth * W], [S.deck, 0.95 * W]]);
   const at = (p: [number, number][], y: number) => {
     if (y >= p[0]![0]) return p[0]![1];
@@ -435,6 +487,35 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
     for (const side of [1, -1]) {
       const [xa, xb] = [side * 0.94 * W, side * 0.975 * W];
       b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, z, z + 0.05, SWATCH.chrome);
+    }
+  }
+  if (S.cladding) {
+    // Black plastic: a flare FLARE wide around each arch, standing proud of the side; along each sill between them; a
+    // band across the foot of each bumper.
+    const FLARE = 0.07, R = r + S.archClear, n = fine ? 12 : 6;
+    for (const axle of [axleF, axleR]) {
+      for (const side of [1, -1]) {
+        const x = side * (W + 0.012);
+        const pt = (k: number, rr: number): V3 => {
+          const a = ((-12 + (204 * k) / n) * Math.PI) / 180;
+          return [x, axle + rr * Math.cos(a), r + rr * Math.sin(a)];
+        };
+        for (let k = 0; k < n; k++) b.quad(pt(k, R), pt(k + 1, R), pt(k + 1, R + FLARE), pt(k, R + FLARE), SWATCH.dark);
+      }
+    }
+    const [y0, y1] = [axleR + R, axleF - R];
+    for (const side of [1, -1]) {
+      const [xa, xb] = [side * 0.92 * W, side * (W + 0.005)];
+      b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, S.sill - 0.02, S.sill + 0.11, SWATCH.dark);
+    }
+    face(yF + 0.004, -0.9 * W * kF, 0.9 * W * kF, S.nose, S.nose + 0.14, SWATCH.dark);
+    face(yR - 0.004, -0.9 * W * kR, 0.9 * W * kR, S.tail, S.tail + 0.14, SWATCH.dark);
+  }
+  if (S.roofRails) {
+    // Two dark rails along the roof's flat, standing on it up to the car's height.
+    const x = 0.8 * S.roofWidth * W;
+    for (const side of [1, -1]) {
+      b.box(side * x - 0.025, side * x + 0.025, S.roofBack + 0.05, S.roofFront - 0.05, roof - 0.04, s.height, SWATCH.dark);
     }
   }
   const [gx, g0, g1] = [gw * W * kF, S.grille, noseTop - 0.05];

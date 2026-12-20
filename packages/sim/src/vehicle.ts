@@ -167,12 +167,22 @@ export const RANGE_ROVER: CarSpec = {
   grip: 8.5, slideGrip: 1.1,
 };
 
+/** A Subaru Crosstrek (2018 to 2023): a small car up high on its long springs; slow (famously), sure-footed. */
+export const CROSSTREK: CarSpec = {
+  length: 4.48, width: 1.8, height: 1.62, wheelbase: 2.67, track: 1.55, wheelRadius: 0.35, wheelWidth: 0.23,
+  accel: 3.8, brake: 11, reverseMax: 7, maxSpeed: 44,
+  drag: 0.0014, engineBrake: 1.8, coastDrag: 0.32,
+  reverseDelay: 0.3,
+  maxSteer: 0.56, steerRate: 2.3, steerFalloff: 17,
+  grip: 9.5, slideGrip: 1.3,
+};
+
 /**
  * Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300,
- * charger, rangeRover).
+ * charger, rangeRover, crosstrek).
  */
 export const BODY_SPECS: readonly CarSpec[] = [
-  SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER, RANGE_ROVER,
+  SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER, RANGE_ROVER, CROSSTREK,
 ];
 
 /** What's the same for every car. */

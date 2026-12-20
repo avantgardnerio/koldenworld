@@ -8,7 +8,7 @@
 // traffic, lanes as in road-surface.ts: looking from → to, forward lanes lie
 // right of the boundary c = (back − fwd) · laneWidth / 2, backward lanes left.
 
-import { BODIES, bodyModel, CAR_PAINTS, PAINT_WEIGHTS, POLICE_MODEL } from "./cars.ts";
+import { BODIES, bodyModel, bodyPaints, CAR_PAINTS, POLICE_MODEL } from "./cars.ts";
 import { nodeRadii, ROAD_PROFILES } from "./road-surface.ts";
 import { ROAD_CLASSES, type RoadClass, type RoadGraph } from "./road-graph.ts";
 
@@ -22,12 +22,15 @@ export type VehicleModel = (typeof VEHICLE_MODELS)[number];
  */
 const BODY_SHARE: Record<(typeof BODIES)[number], number> = {
   sedan: 38, pickup: 17.8, hatchback: 6, crossover: 17, suv: 12.8, minivan: 5.4, coupe: 2.5,
-  chrysler300: 0, charger: 0, rangeRover: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
+  chrysler300: 0, charger: 0, rangeRover: 0, crosstrek: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
 };
 const POLICE_SHARE = 2;
 /** Each placed car's model and how common it is: every body in every paint, and the police car on patrol. */
 const CHOICES: { model: number; weight: number }[] = [
-  ...BODIES.flatMap((b, body) => CAR_PAINTS.map((_, paint) => ({ model: bodyModel(body, paint), weight: (PAINT_WEIGHTS[paint]! * BODY_SHARE[b]) / 100 }))),
+  ...BODIES.flatMap((b, body) => {
+    const paints = bodyPaints(body), sum = paints.reduce((a, [, w]) => a + w, 0);
+    return paints.map(([, w], paint) => ({ model: bodyModel(body, paint), weight: (w * BODY_SHARE[b]) / sum }));
+  }),
   { model: POLICE_MODEL, weight: POLICE_SHARE },
 ];
 

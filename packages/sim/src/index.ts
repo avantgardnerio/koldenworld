@@ -26,7 +26,7 @@ export {
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {
-  BODY_SPECS, CHARGER, CHRYSLER_300, COUPE, CROSSOVER, RANGE_ROVER, forwardSpeed, HATCHBACK, MINIVAN, PICKUP_TRUCK, placeVehicle, rectangleSegment, SEDAN, stepVehicle, SUV,
+  BODY_SPECS, CHARGER, CHRYSLER_300, COUPE, CROSSOVER, CROSSTREK, RANGE_ROVER, forwardSpeed, HATCHBACK, MINIVAN, PICKUP_TRUCK, placeVehicle, rectangleSegment, SEDAN, stepVehicle, SUV,
   VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
 } from "./vehicle.ts";
 export { calling, COOL, createWanted, CRIMES, report, stepWanted, VICTIMS, type Crime, type Wanted } from "./wanted.ts";
