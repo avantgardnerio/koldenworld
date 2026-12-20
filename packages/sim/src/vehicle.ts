@@ -147,8 +147,18 @@ export const CHRYSLER_300: CarSpec = {
   grip: 9, slideGrip: 1.2,
 };
 
-/** Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300). */
-export const BODY_SPECS: readonly CarSpec[] = [SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300];
+/** A Dodge Charger (2015 on): the 300's size, lower; quicker and faster (its V8). */
+export const CHARGER: CarSpec = {
+  length: 5.04, width: 1.9, height: 1.46, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.25,
+  accel: 6.5, brake: 12, reverseMax: 7, maxSpeed: 62,
+  drag: 0.0011, engineBrake: 1.9, coastDrag: 0.3,
+  reverseDelay: 0.3,
+  maxSteer: 0.52, steerRate: 2.2, steerFalloff: 19,
+  grip: 9.5, slideGrip: 1.2,
+};
+
+/** Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300, charger). */
+export const BODY_SPECS: readonly CarSpec[] = [SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER];
 
 /** What's the same for every car. */
 export const VEHICLE = {

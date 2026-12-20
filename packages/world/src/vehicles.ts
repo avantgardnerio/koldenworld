@@ -22,7 +22,7 @@ export type VehicleModel = (typeof VEHICLE_MODELS)[number];
  */
 const BODY_SHARE: Record<(typeof BODIES)[number], number> = {
   sedan: 38, pickup: 17.8, hatchback: 6, crossover: 17, suv: 12.8, minivan: 5.4, coupe: 2.5,
-  chrysler300: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
+  chrysler300: 0, charger: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
 };
 const POLICE_SHARE = 2;
 /** Each placed car's model and how common it is: every body in every paint, and the police car on patrol. */

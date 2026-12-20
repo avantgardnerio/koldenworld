@@ -14,6 +14,7 @@ const OTHER_SHAPES = [
   { length: 5.15, width: 1.98, height: 1.76, wheelbase: 3.03, track: 1.7, wheelRadius: 0.35, wheelWidth: 0.23 },
   { length: 4.5, width: 1.9, height: 1.25, wheelbase: 2.55, track: 1.6, wheelRadius: 0.34, wheelWidth: 0.26 },
   { length: 5.04, width: 1.9, height: 1.48, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.24 },
+  { length: 5.04, width: 1.9, height: 1.46, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.25 },
 ];
 
 describe("sedanMesh", () => {

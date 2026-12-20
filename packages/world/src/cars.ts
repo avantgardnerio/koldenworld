@@ -42,7 +42,8 @@
 // minivan (a short hood under a long raked windshield) and a sports coupe (low,
 // a long hood, a fastback, no B pillar to speak of). Then the signature models:
 // the Chrysler 300 (a long slab-sided sedan, its beltline high and its windows
-// a slit, a big upright chrome grille).
+// a slit, a big upright chrome grille); the Dodge Charger (its platform, lower,
+// a fastback roof, a slim grille, one taillight across the tail).
 
 import { Builder } from "./aircraft.ts";
 import { GLYPH_H, textColumns, textRuns } from "./glyphs.ts";
@@ -86,8 +87,8 @@ export const BROKEN = { none: 0, left: 1, right: 2 } as const;
 export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
 
 /** The bodies, by index (sim's BODY_SPECS in the same order). */
-export const BODIES = ["sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300"] as const;
-export const BODY = { sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7 } as const;
+export const BODIES = ["sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger"] as const;
+export const BODY = { sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7, charger: 8 } as const;
 
 /**
  * Every car model, by index: the sedan in each paint (VEHICLE_MODELS' order: what traffic is placed as), then each with
@@ -141,6 +142,9 @@ interface Lines {
   grilleWidth?: number;        // the grille's half width, of the body's (0.38 unless said)
   chromeGrille?: number;       // a chrome surround on the grille, and this many chrome bars across it
   chromeRims?: boolean;
+  slimGrille?: boolean;        // a slim dark band across the nose, the headlights at its ends; an intake below
+  racetrack?: boolean;         // one taillight across the whole tail
+  spoiler?: boolean;           // a lip on the trunk's edge
   badge?: readonly [string, string];  // its brand and model, on the tail: left and right as seen from behind
 }
 const SEDAN_LINES: Lines = {
@@ -203,8 +207,21 @@ const CHRYSLER_300_LINES: Lines = {
   nose: 0.4, tail: 0.44, widest: 0.74, grille: 0.42,
   grilleWidth: 0.5, chromeGrille: 4, chromeRims: true, badge: ["Christer", "400"],
 };
+/**
+ * The Dodge Charger's (2015 on), the 300's platform made mean: lower, the roof short and falling away fastback-style
+ * to a short deck with a lip; a slim grille across the nose between slim headlights, an intake under it; the
+ * "racetrack", one taillight across the whole tail.
+ */
+const CHARGER_LINES: Lines = {
+  sill: 0.25, archClear: 0.05, cowl: 0.75, roofFront: -0.25, roofBack: -0.85, deck: -1.85,
+  aPillar: 0.32, bPillar: [-0.5, -0.6], cPillar: 0.3, doors: [0.7, -1.2],
+  belt: { nose: 0.74, hood: 0.86, cowl: 0.96, deck: 1.0, tail: 0.96 }, roofWidth: 0.7,
+  nose: 0.36, tail: 0.42, widest: 0.7, grille: 0.38,
+  slimGrille: true, racetrack: true, spoiler: true, badge: ["Dodger", "Chaser"],
+};
 const BODY_LINES: readonly Lines[] = [
   SEDAN_LINES, PICKUP_LINES, HATCHBACK_LINES, CROSSOVER_LINES, SUV_LINES, MINIVAN_LINES, COUPE_LINES, CHRYSLER_300_LINES,
+  CHARGER_LINES,
 ];
 
 /** Every car model (CAR_MODEL_COUNT of them, in their order), from each body's shape (BODIES' order: sim's BODY_SPECS). */
@@ -348,9 +365,17 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
   const noseTop = at(belt, yF), tailTop = at(belt, yR), kF = pinch(yF), kR = pinch(yR);
   const gw = S.grilleWidth ?? 0.38, lampIn = Math.max(0.45, gw + 0.05);
   for (const side of [1, -1]) {
-    face(yF + 0.005, side * lampIn * W * kF, side * 0.86 * W * kF, noseTop - 0.13, noseTop - 0.03, SWATCH.headlight);
-    face(yR - 0.005, side * 0.5 * W * kR, side * 0.88 * W * kR, tailTop - 0.14, tailTop - 0.04, SWATCH.taillight);
+    if (!S.slimGrille) face(yF + 0.005, side * lampIn * W * kF, side * 0.86 * W * kF, noseTop - 0.13, noseTop - 0.03, SWATCH.headlight);
+    if (!S.racetrack) face(yR - 0.005, side * 0.5 * W * kR, side * 0.88 * W * kR, tailTop - 0.14, tailTop - 0.04, SWATCH.taillight);
   }
+  if (S.slimGrille) {
+    // A dark band across the nose's top, slim headlights over its ends; an intake low in the bumper.
+    face(yF + 0.005, -0.86 * W * kF, 0.86 * W * kF, noseTop - 0.14, noseTop - 0.05, SWATCH.dark);
+    for (const side of [1, -1]) face(yF + 0.01, side * 0.58 * W * kF, side * 0.86 * W * kF, noseTop - 0.12, noseTop - 0.06, SWATCH.headlight);
+    face(yF + 0.005, -0.6 * W * kF, 0.6 * W * kF, S.grille, S.grille + 0.12, SWATCH.dark);
+  }
+  if (S.racetrack) face(yR - 0.005, -0.9 * W * kR, 0.9 * W * kR, tailTop - 0.12, tailTop - 0.05, SWATCH.taillight);
+  if (S.spoiler) b.box(-0.8 * W * kR, 0.8 * W * kR, yR + 0.02, yR + 0.16, tailTop + 0.03, tailTop + 0.06, paint);
   if (fine && S.badge) {
     // The badges: BADGE m tall (a pixel a seventh of that), centered on each half of the tail below the lights,
     // narrower if a name is too long for its half. Seen from behind, the car's left (x < 0) is on the left.
@@ -365,7 +390,9 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
     });
   }
   const [gx, g0, g1] = [gw * W * kF, S.grille, noseTop - 0.05];
-  if (S.chromeGrille === undefined) face(yF + 0.005, -gx, gx, g0, g1, SWATCH.dark);
+  if (S.slimGrille) {
+    // Drawn above.
+  } else if (S.chromeGrille === undefined) face(yF + 0.005, -gx, gx, g0, g1, SWATCH.dark);
   else {
     // Standing proud of the nose: a chrome surround, the dark grille inside it, chrome bars across.
     b.box(-gx - 0.03, gx + 0.03, yF - 0.02, yF + 0.025, g0 - 0.03, g1 + 0.03, SWATCH.chrome);
