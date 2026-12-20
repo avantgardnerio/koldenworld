@@ -177,12 +177,46 @@ export const CROSSTREK: CarSpec = {
   grip: 9.5, slideGrip: 1.3,
 };
 
+/** A BMW X5 (2014 to 2018): a big SUV that drives small; quick (its six), planted. */
+export const X5: CarSpec = {
+  length: 4.92, width: 1.94, height: 1.76, wheelbase: 2.93, track: 1.64, wheelRadius: 0.38, wheelWidth: 0.27,
+  accel: 6, brake: 12, reverseMax: 7, maxSpeed: 58,
+  drag: 0.0015, engineBrake: 2, coastDrag: 0.33,
+  reverseDelay: 0.3,
+  maxSteer: 0.53, steerRate: 2.2, steerFalloff: 18,
+  grip: 9.5, slideGrip: 1.2,
+};
+
+/** A Toyota Prius (2010 to 2015): light, slow, slippery through the air; quiet. */
+export const PRIUS: CarSpec = {
+  length: 4.48, width: 1.75, height: 1.49, wheelbase: 2.7, track: 1.53, wheelRadius: 0.31, wheelWidth: 0.2,
+  accel: 3.6, brake: 11.5, reverseMax: 7, maxSpeed: 47,
+  drag: 0.001, engineBrake: 1.6, coastDrag: 0.25,
+  reverseDelay: 0.3,
+  maxSteer: 0.57, steerRate: 2.3, steerFalloff: 17,
+  grip: 8.5, slideGrip: 1.2,
+};
+
+/** A Chevrolet Tahoe (2015 to 2020): big and heavy on a truck's frame; its V8 pulls, it doesn't stop or turn quickly. */
+export const TAHOE: CarSpec = {
+  length: 5.18, width: 2.04, height: 1.89, wheelbase: 2.95, track: 1.74, wheelRadius: 0.4, wheelWidth: 0.28,
+  accel: 4.5, brake: 9.5, reverseMax: 6, maxSpeed: 50,
+  drag: 0.0018, engineBrake: 2.3, coastDrag: 0.36,
+  reverseDelay: 0.3,
+  maxSteer: 0.5, steerRate: 1.9, steerFalloff: 15,
+  grip: 7.5, slideGrip: 1.05,
+};
+
+/** A Chevrolet Suburban (2015 to 2020): the Tahoe, half a meter longer and heavier. */
+export const SUBURBAN: CarSpec = { ...TAHOE, length: 5.7, wheelbase: 3.3, accel: 4.2, brake: 9, maxSteer: 0.48 };
+
 /**
  * Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300,
- * charger, rangeRover, crosstrek).
+ * charger, rangeRover, crosstrek, x5, prius, tahoe, suburban).
  */
 export const BODY_SPECS: readonly CarSpec[] = [
   SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER, RANGE_ROVER, CROSSTREK,
+  X5, PRIUS, TAHOE, SUBURBAN,
 ];
 
 /** What's the same for every car. */

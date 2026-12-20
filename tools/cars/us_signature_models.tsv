@@ -1,6 +1,6 @@
 make	model	build	brand	badge
 Ford	F-Series pickup	full-size pickup	Forde	F-160
-Chevrolet	C, K, R, V-Series pickup/Silverado	full-size pickup	Chevlon	Silvero
+Chevrolet	C, K, R, V-Series pickup/Silverado	full-size pickup	Chevronet	Silvero
 GMC	C, K, R, V-series pickup/Sierra	full-size pickup	Gemco	Sierro
 Dodge	Ram Pickup	ram	Dodger	Ramm
 Toyota	Tacoma	tacoma	Toyoka	Tacompa
@@ -20,18 +20,18 @@ Ford	Flex	flex	Forde	Flux
 Dodge	Charger (2006 on)	charger	Dodger	Chaser
 Chrysler/Daimler Chrysler	300M/300/300C/300S	chrysler 300	Christer	400
 Cadillac	CTS/CTC	cts	Caddock	CTX
-BMW	3-series	bmw 3	Bavaro	3-Line
+BMW	3-series	bmw 3	WMB	3-Line
 Mercedes Benz	S Class (1995 on)	s-class	Mercator	Z-Class
 Jeep (Includes Willys/Kaiser-Jeep)	YJ series/Wrangler	wrangler	Jeap	Rangler
 Toyota	4-Runner	4runner	Toyoka	5Runner
 Toyota	FJ Cruiser	fj cruiser	Toyoka	FJ Bruiser
 Nissan/Datsun	Xterra	xterra	Nisson	Exterra
-Chevrolet	Fullsize Blazer/Tahoe	tahoe	Chevlon	Tahoma
-Chevrolet	Suburban (2004 on)	tahoe	Chevlon	Exurban
+Chevrolet	Fullsize Blazer/Tahoe	tahoe	Chevronet	Tahoma
+Chevrolet	Suburban (2004 on)	tahoe	Chevronet	Exurban
 GMC	Suburban/Yukon XL (2004 on)	tahoe	Gemco	Yukonn XL
 Ford	Expedition	expedition	Forde	Expeditor
 Land Rover	Range Rover	range rover	Landroamer	RoveRanger
-BMW	X5	x5	Bavaro	V5
+BMW	X5	x5	WMB	V5
 Cadillac	Escalade/ESV (2004 on)	escalade	Caddock	Escapade
 Lexus	RX300/350	lexus rx	Lexor	RZ
 Lexus	RX330/350/400h/450h	lexus rx	Lexor	RZ
@@ -40,8 +40,8 @@ Honda	Odyssey	odyssey	Hondo	Oddity
 Toyota	Sienna	sienna	Toyoka	Sierna
 Dodge	Caravan/Grand Caravan	grand caravan	Dodger	Grand Caravel
 Ford	Mustang/Mustang II	mustang	Forde	Stallion
-Chevrolet	Camaro	camaro	Chevlon	Camaron
-Chevrolet	Corvette	corvette	Chevlon	Corsette
+Chevrolet	Camaro	camaro	Chevronet	Camaron
+Chevrolet	Corvette	corvette	Chevronet	Corsette
 Mazda	Miata/MX-5	miata	Mazuma	Miasma
 Porsche	911/996	911	Portia	411
 Ford	E-Series Van/Econoline	e-series	Forde	E-Hauler

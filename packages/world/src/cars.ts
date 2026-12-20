@@ -46,7 +46,10 @@
 // a fastback roof, a slim grille, one taillight across the tail); the Range
 // Rover (upright and square, its roof floating on black pillars, its name
 // across the hood); the Subaru Crosstrek (a lifted hatchback in black
-// cladding, roof rails).
+// cladding, roof rails); the BMW X5 (the kidney grille, chrome under the
+// glass); the Toyota Prius (a wedge, glass across its chopped tail); the
+// Chevrolet Tahoe and Suburban (square, a thick chrome bar across the grille,
+// side steps).
 
 import { Builder } from "./aircraft.ts";
 import { GLYPH_H, textColumns, textRuns } from "./glyphs.ts";
@@ -76,6 +79,8 @@ const MODEL_COLORS = {
   plasmaYellow: "#d9c53a",    // Plasma Yellow
   khaki: "#8b8f7e",           // Cool Gray Khaki
   horizonBlue: "#6f8fae",     // Horizon Blue
+  carbonBlack: "#18202e",     // BMW's Carbon Black (a blue-black)
+  seaGlass: "#9fc9c0",        // Toyota's Sea Glass Pearl
 } as const;
 export type Paint = (typeof CAR_PAINTS)[number] | keyof typeof MODEL_COLORS;
 
@@ -116,10 +121,11 @@ export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
 /** The bodies, by index (sim's BODY_SPECS in the same order). */
 export const BODIES = [
   "sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger", "rangeRover", "crosstrek",
+  "x5", "prius", "tahoe", "suburban",
 ] as const;
 export const BODY = {
   sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7, charger: 8, rangeRover: 9,
-  crosstrek: 10,
+  crosstrek: 10, x5: 11, prius: 12, tahoe: 13, suburban: 14,
 } as const;
 
 /**
@@ -183,6 +189,11 @@ interface Lines {
   noseLetters?: string;        // spelled across the nose above the grille, up close
   cladding?: boolean;          // black plastic: flared arches, the sills, the bumpers' feet
   roofRails?: boolean;         // a rail along each side of the roof (the roof that much lower, under the car's height)
+  barWidth?: number;           // how thick the chrome grille's bars are, m (0.016 unless said)
+  kidneys?: boolean;           // the grille a pair of upright chrome-framed openings either side of the middle
+  beltTrim?: boolean;          // a chrome line under the side glass
+  tailGlass?: boolean;         // a strip of glass across the tail between the lights
+  runningBoards?: boolean;     // a step along each side between the wheels
   paints?: readonly (readonly [Paint, number])[];  // its own eight paints and how common each is (CAR_PAINTS', unless)
   badge?: readonly [string, string];  // its brand and model, on the tail: left and right as seen from behind
 }
@@ -288,9 +299,49 @@ const CROSSTREK_LINES: Lines = {
     ["sunshineOrange", 14], ["khaki", 16], ["horizonBlue", 12], ["plasmaYellow", 8], ["white", 15], ["black", 12], ["gray", 13], ["red", 10],
   ],
 };
+/**
+ * The BMW X5's (2014 to 2018): a long-hooded, tall but sporty SUV; the twin kidney grille in chrome between angled
+ * headlights, chrome under the side glass, big wheels.
+ */
+const X5_LINES: Lines = {
+  sill: 0.45, archClear: 0.06, cowl: 0.95, roofFront: 0.25, roofBack: -1.85, deck: -2.2,
+  aPillar: 0.3, bPillar: [-0.2, -0.3], cPillar: 0.3, doors: [0.9, -1.15],
+  belt: { nose: 0.98, hood: 1.06, cowl: 1.1, deck: 1.15, tail: 1.1 }, roofWidth: 0.82,
+  nose: 0.5, tail: 0.58, widest: 0.9, grille: 0.52,
+  grilleWidth: 0.26, kidneys: true, beltTrim: true, badge: ["WMB", "V5"],
+  paints: [["black", 26], ["white", 22], ["gray", 16], ["silver", 12], ["navy", 10], ["carbonBlack", 6], ["maroon", 4], ["champagne", 4]],
+};
+/**
+ * The Toyota Prius's (2010 to 2015): a wedge. A low nose under a long windshield raked up to a roof that peaks over
+ * the front seats and slopes all the way back to a high, chopped tail; a strip of glass across the tail between the
+ * lights; a small grille.
+ */
+const PRIUS_LINES: Lines = {
+  sill: 0.22, archClear: 0.07, cowl: 1.25, roofFront: 0.0, roofBack: -0.6, deck: -2.02,
+  aPillar: 0.3, bPillar: [-0.25, -0.35], cPillar: 0.3, doors: [0.85, -1.0],
+  belt: { nose: 0.62, hood: 0.76, cowl: 0.84, deck: 0.98, tail: 0.92 }, roofWidth: 0.74,
+  nose: 0.36, tail: 0.45, widest: 0.58, grille: 0.38,
+  grilleWidth: 0.3, tailGlass: true, badge: ["Toyoka", "Pious"],
+  paints: [["white", 26], ["silver", 20], ["gray", 16], ["black", 12], ["blue", 9], ["seaGlass", 7], ["red", 6], ["champagne", 4]],
+};
+/**
+ * The Chevrolet Tahoe's (2015 to 2020): a big square body on a frame, the hood high and flat, upright everywhere; a
+ * tall grille split by one thick chrome bar, steps along the sides, roof rails. The Suburban is the same, longer
+ * (SUBURBAN_LINES).
+ */
+const TAHOE_LINES: Lines = {
+  sill: 0.5, archClear: 0.06, cowl: 1.1, roofFront: 0.35, roofBack: -2.25, deck: -2.34,
+  aPillar: 0.3, bPillar: [-0.05, -0.18], cPillar: 0.25, doors: [1.0, -1.15],
+  belt: { nose: 1.15, hood: 1.2, cowl: 1.22, deck: 1.25, tail: 1.22 }, roofWidth: 0.86,
+  nose: 0.6, tail: 0.62, widest: 0.98, grille: 0.6,
+  grilleWidth: 0.55, chromeGrille: 1, barWidth: 0.08, runningBoards: true, roofRails: true, badge: ["Chevronet", "Tahoma"],
+  paints: [["black", 28], ["white", 20], ["gray", 14], ["silver", 12], ["navy", 8], ["maroon", 8], ["champagne", 6], ["racingGreen", 4]],
+};
+/** The Chevrolet Suburban's: the Tahoe's, half a meter longer behind the doors. */
+const SUBURBAN_LINES: Lines = { ...TAHOE_LINES, roofBack: -2.5, deck: -2.6, doors: [1.0, -1.25], badge: ["Chevronet", "Exurban"] };
 const BODY_LINES: readonly Lines[] = [
   SEDAN_LINES, PICKUP_LINES, HATCHBACK_LINES, CROSSOVER_LINES, SUV_LINES, MINIVAN_LINES, COUPE_LINES, CHRYSLER_300_LINES,
-  CHARGER_LINES, RANGE_ROVER_LINES, CROSSTREK_LINES,
+  CHARGER_LINES, RANGE_ROVER_LINES, CROSSTREK_LINES, X5_LINES, PRIUS_LINES, TAHOE_LINES, SUBURBAN_LINES,
 ];
 
 /** A body's eight paints (its models' paint slots, in order) and how common each is. */
@@ -451,6 +502,26 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
     face(yF + 0.005, -0.6 * W * kF, 0.6 * W * kF, S.grille, S.grille + 0.12, SWATCH.dark);
   }
   if (S.racetrack) face(yR - 0.005, -0.9 * W * kR, 0.9 * W * kR, tailTop - 0.12, tailTop - 0.05, SWATCH.taillight);
+  if (S.tailGlass) face(yR - 0.006, -0.48 * W * kR, 0.48 * W * kR, tailTop - 0.15, tailTop - 0.03, SWATCH.glass);
+  if (S.beltTrim) {
+    // Chrome along the beltline under the side glass, following it from the A pillar to the last one.
+    const inGlass = ys.filter((y) => y <= pillars[0]! && y >= pillars[3]!);
+    for (let i = 0; i + 1 < inGlass.length; i++) {
+      const [ya, yb] = [inGlass[i]!, inGlass[i + 1]!], [za, zb] = [at(belt, ya), at(belt, yb)];
+      for (const side of [1, -1]) {
+        const x = side * 0.958 * W;
+        b.quad([x, ya, za - 0.018], [x, yb, zb - 0.018], [x, yb, zb + 0.008], [x, ya, za + 0.008], SWATCH.chrome);
+      }
+    }
+  }
+  if (S.runningBoards) {
+    // A dark step along each side between the wheels, below the sill.
+    const R = r + S.archClear, [y0, y1] = [axleR + R + 0.05, axleF - R - 0.05];
+    for (const side of [1, -1]) {
+      const [xa, xb] = [side * 0.88 * W, side * (W + 0.06)];
+      b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, S.sill - 0.15, S.sill - 0.1, SWATCH.dark);
+    }
+  }
   if (S.spoiler) b.box(-0.8 * W * kR, 0.8 * W * kR, yR + 0.02, yR + 0.16, tailTop + 0.03, tailTop + 0.06, paint);
   // Chrome letters on an end face (y), centered on x, their top at z1, a pixel px; reading left to right as seen from
   // that end (from behind, toward +x; from the front, toward −x).
@@ -521,14 +592,24 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
   const [gx, g0, g1] = [gw * W * kF, S.grille, noseTop - 0.05];
   if (S.slimGrille) {
     // Drawn above.
+  } else if (S.kidneys) {
+    // Two upright openings either side of the middle, each dark in a chrome frame standing proud; an intake below.
+    const [x0, z0, z1] = [0.025, noseTop - 0.25, noseTop - 0.04];
+    for (const side of [1, -1]) {
+      const [xa, xb] = [side * x0, side * gx];
+      b.box(Math.min(xa, xb) - 0.015, Math.max(xa, xb) + 0.015, yF - 0.02, yF + 0.025, z0 - 0.015, z1 + 0.015, SWATCH.chrome);
+      face(yF + 0.03, Math.min(xa, xb), Math.max(xa, xb), z0, z1, SWATCH.dark);
+    }
+    face(yF + 0.005, -0.6 * W * kF, 0.6 * W * kF, S.grille, S.grille + 0.12, SWATCH.dark);
   } else if (S.chromeGrille === undefined) face(yF + 0.005, -gx, gx, g0, g1, SWATCH.dark);
   else {
     // Standing proud of the nose: a chrome surround, the dark grille inside it, chrome bars across.
     b.box(-gx - 0.03, gx + 0.03, yF - 0.02, yF + 0.025, g0 - 0.03, g1 + 0.03, SWATCH.chrome);
     face(yF + 0.03, -gx, gx, g0, g1, SWATCH.dark);
+    const bar = (S.barWidth ?? 0.016) / 2;
     for (let k = 1; k <= S.chromeGrille; k++) {
       const z = g0 + ((g1 - g0) * k) / (S.chromeGrille + 1);
-      b.box(-gx, gx, yF + 0.025, yF + 0.04, z - 0.008, z + 0.008, SWATCH.chrome);
+      b.box(-gx - (bar > 0.02 ? 0.03 : 0), gx + (bar > 0.02 ? 0.03 : 0), yF + 0.025, yF + 0.04, z - bar, z + bar, SWATCH.chrome);
     }
   }
   // Mirrors, at the windshield's foot.
