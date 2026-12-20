@@ -15,6 +15,7 @@ const OTHER_SHAPES = [
   { length: 4.5, width: 1.9, height: 1.25, wheelbase: 2.55, track: 1.6, wheelRadius: 0.34, wheelWidth: 0.26 },
   { length: 5.04, width: 1.9, height: 1.48, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.24 },
   { length: 5.04, width: 1.9, height: 1.46, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.25 },
+  { length: 5.0, width: 1.98, height: 1.84, wheelbase: 2.92, track: 1.69, wheelRadius: 0.4, wheelWidth: 0.27 },
 ];
 
 describe("sedanMesh", () => {
@@ -95,7 +96,7 @@ describe("sedanMesh", () => {
   it("badges a signature model's tail up close: chrome letters on either side, behind it; none from afar", () => {
     const shapes = [SHAPE, PICKUP_SHAPE, ...OTHER_SHAPES], model = bodyModel(BODY.chrysler300, 0);
     const behind = (m: { positions: Float32Array; uvs: Float32Array }) => {
-      const tail = -OTHER_SHAPES.at(-1)!.length / 2, xs: number[] = [];
+      const tail = -OTHER_SHAPES[BODY.chrysler300 - 2]!.length / 2, xs: number[] = [];
       for (let i = 0; i < m.positions.length / 3; i++) {
         const chrome = Math.round(m.uvs[2 * i]! * 32 - 0.5) === 21;
         if (chrome && m.positions[3 * i + 1]! < tail - 0.004) xs.push(m.positions[3 * i]!);

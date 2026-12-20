@@ -157,8 +157,23 @@ export const CHARGER: CarSpec = {
   grip: 9.5, slideGrip: 1.2,
 };
 
-/** Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300, charger). */
-export const BODY_SPECS: readonly CarSpec[] = [SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER];
+/** A Range Rover (2013 to 2021): big and tall on big wheels, heavy, but strong (its supercharged V8). */
+export const RANGE_ROVER: CarSpec = {
+  length: 5.0, width: 1.98, height: 1.84, wheelbase: 2.92, track: 1.69, wheelRadius: 0.4, wheelWidth: 0.27,
+  accel: 5.5, brake: 10.5, reverseMax: 6, maxSpeed: 58,
+  drag: 0.0016, engineBrake: 2.1, coastDrag: 0.34,
+  reverseDelay: 0.3,
+  maxSteer: 0.52, steerRate: 2, steerFalloff: 17,
+  grip: 8.5, slideGrip: 1.1,
+};
+
+/**
+ * Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300,
+ * charger, rangeRover).
+ */
+export const BODY_SPECS: readonly CarSpec[] = [
+  SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300, CHARGER, RANGE_ROVER,
+];
 
 /** What's the same for every car. */
 export const VEHICLE = {

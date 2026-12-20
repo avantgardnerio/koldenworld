@@ -43,7 +43,9 @@
 // a long hood, a fastback, no B pillar to speak of). Then the signature models:
 // the Chrysler 300 (a long slab-sided sedan, its beltline high and its windows
 // a slit, a big upright chrome grille); the Dodge Charger (its platform, lower,
-// a fastback roof, a slim grille, one taillight across the tail).
+// a fastback roof, a slim grille, one taillight across the tail); the Range
+// Rover (upright and square, its roof floating on black pillars, its name
+// across the hood).
 
 import { Builder } from "./aircraft.ts";
 import { GLYPH_H, textColumns, textRuns } from "./glyphs.ts";
@@ -87,8 +89,12 @@ export const BROKEN = { none: 0, left: 1, right: 2 } as const;
 export const LIGHTS = { off: 0, red: 1, blue: 2 } as const;
 
 /** The bodies, by index (sim's BODY_SPECS in the same order). */
-export const BODIES = ["sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger"] as const;
-export const BODY = { sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7, charger: 8 } as const;
+export const BODIES = [
+  "sedan", "pickup", "hatchback", "crossover", "suv", "minivan", "coupe", "chrysler300", "charger", "rangeRover",
+] as const;
+export const BODY = {
+  sedan: 0, pickup: 1, hatchback: 2, crossover: 3, suv: 4, minivan: 5, coupe: 6, chrysler300: 7, charger: 8, rangeRover: 9,
+} as const;
 
 /**
  * Every car model, by index: the sedan in each paint (VEHICLE_MODELS' order: what traffic is placed as), then each with
@@ -145,6 +151,10 @@ interface Lines {
   slimGrille?: boolean;        // a slim dark band across the nose, the headlights at its ends; an intake below
   racetrack?: boolean;         // one taillight across the whole tail
   spoiler?: boolean;           // a lip on the trunk's edge
+  blackPillars?: boolean;      // every pillar dark: the roof floats over the glass
+  fenderVents?: boolean;       // a slot on each front fender, behind the wheel
+  sillTrim?: boolean;          // a chrome strip along each side between the wheels
+  noseLetters?: string;        // spelled across the nose above the grille, up close
   badge?: readonly [string, string];  // its brand and model, on the tail: left and right as seen from behind
 }
 const SEDAN_LINES: Lines = {
@@ -219,9 +229,22 @@ const CHARGER_LINES: Lines = {
   nose: 0.36, tail: 0.42, widest: 0.7, grille: 0.38,
   slimGrille: true, racetrack: true, spoiler: true, badge: ["Dodger", "Chaser"],
 };
+/**
+ * The Range Rover's (2013 to 2021): big, upright and square, short overhangs, a flat clamshell hood, the waist rising a
+ * little to the tail under a long flat roof that floats on blacked-out pillars; slim lights and a dark grille between
+ * them, the name across the hood's front; a vent on each front fender, chrome along the sills.
+ */
+const RANGE_ROVER_LINES: Lines = {
+  sill: 0.46, archClear: 0.06, cowl: 1.0, roofFront: 0.3, roofBack: -2.05, deck: -2.25,
+  aPillar: 0.3, bPillar: [-0.15, -0.27], cPillar: 0.28, doors: [0.9, -1.2],
+  belt: { nose: 1.05, hood: 1.1, cowl: 1.13, deck: 1.2, tail: 1.16 }, roofWidth: 0.86,
+  nose: 0.55, tail: 0.6, widest: 0.95, grille: 0.55,
+  slimGrille: true, blackPillars: true, fenderVents: true, sillTrim: true, noseLetters: "RoveRanger",
+  badge: ["Landroamer", "RoveRanger"],
+};
 const BODY_LINES: readonly Lines[] = [
   SEDAN_LINES, PICKUP_LINES, HATCHBACK_LINES, CROSSOVER_LINES, SUV_LINES, MINIVAN_LINES, COUPE_LINES, CHRYSLER_300_LINES,
-  CHARGER_LINES,
+  CHARGER_LINES, RANGE_ROVER_LINES,
 ];
 
 /** Every car model (CAR_MODEL_COUNT of them, in their order), from each body's shape (BODIES' order: sim's BODY_SPECS). */
@@ -339,6 +362,7 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
   const swatch = (e: number, y: number) => {
     const t = TAGS[e]!;
     return t === "bottom" ? SWATCH.dark : t === "glass" && glassSide(y) ? SWATCH.glass
+      : t === "glass" && S.blackPillars ? SWATCH.dark
       : t === "roof" && glassTop(y) ? SWATCH.glass : white(e, y) ? SWATCH.policeWhite : paint;
   };
   for (let i = 0; i + 1 < ys.length; i++) {
@@ -376,18 +400,42 @@ function bodyMesh(s: CarShape, S: Lines, paint: number, broken: number, lights?:
   }
   if (S.racetrack) face(yR - 0.005, -0.9 * W * kR, 0.9 * W * kR, tailTop - 0.12, tailTop - 0.05, SWATCH.taillight);
   if (S.spoiler) b.box(-0.8 * W * kR, 0.8 * W * kR, yR + 0.02, yR + 0.16, tailTop + 0.03, tailTop + 0.06, paint);
+  // Chrome letters on an end face (y), centered on x, their top at z1, a pixel px; reading left to right as seen from
+  // that end (from behind, toward +x; from the front, toward −x).
+  const letters = (text: string, x: number, z1: number, y: number, px: number) => {
+    const dir = y > 0 ? -1 : 1, x0 = x - (dir * px * textColumns(text)) / 2;
+    for (const [c, r, n] of textRuns(text)) {
+      const [xa, xb, za, zb] = [x0 + dir * c * px, x0 + dir * (c + n) * px, z1 - (r + 1) * px, z1 - r * px];
+      b.quad([xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb], SWATCH.chrome);
+    }
+  };
   if (fine && S.badge) {
     // The badges: BADGE m tall (a pixel a seventh of that), centered on each half of the tail below the lights,
     // narrower if a name is too long for its half. Seen from behind, the car's left (x < 0) is on the left.
-    const BADGE = 0.05, z1 = tailTop - 0.2, half = 0.8 * W * kR, y = yR - 0.006;
+    const BADGE = 0.05, half = 0.8 * W * kR;
     S.badge.forEach((text, i) => {
       const px = Math.min(BADGE / GLYPH_H, (0.8 * half) / Math.max(1, textColumns(text)));
-      const x0 = (i === 0 ? -half / 2 : half / 2) - (px * textColumns(text)) / 2;
-      for (const [c, r, n] of textRuns(text)) {
-        const [xa, xb, za, zb] = [x0 + c * px, x0 + (c + n) * px, z1 - (r + 1) * px, z1 - r * px];
-        b.quad([xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb], SWATCH.chrome);
-      }
+      letters(text, i === 0 ? -half / 2 : half / 2, tailTop - 0.2, yR - 0.006, px);
     });
+  }
+  // Spelled across the nose's top edge, over the grille: as tall as fits above it.
+  if (fine && S.noseLetters) letters(S.noseLetters, 0, noseTop - 0.006, yF + 0.006, Math.min(0.036 / GLYPH_H, (1.2 * W) / textColumns(S.noseLetters)));
+  if (S.fenderVents) {
+    // A dark slot on each front fender behind the wheel, chrome above it.
+    const [y0, y1, z] = [axleF - r - S.archClear - 0.38, axleF - r - S.archClear - 0.1, S.widest];
+    for (const side of [1, -1]) {
+      const [xa, xb] = [side * 0.995 * W, side * (W + 0.012)];
+      b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, z - 0.05, z + 0.01, SWATCH.dark);
+      b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, z + 0.01, z + 0.025, SWATCH.chrome);
+    }
+  }
+  if (S.sillTrim) {
+    // Chrome along each side's foot between the arches.
+    const [y0, y1, z] = [axleR + r + S.archClear, axleF - r - S.archClear, S.sill + 0.04];
+    for (const side of [1, -1]) {
+      const [xa, xb] = [side * 0.94 * W, side * 0.975 * W];
+      b.box(Math.min(xa, xb), Math.max(xa, xb), y0, y1, z, z + 0.05, SWATCH.chrome);
+    }
   }
   const [gx, g0, g1] = [gw * W * kF, S.grille, noseTop - 0.05];
   if (S.slimGrille) {
