@@ -1,0 +1,239 @@
+make	model	category
+Ford	F-Series pickup	fullsize_pickup
+Chevrolet	C, K, R, V-Series pickup/Silverado	fullsize_pickup
+Toyota	Camry	family_sedan
+Honda	Accord	family_sedan
+Honda	Civic/CRX, del Sol	economy
+Dodge	Ram Pickup	fullsize_pickup
+Honda	CR-V	crossover
+Toyota	Corolla	economy
+Toyota	Prius	hybrid_ev
+Ford	Escape	crossover
+Toyota	RAV4	crossover
+Toyota	Tacoma	midsize_pickup
+Nissan/Datsun	Altima	family_sedan
+GMC	C, K, R, V-series pickup/Sierra	fullsize_pickup
+Ford	Focus	economy
+Ford	Ranger	midsize_pickup
+Chevrolet	Impala/Caprice (2014 on)	fullsize_sedan
+Toyota	Highlander	crossover
+Subaru	Forester	crossover
+Honda	Odyssey	minivan
+Subaru	Outback (2003 on)	crossover
+Ford	Fusion	family_sedan
+Dodge	Caravan/Grand Caravan	minivan
+Ford	Explorer Sport Trac	offroad_suv
+Chevrolet	Equinox	crossover
+Ford	Mustang/Mustang II	sports
+Hyundai	Sonata	family_sedan
+Chevrolet	Malibu/Malibu Maxx	family_sedan
+Toyota	Tundra	fullsize_pickup
+Toyota	Sienna	minivan
+Chevrolet	Fullsize Blazer/Tahoe	fullsize_suv
+Jeep (Includes Willys/Kaiser-Jeep)	Cherokee (1984 on)	offroad_suv
+Hyundai	Elantra	economy
+Jeep (Includes Willys/Kaiser-Jeep)	YJ series/Wrangler	offroad_suv
+Honda	Pilot	crossover
+Chrysler/Daimler Chrysler	Town and Country	minivan
+Volkswagen	Jetta/Jetta SportsWagen	economy
+Ford	Taurus/Taurus X	fullsize_sedan
+Toyota	4-Runner	offroad_suv
+BMW	3-series	luxury_sedan
+Toyota	Avalon	fullsize_sedan
+Chevrolet	S-10/T-10 Pickup	midsize_pickup
+Lexus	ES-250/300/300h/330/ 350	luxury_sedan
+Nissan/Datsun	Rogue	crossover
+Ford	Edge	crossover
+Nissan/Datsun	Sentra	economy
+Jeep (Includes Willys/Kaiser-Jeep)	Grand Cherokee (2014 on)	offroad_suv
+Hyundai	Santa Fe	crossover
+Mazda	Mazda3	economy
+Ford	Expedition	fullsize_suv
+Dodge	Dakota	midsize_pickup
+Chevrolet	Cruze	economy
+Lexus	RX300/350	luxury_suv
+Nissan/Datsun	Frontier (1998 on)	midsize_pickup
+KIA	Sorento	crossover
+Subaru	Legacy/Outback (thru 2003)	family_sedan
+Buick	LeSabre/Centurion/Wildcat	fullsize_sedan
+Chevrolet	Corvette	sports
+Ford	Bronco (thru 1977)/Bronco II/Explorer/Explorer Sport	offroad_suv
+Honda	Fit	economy
+Subaru	Impreza	economy
+Chevrolet	TrailBlazer (2003 on)	offroad_suv
+KIA	Optima	family_sedan
+Nissan/Datsun	Versa	economy
+Jeep (Includes Willys/Kaiser-Jeep)	Liberty	offroad_suv
+Volkswagen	Passat (CC 2008-2011)	family_sedan
+Buick	LaCrosse	fullsize_sedan
+KIA	Soul	economy
+Nissan/Datsun	810/Maxima	family_sedan
+Nissan/Datsun	Murano	crossover
+Chevrolet	Camaro	sports
+Chevrolet	Colorado	midsize_pickup
+Chrysler/Daimler Chrysler	300M/300/300C/300S	fullsize_sedan
+Mercury	Marquis/Monterey (car version) /Grand Marquis	fullsize_sedan
+Toyota	Pickup	midsize_pickup
+BMW	5-series	luxury_sedan
+Acura	MDX	luxury_suv
+Nissan/Datsun	Pathfinder	offroad_suv
+Chrysler/Daimler Chrysler	PT Cruiser	economy
+Chevrolet	Suburban (2004 on)	fullsize_suv
+GMC	Terrain	crossover
+Lexus	RX330/350/400h/450h	luxury_suv
+Chevrolet	Suburban (1950-2003)	fullsize_suv
+Acura	TL	luxury_sedan
+Hyundai	Tucson	crossover
+Cadillac	CTS/CTC	luxury_sedan
+Buick	Century	fullsize_sedan
+Chevrolet	Cobalt	economy
+Volkswagen	Golf/Cabriolet/Cabrio/GTI/GLI	economy
+Cadillac	SRX	luxury_suv
+Mazda	CX-5	crossover
+Mazda	Miata/MX-5	sports
+Infiniti	G25/G35/G37	luxury_sedan
+Hyundai	Accent	economy
+Ford	E-Series Van/Econoline	work_van
+Lincoln	Continental (thru 1981)/ Town Car	fullsize_sedan
+GMC	Full-size Jimmy/Yukon	fullsize_suv
+Volkswagen	Beetle 1300/1500	economy
+Mazda	Mazda6	family_sedan
+Mercedes Benz	E Class (1997 on)	luxury_sedan
+GMC	Jimmy/Typhoon/Envoy	offroad_suv
+Chrysler/Daimler Chrysler	Sebring	family_sedan
+Jeep (Includes Willys/Kaiser-Jeep)	Patriot	crossover
+Dodge	Durango (2004 on)	offroad_suv
+Dodge	Charger (2006 on)	fullsize_sedan
+KIA	Sportage	crossover
+Chevrolet	Cavalier	economy
+Chevrolet	Avalanche	fullsize_pickup
+Dodge	Journey	crossover
+Cadillac	Deville/Fleetwood (except Limousine)	fullsize_sedan
+Toyota	Matrix	economy
+Chevrolet	HHR	economy
+Saturn	Vue	crossover
+Chrysler/Daimler Chrysler	200	family_sedan
+Lexus	IS-250/300/350/500	luxury_sedan
+Audi	A4	luxury_sedan
+Toyota	Yaris	economy
+Pontiac	Grand Prix (FWD)	family_sedan
+Nissan/Datsun	Xterra	offroad_suv
+Chevrolet	Traverse (2013 on)	crossover
+Subaru	XV Crosstrek	crossover
+Pontiac	G6	family_sedan
+KIA	Forte	economy
+Pontiac	Vibe	economy
+Toyota	Sequoia	fullsize_suv
+Lexus	GS-300/350/400/430/ 450h/460	luxury_sedan
+Mercedes Benz	C Class (1994 on)	luxury_sedan
+Buick	Lucerne	fullsize_sedan
+Lexus	LS-400/430/460/L/600h/L	luxury_sedan
+Chevrolet	Traverse (2009-2012)	crossover
+GMC	Suburban/Yukon XL (2004 on)	fullsize_suv
+Honda	Ridgeline	midsize_pickup
+Acura	RDX	luxury_suv
+Jeep (Includes Willys/Kaiser-Jeep)	Compass	crossover
+Honda	Element	crossover
+KIA	Sedona	minivan
+Mercedes Benz	M/ML Class	luxury_suv
+Other Import	Mini-Cooper	economy
+Volvo	70 Series (1998-2013)	luxury_sedan
+Ford	Fiesta	economy
+GMC	Acadia (2013 on)	crossover
+GMC	Acadia (2007-2012)	crossover
+Pontiac	Grand AM	family_sedan
+Mercedes Benz	300/350/380/450/500/ 560 SL	sports
+Mercury	Sable	fullsize_sedan
+Saturn	Ion	economy
+Ford	Crown Victoria	fullsize_sedan
+Chevrolet	S-10 Blazer/TrailBlazer (2002 only)	offroad_suv
+Acura	TSX	luxury_sedan
+BMW	X5	luxury_suv
+Buick	Enclave (2013 on)	crossover
+Volvo	60 Series	luxury_sedan
+Dodge	Avenger (2008 on)	family_sedan
+Buick	Electra/Electra 225/Park Avenue (1991 on)	fullsize_sedan
+Buick	Enclave (2008-2012)	crossover
+Lincoln	Zephyr/MKZ	luxury_sedan
+Toyota	Venza	crossover
+KIA	Rio/Rio5	economy
+BMW	X3	luxury_suv
+Mitsubishi	Outlander	crossover
+BMW	Mini-Cooper	economy
+Toyota	Solara	sports
+Porsche	911/996	sports
+Dodge	Caliber	economy
+KIA	Spectra/Spectra5	economy
+Chevrolet	Sonic	economy
+GMC	Suburban/Yukon XL (1950-2003 only)	fullsize_suv
+Ford	Escort/EXP/ZX2	economy
+Hyundai	Genesis	luxury_sedan
+Buick	Encore	crossover
+Nissan/Datsun	Datsun/Nissan Pickup (1955-1997)	midsize_pickup
+Lincoln	MKX	luxury_suv
+Volvo	XC90	luxury_suv
+GMC	Canyon	midsize_pickup
+Mazda	Pickup/ B-Series Pickup	midsize_pickup
+Ford	Windstar	minivan
+Dodge	Durango (1998-2003)	offroad_suv
+Ford	Flex	crossover
+Chevrolet	Aveo/Aveo 5	economy
+Chrysler/Daimler Chrysler	Pacifica	crossover
+Ford	Thunderbird (all sizes)	sports
+Audi	Q5	luxury_suv
+Dodge	Stratus	family_sedan
+Volkswagen	Tiguan	crossover
+Dodge	Neon	economy
+Buick	Regal (FWD)	family_sedan
+GMC	S15/T15/Sonoma	midsize_pickup
+Buick	Rendezvous	crossover
+Chevrolet	Monte Carlo (1995 on)	family_sedan
+Saturn	SL	economy
+Mazda	Mazda5	minivan
+Jeep (Includes Willys/Kaiser-Jeep)	CJ-5/CJ-6/CJ-7/CJ-8	offroad_suv
+Mitsubishi	Galant	family_sedan
+Chevrolet	Volt	hybrid_ev
+Scion	xB (2012 on)	economy
+Pontiac	Firebird/Trans AM	sports
+Nissan/Datsun	Quest	minivan
+Nissan/Datsun	Juke	crossover
+Nissan/Datsun	Titan (2007 on)	fullsize_pickup
+Mitsubishi	Eclipse	sports
+Chevrolet	Astro Van	work_van
+Fiat	500/500c	economy
+Nissan/Datsun	350Z/370Z	sports
+Mitsubishi	Lancer/Lancer Sportback/Lancer Evolution	economy
+Ford	C-Max	hybrid_ev
+Nissan/Datsun	Leaf	hybrid_ev
+Audi	A6	luxury_sedan
+Lincoln	Navigator	luxury_suv
+Mercury	Mountaineer	offroad_suv
+Dodge	Dart (2013 on)	economy
+Toyota	FJ Cruiser	offroad_suv
+Mazda	Tribute	crossover
+Volkswagen	New Beetle	economy
+Pontiac	Bonneville/Catalina/ Parisienne	fullsize_sedan
+Cadillac	DTS	fullsize_sedan
+Chevrolet	Lumina	minivan
+Mercedes Benz	GLK Class	luxury_suv
+Chevrolet	Chevelle/Malibu (thru 1983)	sports
+Buick	Verano	economy
+Mercury	Mariner	crossover
+Land Rover	Range Rover	luxury_suv
+Chevrolet	Venture	minivan
+Ford	Five Hundred	fullsize_sedan
+Cadillac	Escalade/ESV (2004 on)	luxury_suv
+Chevrolet	G-series van	work_van
+Mercedes Benz	S Class (1995 on)	luxury_sedan
+Nissan/Datsun	Pathfinder Armada	fullsize_suv
+Mercedes Benz	GL Class	luxury_suv
+Nissan/Datsun	Titan (2004-2006)	fullsize_pickup
+Volvo	XC60	luxury_suv
+Saturn	LS	family_sedan
+Lincoln	Continental (1982 on)	fullsize_sedan
+Toyota	Land Cruiser	luxury_suv
+Chevrolet	Spark	economy
+Chevrolet	Medium/Heavy Pickup	heavy_pickup
+GMC	Medium/Heavy Pickup	heavy_pickup
+Ford	Medium/Heavy Pickup	heavy_pickup
+Dodge	Medium/Heavy Pickup	heavy_pickup

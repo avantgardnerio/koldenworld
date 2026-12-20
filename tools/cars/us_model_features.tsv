@@ -1,0 +1,239 @@
+make	model	price	seats	body	utility	sporty
+Ford	F-Series pickup	42000	5	pickup	1	0
+Chevrolet	C, K, R, V-Series pickup/Silverado	41000	5	pickup	1	0
+Toyota	Camry	26000	5	car	0	0
+Honda	Accord	26000	5	car	0	0
+Honda	Civic/CRX, del Sol	21000	5	car	0	0
+Dodge	Ram Pickup	40000	5	pickup	1	0
+Honda	CR-V	28000	5	suv	0	0
+Toyota	Corolla	20000	5	car	0	0
+Toyota	Prius	27000	5	car	0	0
+Ford	Escape	27000	5	suv	0	0
+Toyota	RAV4	28000	5	suv	0	0
+Toyota	Tacoma	31000	5	pickup	1	0
+Nissan/Datsun	Altima	25000	5	car	0	0
+GMC	C, K, R, V-series pickup/Sierra	45000	5	pickup	1	0
+Ford	Focus	19000	5	car	0	0
+Ford	Ranger	22000	4	pickup	1	0
+Chevrolet	Impala/Caprice (2014 on)	30000	5	car	0	0
+Toyota	Highlander	36000	8	suv	0	0
+Subaru	Forester	27000	5	suv	0	0
+Honda	Odyssey	34000	8	van	0	0
+Subaru	Outback (2003 on)	29000	5	wagon	0	0
+Ford	Fusion	25000	5	car	0	0
+Dodge	Caravan/Grand Caravan	27000	7	van	0	0
+Ford	Explorer Sport Trac	35000	7	suv	1	0
+Chevrolet	Equinox	26000	5	suv	0	0
+Ford	Mustang/Mustang II	30000	4	car	0	1
+Hyundai	Sonata	24000	5	car	0	0
+Chevrolet	Malibu/Malibu Maxx	24000	5	car	0	0
+Toyota	Tundra	40000	5	pickup	1	0
+Toyota	Sienna	34000	8	van	0	0
+Chevrolet	Fullsize Blazer/Tahoe	52000	8	suv	1	0
+Jeep (Includes Willys/Kaiser-Jeep)	Cherokee (1984 on)	28000	5	suv	1	0
+Hyundai	Elantra	19000	5	car	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	YJ series/Wrangler	30000	4	suv	1	1
+Honda	Pilot	35000	8	suv	0	0
+Chrysler/Daimler Chrysler	Town and Country	33000	7	van	0	0
+Volkswagen	Jetta/Jetta SportsWagen	21000	5	car	0	0
+Ford	Taurus/Taurus X	29000	5	car	0	0
+Toyota	4-Runner	37000	7	suv	1	0
+BMW	3-series	42000	5	car	0	1
+Toyota	Avalon	35000	5	car	0	0
+Chevrolet	S-10/T-10 Pickup	18000	3	pickup	1	0
+Lexus	ES-250/300/300h/330/ 350	40000	5	car	0	0
+Nissan/Datsun	Rogue	26000	5	suv	0	0
+Ford	Edge	32000	5	suv	0	0
+Nissan/Datsun	Sentra	18000	5	car	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	Grand Cherokee (2014 on)	38000	5	suv	1	0
+Hyundai	Santa Fe	30000	7	suv	0	0
+Mazda	Mazda3	20000	5	car	0	0
+Ford	Expedition	50000	8	suv	1	0
+Dodge	Dakota	25000	5	pickup	1	0
+Chevrolet	Cruze	19000	5	car	0	0
+Lexus	RX300/350	45000	5	suv	0	0
+Nissan/Datsun	Frontier (1998 on)	24000	5	pickup	1	0
+KIA	Sorento	29000	7	suv	0	0
+Subaru	Legacy/Outback (thru 2003)	24000	5	wagon	0	0
+Buick	LeSabre/Centurion/Wildcat	27000	6	car	0	0
+Chevrolet	Corvette	60000	2	car	0	1
+Ford	Bronco (thru 1977)/Bronco II/Explorer/Explorer Sport	33000	7	suv	1	0
+Honda	Fit	17000	5	car	0	0
+Subaru	Impreza	20000	5	car	0	0
+Chevrolet	TrailBlazer (2003 on)	30000	5	suv	1	0
+KIA	Optima	23000	5	car	0	0
+Nissan/Datsun	Versa	14000	5	car	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	Liberty	24000	5	suv	1	0
+Volkswagen	Passat (CC 2008-2011)	27000	5	car	0	0
+Buick	LaCrosse	33000	5	car	0	0
+KIA	Soul	18000	5	car	0	0
+Nissan/Datsun	810/Maxima	34000	5	car	0	1
+Nissan/Datsun	Murano	33000	5	suv	0	0
+Chevrolet	Camaro	30000	4	car	0	1
+Chevrolet	Colorado	27000	5	pickup	1	0
+Chrysler/Daimler Chrysler	300M/300/300C/300S	33000	5	car	0	0
+Mercury	Marquis/Monterey (car version) /Grand Marquis	28000	6	car	0	0
+Toyota	Pickup	16000	3	pickup	1	0
+BMW	5-series	55000	5	car	0	0
+Acura	MDX	47000	7	suv	0	0
+Nissan/Datsun	Pathfinder	32000	7	suv	1	0
+Chrysler/Daimler Chrysler	PT Cruiser	18000	5	car	0	0
+Chevrolet	Suburban (2004 on)	55000	8	suv	1	0
+GMC	Terrain	27000	5	suv	0	0
+Lexus	RX330/350/400h/450h	46000	5	suv	0	0
+Chevrolet	Suburban (1950-2003)	40000	8	suv	1	0
+Acura	TL	36000	5	car	0	0
+Hyundai	Tucson	25000	5	suv	0	0
+Cadillac	CTS/CTC	48000	5	car	0	1
+Buick	Century	23000	6	car	0	0
+Chevrolet	Cobalt	16000	5	car	0	0
+Volkswagen	Golf/Cabriolet/Cabrio/GTI/GLI	23000	5	car	0	0
+Cadillac	SRX	42000	5	suv	0	0
+Mazda	CX-5	27000	5	suv	0	0
+Mazda	Miata/MX-5	27000	2	car	0	1
+Infiniti	G25/G35/G37	38000	5	car	0	1
+Hyundai	Accent	15000	5	car	0	0
+Ford	E-Series Van/Econoline	32000	12	van	1	0
+Lincoln	Continental (thru 1981)/ Town Car	45000	6	car	0	0
+GMC	Full-size Jimmy/Yukon	55000	8	suv	1	0
+Volkswagen	Beetle 1300/1500	20000	4	car	0	0
+Mazda	Mazda6	24000	5	car	0	0
+Mercedes Benz	E Class (1997 on)	56000	5	car	0	0
+GMC	Jimmy/Typhoon/Envoy	30000	5	suv	1	0
+Chrysler/Daimler Chrysler	Sebring	22000	5	car	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	Patriot	19000	5	suv	0	0
+Dodge	Durango (2004 on)	35000	7	suv	1	0
+Dodge	Charger (2006 on)	32000	5	car	0	1
+KIA	Sportage	24000	5	suv	0	0
+Chevrolet	Cavalier	15000	5	car	0	0
+Chevrolet	Avalanche	42000	5	pickup	1	0
+Dodge	Journey	23000	7	suv	0	0
+Cadillac	Deville/Fleetwood (except Limousine)	45000	6	car	0	0
+Toyota	Matrix	19000	5	wagon	0	0
+Chevrolet	HHR	18000	5	wagon	0	0
+Saturn	Vue	23000	5	suv	0	0
+Chrysler/Daimler Chrysler	200	23000	5	car	0	0
+Lexus	IS-250/300/350/500	40000	5	car	0	1
+Audi	A4	40000	5	car	0	0
+Toyota	Yaris	16000	5	car	0	0
+Pontiac	Grand Prix (FWD)	24000	5	car	0	0
+Nissan/Datsun	Xterra	26000	5	suv	1	0
+Chevrolet	Traverse (2013 on)	35000	8	suv	0	0
+Subaru	XV Crosstrek	23000	5	suv	0	0
+Pontiac	G6	22000	5	car	0	0
+KIA	Forte	18000	5	car	0	0
+Pontiac	Vibe	18000	5	wagon	0	0
+Toyota	Sequoia	52000	8	suv	1	0
+Lexus	GS-300/350/400/430/ 450h/460	52000	5	car	0	1
+Mercedes Benz	C Class (1994 on)	43000	5	car	0	0
+Buick	Lucerne	31000	6	car	0	0
+Lexus	LS-400/430/460/L/600h/L	75000	5	car	0	0
+Chevrolet	Traverse (2009-2012)	32000	8	suv	0	0
+GMC	Suburban/Yukon XL (2004 on)	58000	8	suv	1	0
+Honda	Ridgeline	33000	5	pickup	1	0
+Acura	RDX	38000	5	suv	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	Compass	22000	5	suv	0	0
+Honda	Element	22000	4	suv	0	0
+KIA	Sedona	30000	8	van	0	0
+Mercedes Benz	M/ML Class	55000	5	suv	0	0
+Other Import	Mini-Cooper	24000	4	car	0	1
+Volvo	70 Series (1998-2013)	36000	5	wagon	0	0
+Ford	Fiesta	15000	5	car	0	0
+GMC	Acadia (2013 on)	37000	8	suv	0	0
+GMC	Acadia (2007-2012)	33000	8	suv	0	0
+Pontiac	Grand AM	19000	5	car	0	0
+Mercedes Benz	300/350/380/450/500/ 560 SL	90000	2	car	0	1
+Mercury	Sable	24000	5	car	0	0
+Saturn	Ion	15000	5	car	0	0
+Ford	Crown Victoria	28000	6	car	0	0
+Chevrolet	S-10 Blazer/TrailBlazer (2002 only)	24000	5	suv	1	0
+Acura	TSX	32000	5	car	0	0
+BMW	X5	60000	5	suv	0	0
+Buick	Enclave (2013 on)	42000	8	suv	0	0
+Volvo	60 Series	38000	5	car	0	0
+Dodge	Avenger (2008 on)	21000	5	car	0	0
+Buick	Electra/Electra 225/Park Avenue (1991 on)	34000	6	car	0	0
+Buick	Enclave (2008-2012)	38000	8	suv	0	0
+Lincoln	Zephyr/MKZ	37000	5	car	0	0
+Toyota	Venza	30000	5	wagon	0	0
+KIA	Rio/Rio5	15000	5	car	0	0
+BMW	X3	44000	5	suv	0	0
+Mitsubishi	Outlander	25000	7	suv	0	0
+BMW	Mini-Cooper	24000	4	car	0	1
+Toyota	Solara	24000	4	car	0	1
+Porsche	911/996	100000	4	car	0	1
+Dodge	Caliber	18000	5	wagon	0	0
+KIA	Spectra/Spectra5	15000	5	car	0	0
+Chevrolet	Sonic	16000	5	car	0	0
+GMC	Suburban/Yukon XL (1950-2003 only)	42000	8	suv	1	0
+Ford	Escort/EXP/ZX2	14000	5	car	0	0
+Hyundai	Genesis	42000	5	car	0	0
+Buick	Encore	25000	5	suv	0	0
+Nissan/Datsun	Datsun/Nissan Pickup (1955-1997)	15000	3	pickup	1	0
+Lincoln	MKX	42000	5	suv	0	0
+Volvo	XC90	52000	7	suv	0	0
+GMC	Canyon	29000	5	pickup	1	0
+Mazda	Pickup/ B-Series Pickup	17000	3	pickup	1	0
+Ford	Windstar	25000	7	van	0	0
+Dodge	Durango (1998-2003)	30000	8	suv	1	0
+Ford	Flex	34000	7	wagon	0	0
+Chevrolet	Aveo/Aveo 5	14000	5	car	0	0
+Chrysler/Daimler Chrysler	Pacifica	33000	6	suv	0	0
+Ford	Thunderbird (all sizes)	35000	4	car	0	1
+Audi	Q5	45000	5	suv	0	0
+Dodge	Stratus	20000	5	car	0	0
+Volkswagen	Tiguan	27000	5	suv	0	0
+Dodge	Neon	15000	5	car	0	0
+Buick	Regal (FWD)	28000	5	car	0	0
+GMC	S15/T15/Sonoma	18000	3	pickup	1	0
+Buick	Rendezvous	27000	7	suv	0	0
+Chevrolet	Monte Carlo (1995 on)	24000	5	car	0	1
+Saturn	SL	14000	5	car	0	0
+Mazda	Mazda5	22000	6	van	0	0
+Jeep (Includes Willys/Kaiser-Jeep)	CJ-5/CJ-6/CJ-7/CJ-8	20000	4	suv	1	1
+Mitsubishi	Galant	22000	5	car	0	0
+Chevrolet	Volt	34000	4	car	0	0
+Scion	xB (2012 on)	17000	5	wagon	0	0
+Pontiac	Firebird/Trans AM	28000	4	car	0	1
+Nissan/Datsun	Quest	29000	7	van	0	0
+Nissan/Datsun	Juke	22000	5	suv	0	1
+Nissan/Datsun	Titan (2007 on)	40000	5	pickup	1	0
+Mitsubishi	Eclipse	23000	4	car	0	1
+Chevrolet	Astro Van	27000	8	van	1	0
+Fiat	500/500c	17000	4	car	0	0
+Nissan/Datsun	350Z/370Z	33000	2	car	0	1
+Mitsubishi	Lancer/Lancer Sportback/Lancer Evolution	19000	5	car	0	0
+Ford	C-Max	26000	5	wagon	0	0
+Nissan/Datsun	Leaf	32000	5	car	0	0
+Audi	A6	55000	5	car	0	0
+Lincoln	Navigator	70000	8	suv	1	0
+Mercury	Mountaineer	32000	7	suv	1	0
+Dodge	Dart (2013 on)	19000	5	car	0	0
+Toyota	FJ Cruiser	30000	5	suv	1	1
+Mazda	Tribute	23000	5	suv	0	0
+Volkswagen	New Beetle	20000	4	car	0	0
+Pontiac	Bonneville/Catalina/ Parisienne	28000	5	car	0	0
+Cadillac	DTS	47000	6	car	0	0
+Chevrolet	Lumina	22000	7	van	0	0
+Mercedes Benz	GLK Class	40000	5	suv	0	0
+Chevrolet	Chevelle/Malibu (thru 1983)	25000	5	car	0	1
+Buick	Verano	23000	5	car	0	0
+Mercury	Mariner	24000	5	suv	0	0
+Land Rover	Range Rover	90000	5	suv	1	0
+Chevrolet	Venture	24000	7	van	0	0
+Ford	Five Hundred	26000	5	car	0	0
+Cadillac	Escalade/ESV (2004 on)	78000	8	suv	1	0
+Chevrolet	G-series van	32000	12	van	1	0
+Mercedes Benz	S Class (1995 on)	100000	5	car	0	0
+Nissan/Datsun	Pathfinder Armada	48000	8	suv	1	0
+Mercedes Benz	GL Class	70000	7	suv	0	0
+Nissan/Datsun	Titan (2004-2006)	35000	5	pickup	1	0
+Volvo	XC60	42000	5	suv	0	0
+Saturn	LS	18000	5	car	0	0
+Lincoln	Continental (1982 on)	46000	5	car	0	0
+Toyota	Land Cruiser	85000	8	suv	1	0
+Chevrolet	Spark	14000	4	car	0	0
+Chevrolet	Medium/Heavy Pickup	55000	5	pickup	1	0
+GMC	Medium/Heavy Pickup	58000	5	pickup	1	0
+Ford	Medium/Heavy Pickup	55000	5	pickup	1	0
+Dodge	Medium/Heavy Pickup	55000	5	pickup	1	0
