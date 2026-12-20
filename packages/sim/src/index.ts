@@ -26,6 +26,7 @@ export {
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {
-  forwardSpeed, PICKUP_TRUCK, placeVehicle, rectangleSegment, SEDAN, stepVehicle, VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
+  BODY_SPECS, CHRYSLER_300, COUPE, CROSSOVER, forwardSpeed, HATCHBACK, MINIVAN, PICKUP_TRUCK, placeVehicle, rectangleSegment, SEDAN, stepVehicle, SUV,
+  VEHICLE, type CarSpec, type DriveInput, type Vehicle, type VehicleWorld,
 } from "./vehicle.ts";
 export { calling, COOL, createWanted, CRIMES, report, stepWanted, VICTIMS, type Crime, type Wanted } from "./wanted.ts";

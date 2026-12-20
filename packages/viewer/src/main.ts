@@ -5,7 +5,8 @@
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
 //   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
-//   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts); pick=1: the place picker
+//   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
+//   showroom[=<paint>]: every car body in a row ahead of the camera (showroom.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
 //   job=cash|boost|piece: someone near hails them with that job at once (on foot); job=heist: a heist from the start (its
 //   meet the nearest place, its target a bank near); job=pickup: a pickup from the start (at an airfield or port near); job=unload: at a port.
@@ -33,7 +34,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carMeshes, isPickup, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -64,7 +65,7 @@ import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
   BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
-  heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, SEDAN, stepWanted, suppressed,
+  BODY_SPECS, heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
 import { glassBreak, gunshot, listen, sirens, thwack } from "./audio.ts";
@@ -75,6 +76,7 @@ import { PeopleView } from "./people-view.ts";
 import { VagrantView, type RoamCell } from "./vagrant-view.ts";
 import { createPersonRenderer, lookFor, peoplePalette, PERSON_STRIDE, PLAYER_LOOK, POSE, type PersonInstances } from "./person-layer.ts";
 import { Promo, SCENES } from "./promo.ts";
+import { Showroom } from "./showroom.ts";
 import { createFlatLayer, type FlatLayer, type FlatMesh } from "./flat-layer.ts";
 import { formatGlobeHash, localCamera, parseGlobeHash, stepGlobe, viewFrame, type GlobeCamera } from "./globe-camera.ts";
 import { attachInput, isIdle } from "./input.ts";
@@ -156,6 +158,8 @@ const PLAYER_MODEL = VEHICLE_MODELS.indexOf("sedan-red");
 const MOUSE_WHEEL = 1 / 400, MOUSE_PEDAL = 1 / 300;
 /** Cars farther than this (m) from the camera are drawn as simple stand-ins (~20 px long there). */
 const CAR_LOD_DISTANCE = 250;
+/** m: nearer than this a car is drawn finer (world's carFineMeshes). */
+const CAR_FINE_DISTANCE = 30;
 /** Engines heard at once (the cars nearest the camera). */
 const ENGINES = 6;
 /** Cells within this distance (m) get traffic (cars are ~2,100 triangles each); beyond 1.3× it they lose it. */
@@ -255,7 +259,9 @@ const params = new URLSearchParams(location.search);
 const fixedRadius = params.has("radius") ? Number(params.get("radius")) : undefined;
 /** ?promo=<scene>: a staged shot (promo.ts), at its own time and without traffic unless the URL says. */
 const promoScene = params.has("promo") ? SCENES[params.get("promo")!] : undefined;
-const showCars = params.has("cars") || !promoScene ? params.get("cars") !== "0" : false;
+/** ?showroom[=<paint>]: every body in a row before the camera's start (showroom.ts), without traffic unless the URL says. */
+const showroomParam = params.get("showroom");
+const showCars = params.has("cars") || !(promoScene || showroomParam !== null) ? params.get("cars") !== "0" : false;
 /** traffic=0: cars stand where they start (tests that look at exact pixels). */
 const moving = showCars && params.get("traffic") !== "0";
 const showPlanes = params.get("planes") !== "0";
@@ -556,6 +562,8 @@ async function start(): Promise<void> {
   const promoCamera = promo && !hashCamera;
   if (promo) document.body.classList.add("promo");  // no instruments, help or status over the shot
   if (promoCamera) camera = promo.cameraAt(camera.h);
+  const showroom = showroomParam === null ? undefined
+    : new Showroom(camera.lat, camera.lon, { groundAt: (lat, lon) => groundAt(lat, lon), walls: (cell) => streamer.get(cell)?.walls }, showroomParam);
   history.replaceState(null, "", formatGlobeHash(camera));
 
   /**
@@ -1355,9 +1363,10 @@ async function start(): Promise<void> {
     if (status.state === "loading" && streamer.settled) status.state = "ready";
   };
 
-  // Vehicle models: generated, a sedan (sim's SEDAN) in each paint.
+  // Vehicle models: generated, every body (sim's BODY_SPECS) in each paint.
   const carRenderer: CarRenderer = createCarRenderer(gl,
-    createCarModels(gl, carMeshes(SEDAN, PICKUP_TRUCK), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1)), CAR_LOD_DISTANCE);
+    createCarModels(gl, carMeshes(BODY_SPECS), new ImageData(new Uint8ClampedArray(CAR_PALETTE), 32, 1), carFineMeshes(BODY_SPECS)),
+    CAR_LOD_DISTANCE, CAR_FINE_DISTANCE);
   status.carModels = CAR_MODEL_COUNT;
 
   // God rays (paint.ts): the sun's place on the screen, and their colour, strong at golden hour, faint by day, fading
@@ -1604,7 +1613,7 @@ async function start(): Promise<void> {
     dev.mark("shops");
     let carTriangles = 0;
     heardCount = 0;
-    if (carRenderer && (showCars || drive || foot || promo)) {
+    if (carRenderer && (showCars || drive || foot || promo || showroom)) {
       if (showCars) {
         // Horizontal distance to the cell's anchor (which sits at the ellipsoid, not at the ground or the camera).
         const near = (tc: TrafficCell) => Math.hypot(tc.model[12]!, tc.model[13]!);
@@ -1669,6 +1678,7 @@ async function start(): Promise<void> {
         const car = promo.car(vf);
         addCar(carInstances, car.model, car);
       }
+      showroom?.each(vf, (model, pose) => addCar(carInstances, model, pose));
       dev.mark("police");
       if (dev.on("cars draw")) carTriangles = carRenderer.draw(f, sun, ROAD_BIAS, carInstances);
       drawCargo(f, vf, sun);
@@ -2109,7 +2119,7 @@ async function start(): Promise<void> {
       // A carjacked car: out of the traffic, theirs to drive, as it is (its broken window too).
       dropSign(foot);
       const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
-      drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded, isPickup(model!) ? PICKUP_TRUCK : SEDAN);
+      drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded, BODY_SPECS[bodyOf(model!)]);
       playerModel = model!;
       stolen = true;
       cargo = 0;

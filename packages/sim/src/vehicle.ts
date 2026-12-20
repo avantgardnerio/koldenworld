@@ -87,6 +87,69 @@ export const PICKUP_TRUCK: CarSpec = {
   grip: 8, slideGrip: 1.1,
 };
 
+/** A small hatchback: short, light and quick to turn; its tail cut off upright. */
+export const HATCHBACK: CarSpec = {
+  length: 4.2, width: 1.78, height: 1.45, wheelbase: 2.6, track: 1.54, wheelRadius: 0.31, wheelWidth: 0.2,
+  accel: 4.5, brake: 12, reverseMax: 7, maxSpeed: 46,
+  drag: 0.0013, engineBrake: 1.8, coastDrag: 0.3,
+  reverseDelay: 0.3,
+  maxSteer: 0.58, steerRate: 2.4, steerFalloff: 18,
+  grip: 9, slideGrip: 1.2,
+};
+
+/** A compact crossover: a tall hatchback on a raised floor. */
+export const CROSSOVER: CarSpec = {
+  length: 4.6, width: 1.85, height: 1.68, wheelbase: 2.68, track: 1.6, wheelRadius: 0.35, wheelWidth: 0.23,
+  accel: 4.5, brake: 11, reverseMax: 7, maxSpeed: 47,
+  drag: 0.0014, engineBrake: 1.9, coastDrag: 0.32,
+  reverseDelay: 0.3,
+  maxSteer: 0.55, steerRate: 2.2, steerFalloff: 17,
+  grip: 8.5, slideGrip: 1.15,
+};
+
+/** A big body-on-frame SUV: upright and boxy, long flat roof, heavy. */
+export const SUV: CarSpec = {
+  length: 5.1, width: 2.0, height: 1.88, wheelbase: 2.95, track: 1.7, wheelRadius: 0.39, wheelWidth: 0.26,
+  accel: 4, brake: 10, reverseMax: 6, maxSpeed: 46,
+  drag: 0.0017, engineBrake: 2.2, coastDrag: 0.35,
+  reverseDelay: 0.3,
+  maxSteer: 0.5, steerRate: 2, steerFalloff: 16,
+  grip: 8, slideGrip: 1.1,
+};
+
+/** A minivan: one box, a short hood under a long raked windshield. */
+export const MINIVAN: CarSpec = {
+  length: 5.15, width: 1.98, height: 1.76, wheelbase: 3.03, track: 1.7, wheelRadius: 0.35, wheelWidth: 0.23,
+  accel: 4, brake: 10.5, reverseMax: 6, maxSpeed: 45,
+  drag: 0.0016, engineBrake: 2, coastDrag: 0.33,
+  reverseDelay: 0.3,
+  maxSteer: 0.52, steerRate: 2, steerFalloff: 16,
+  grip: 8, slideGrip: 1.1,
+};
+
+/** A sports coupe: low and wide, a long hood, a fastback; quick. */
+export const COUPE: CarSpec = {
+  length: 4.5, width: 1.9, height: 1.25, wheelbase: 2.55, track: 1.6, wheelRadius: 0.34, wheelWidth: 0.26,
+  accel: 7, brake: 13, reverseMax: 7, maxSpeed: 65,
+  drag: 0.001, engineBrake: 1.8, coastDrag: 0.28,
+  reverseDelay: 0.3,
+  maxSteer: 0.55, steerRate: 2.6, steerFalloff: 20,
+  grip: 10, slideGrip: 1.3,
+};
+
+/** A Chrysler 300 (2011 on): a long, heavy full-size sedan on big wheels; strong (its V6, not the Hemi). */
+export const CHRYSLER_300: CarSpec = {
+  length: 5.04, width: 1.9, height: 1.48, wheelbase: 3.05, track: 1.62, wheelRadius: 0.36, wheelWidth: 0.24,
+  accel: 5.5, brake: 11.5, reverseMax: 7, maxSpeed: 55,
+  drag: 0.0012, engineBrake: 1.9, coastDrag: 0.3,
+  reverseDelay: 0.3,
+  maxSteer: 0.52, steerRate: 2.1, steerFalloff: 18,
+  grip: 9, slideGrip: 1.2,
+};
+
+/** Every body's spec, in world's BODIES order (sedan, pickup, hatchback, crossover, suv, minivan, coupe, chrysler300). */
+export const BODY_SPECS: readonly CarSpec[] = [SEDAN, PICKUP_TRUCK, HATCHBACK, CROSSOVER, SUV, MINIVAN, COUPE, CHRYSLER_300];
+
 /** What's the same for every car. */
 export const VEHICLE = {
   bounce: 0.15, scrub: 0.25,                           // hitting a wall: velocity into it kept, reversed; along it lost

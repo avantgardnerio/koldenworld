@@ -89,7 +89,7 @@ export const GAP = 2;                     // m, kept behind the car ahead when s
 export const NONE = 0xffff;
 
 export const CAR = {
-  model: Uint8Array,
+  model: Uint16Array,   // a car model (world's cars.ts): more than 256 of them
   cell: Uint16Array,    // the viewer's slot for the cell the car's edge belongs to
   edge: Uint32Array,
   dir: Int8Array,

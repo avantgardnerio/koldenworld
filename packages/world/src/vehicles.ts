@@ -8,15 +8,28 @@
 // traffic, lanes as in road-surface.ts: looking from → to, forward lanes lie
 // right of the boundary c = (back − fwd) · laneWidth / 2, backward lanes left.
 
-import { CAR_PAINTS, PAINT_WEIGHTS, pickupModel, POLICE_MODEL } from "./cars.ts";
+import { BODIES, bodyModel, CAR_PAINTS, PAINT_WEIGHTS, POLICE_MODEL } from "./cars.ts";
 import { nodeRadii, ROAD_PROFILES } from "./road-surface.ts";
 import { ROAD_CLASSES, type RoadClass, type RoadGraph } from "./road-graph.ts";
 
 /** The models, in the order placements refer to them (and carMeshes makes them): a sedan in each paint. */
 export const VEHICLE_MODELS = CAR_PAINTS.map((p) => `sedan-${p}` as const);
 export type VehicleModel = (typeof VEHICLE_MODELS)[number];
-/** How common each placed car is: a sedan in each paint, a police car on patrol, then a pickup in each paint. */
-const WEIGHTS = [...PAINT_WEIGHTS, 2, ...PAINT_WEIGHTS.map((w) => w / 4)];
+/**
+ * How common each body is, % of US light vehicles (NHTS 2017 by category, tools/cars/analysis.sql): sedans (family,
+ * full-size, luxury, hybrid and most economy cars), pickups (full-size, midsize, heavy), the economy cars that are
+ * hatchbacks (a guess at their share), crossovers, SUVs (off-road, full-size, luxury), minivans, sports cars.
+ */
+const BODY_SHARE: Record<(typeof BODIES)[number], number> = {
+  sedan: 38, pickup: 17.8, hatchback: 6, crossover: 17, suv: 12.8, minivan: 5.4, coupe: 2.5,
+  chrysler300: 0,  // the signature models: placed by neighborhood (tools/cars/signatures.py), not yet
+};
+const POLICE_SHARE = 2;
+/** Each placed car's model and how common it is: every body in every paint, and the police car on patrol. */
+const CHOICES: { model: number; weight: number }[] = [
+  ...BODIES.flatMap((b, body) => CAR_PAINTS.map((_, paint) => ({ model: bodyModel(body, paint), weight: (PAINT_WEIGHTS[paint]! * BODY_SHARE[b]) / 100 }))),
+  { model: POLICE_MODEL, weight: POLICE_SHARE },
+];
 
 /** Average gap between cars in one lane, m, by class: busy roads are fuller. */
 const SPACING: Record<RoadClass, number> = {
@@ -28,7 +41,7 @@ const CLEAR = 4;  // m kept free beyond an intersection disc
 
 export interface VehiclePlacements {
   count: number;
-  model: Uint8Array;  // a car model (cars.ts): a paint's sedan, the police car, or a paint's pickup
+  model: Uint16Array;  // a car model (cars.ts): a body in a paint, or the police car
   edge: Uint32Array;
   dir: Int8Array;
   lane: Uint8Array;
@@ -52,12 +65,11 @@ export const edgeLanes = (g: RoadGraph, e: number, dir: number) => (dir > 0 ? g.
 /** Where cars start in a cell: spaced by road class along every lane, clear of intersections. */
 export function placeVehicles(g: RoadGraph, seed: number): VehiclePlacements {
   const rand = rng(seed);
-  const total = WEIGHTS.reduce((a, b) => a + b, 0);
+  const total = CHOICES.reduce((a, c) => a + c.weight, 0);
   const pick = () => {
     let r = rand() * total, i = 0;
-    while (r >= WEIGHTS[i]!) r -= WEIGHTS[i++]!;
-    const n = CAR_PAINTS.length;
-    return i < n ? i : i === n ? POLICE_MODEL : pickupModel(i - n - 1);
+    while (i + 1 < CHOICES.length && r >= CHOICES[i]!.weight) r -= CHOICES[i++]!.weight;
+    return CHOICES[i]!.model;
   };
   const radius = nodeRadii(g);
   const out = { model: [] as number[], edge: [] as number[], dir: [] as number[], lane: [] as number[], s: [] as number[] };
@@ -80,7 +92,7 @@ export function placeVehicles(g: RoadGraph, seed: number): VehiclePlacements {
     }
   }
   return {
-    count: out.model.length, model: Uint8Array.from(out.model), edge: Uint32Array.from(out.edge),
+    count: out.model.length, model: Uint16Array.from(out.model), edge: Uint32Array.from(out.edge),
     dir: Int8Array.from(out.dir), lane: Uint8Array.from(out.lane), s: Float32Array.from(out.s),
   };
 }

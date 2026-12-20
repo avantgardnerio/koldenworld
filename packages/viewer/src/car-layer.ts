@@ -3,7 +3,8 @@
 // already in the view frame) are written into one instance buffer per model.
 // Colors come from a shared palette texture (world's CAR_PALETTE). Models are double-sided, nudged toward the camera like the roads they stand on. Past a renderer's LOD distance a
 // model is drawn as its stand-in instead: a body and a cabin, two boxes from its bounding box (24
-// triangles, not ~1,400), in the swatch its largest triangles use.
+// triangles, not ~1,400), in the swatch its largest triangles use. Models with a fine version (cars: world's
+// carFineMeshes) draw it within a renderer's fine distance instead.
 // Holds GPU handles only.
 
 import type { ModelMesh } from "@game/world";
@@ -81,13 +82,14 @@ export interface CarModels {
   /** One VAO-ready mesh per model index, and its far stand-in; the texture they share. */
   meshes: GpuMesh[];
   standIns: GpuMesh[];
+  fines?: GpuMesh[];  // up close, if the models have them
   texture: WebGLTexture;
   program: WebGLProgram;
   depth: WebGLProgram;  // the same placement, into the sun's shadow map (shadow.ts)
 }
 
-/** Uploads the models and their palette texture once. */
-export function createCarModels(gl: WebGL2RenderingContext, models: ModelMesh[], image: TexImageSource): CarModels {
+/** Uploads the models (and their fine versions, if given: one per model) and their palette texture once. */
+export function createCarModels(gl: WebGL2RenderingContext, models: ModelMesh[], image: TexImageSource, fine?: ModelMesh[]): CarModels {
   const p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
@@ -109,6 +111,7 @@ export function createCarModels(gl: WebGL2RenderingContext, models: ModelMesh[],
   };
   const meshes = models.map(upload);
   const standIns = models.map((m) => upload(standIn(m)));
+  const fines = fine?.map(upload);
 
   // A palette of flat color swatches: nearest sampling keeps swatches from bleeding into each other.
   const texture = gl.createTexture();
@@ -120,7 +123,7 @@ export function createCarModels(gl: WebGL2RenderingContext, models: ModelMesh[],
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   const depth = depthProgram(gl, VERTEX, ["a_pos", "a_normal", "a_uv", "i_pos", "i_fwd"]);
-  return { meshes, standIns, texture, program: p, depth };
+  return { meshes, standIns, fines, texture, program: p, depth };
 }
 
 /** A model's far stand-in: a body (the bounding box's lower 55%) and a cabin above it (inset), in its main swatch. */
@@ -191,9 +194,9 @@ const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 
 
 /**
  * Moving cars: one instance buffer per model, refilled every frame. Cars farther than `lodDistance` m from the eye
- * are drawn as their model's stand-in.
+ * are drawn as their model's stand-in; nearer than `fineDistance`, as its fine version (if the models have them).
  */
-export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels, lodDistance = Infinity): CarRenderer {
+export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels, lodDistance = Infinity, fineDistance = 0): CarRenderer {
   const p = models.program;
   const u = (name: string) => gl.getUniformLocation(p, name);
   const uView = u("u_view"), uModel = u("u_model"), uEye = u("u_eye"), uBias = u("u_bias"), uTex = u("u_tex");
@@ -218,14 +221,14 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
     gl.bindVertexArray(null);
     return { vao, ibuf, mesh, cast: kept() };
   };
-  const near = models.meshes.map(bind), far = models.standIns.map(bind);
+  const near = models.meshes.map(bind), far = models.standIns.map(bind), fine = models.fines?.map(bind);
   // Each model's instances split by distance, reused every frame.
-  let nearData = new Float32Array(0), farData = new Float32Array(0);
+  let nearData = new Float32Array(0), farData = new Float32Array(0), fineData = new Float32Array(0);
 
   // Their shadows: last frame's instances, as drawn.
   const d = models.depth;
   const dView = gl.getUniformLocation(d, "u_view"), dModel = gl.getUniformLocation(d, "u_model");
-  const dPass = gl.getUniformLocation(d, "u_shadowPass"), sets = [...near, ...far];
+  const dPass = gl.getUniformLocation(d, "u_shadowPass"), sets = [...near, ...far, ...(fine ?? [])];
   castLastFrame(gl, (light, frame) => {
     let used = false;
     for (const { vao, ibuf, mesh, cast } of sets) {
@@ -261,7 +264,7 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       gl.uniform1i(uTex, 0);
       gl.depthFunc(gl.LEQUAL);
       let tris = 0;
-      const lod2 = lodDistance * lodDistance;
+      const lod2 = lodDistance * lodDistance, fine2 = fine ? fineDistance * fineDistance : -1;
       const drawSet = ({ vao, ibuf, mesh, cast }: (typeof near)[number], data: Float32Array, n: number) => {
         if (n === 0) return;
         if (f.shadows) keep(cast, f.shadows.frame, data.subarray(0, 6 * n));
@@ -274,16 +277,18 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       for (let m = 0; m < near.length; m++) {
         const n = cars.count[m]!, data = cars.data[m]!;
         if (n === 0) continue;
-        if (nearData.length < 6 * n) [nearData, farData] = [new Float32Array(12 * n), new Float32Array(12 * n)];
-        let nn = 0, nf = 0;
+        if (nearData.length < 6 * n) [nearData, farData, fineData] = [new Float32Array(12 * n), new Float32Array(12 * n), new Float32Array(12 * n)];
+        let nn = 0, nf = 0, ni = 0;
         for (let i = 0; i < n; i++) {
           const o = 6 * i;
-          const dx = data[o]! - f.eye[0], dy = data[o + 1]! - f.eye[1], dz = data[o + 2]! - f.eye[2];
-          if (dx * dx + dy * dy + dz * dz > lod2) farData.set(data.subarray(o, o + 6), 6 * nf++);
+          const dx = data[o]! - f.eye[0], dy = data[o + 1]! - f.eye[1], dz = data[o + 2]! - f.eye[2], d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 > lod2) farData.set(data.subarray(o, o + 6), 6 * nf++);
+          else if (d2 < fine2) fineData.set(data.subarray(o, o + 6), 6 * ni++);
           else nearData.set(data.subarray(o, o + 6), 6 * nn++);
         }
         drawSet(near[m]!, nearData, nn);
         drawSet(far[m]!, farData, nf);
+        if (fine) drawSet(fine[m]!, fineData, ni);
       }
       gl.bindVertexArray(null);
       return tris;
