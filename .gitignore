@@ -8,3 +8,4 @@ target/
 
 # The viewer's release build (vite build), served by cellgen serve --static.
 packages/viewer/dist/
+__pycache__/
