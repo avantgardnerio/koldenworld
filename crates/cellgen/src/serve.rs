@@ -204,8 +204,8 @@ async fn air_traffic(
     }
 }
 
-/// A world table (gateways.rs), from S3 as stored (gzipped), or a voice file (the speech model, deploy/voices.sh) as
-/// it is: in prod CloudFront reads them from the bucket itself.
+/// A world table (gateways.rs), from S3 as stored (gzipped), or a voice file (the speech model, deploy/voices.sh) or
+/// the radio's (deploy/radio-library.sh) as it is: in prod CloudFront reads them from the bucket itself.
 async fn world(
     State(app): State<Arc<App>>,
     Path(file): Path<String>,
@@ -214,7 +214,8 @@ async fn world(
     if let Some(refusal) = refused(&app, &headers) {
         return refusal;
     }
-    let voice = file.starts_with("kokoro/") && !file.split('/').any(|p| p.is_empty() || p == "..");
+    let voice = (file.starts_with("kokoro/") || file.starts_with("radio/"))
+        && !file.split('/').any(|p| p.is_empty() || p == "..");
     if file != crate::gateways::file_name() && !voice {
         return (StatusCode::NOT_FOUND, "not found\n").into_response();
     }
@@ -246,12 +247,13 @@ async fn world(
     }
 }
 
-/// A voice file's media type, by its extension (as deploy/voices.sh stores them).
+/// A voice or radio file's media type, by its extension (as deploy/voices.sh and radio-library.sh store them).
 fn voice_type(file: &str) -> &'static str {
     match file.rsplit('.').next() {
         Some("json") => "application/json",
         Some("wasm") => "application/wasm",
         Some("mjs") => "text/javascript",
+        Some("mp3") => "audio/mpeg",
         _ => "application/octet-stream",
     }
 }

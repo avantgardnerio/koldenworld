@@ -69,6 +69,7 @@ import {
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
 import { glassBreak, gunshot, listen, sirens, thwack } from "./audio.ts";
+import { Radio } from "./radio.ts";
 import { createPartsRenderer, emptyParts, PART_COUNT, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
 import { Instruments, type HandData } from "./instruments.ts";
@@ -697,6 +698,8 @@ async function start(): Promise<void> {
   });
   // The phone (always), and the cells its map draws from (those ready, each frame).
   const phone = new Phone(document.body);
+  // The car radio, on while driving; R tunes it.
+  const radio = new Radio((text) => phone.notify("radio", text));
   const mapCells: CellGpu[] = [];
   let carriedSign: SignLayer | undefined;
   const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
@@ -1899,6 +1902,7 @@ async function start(): Promise<void> {
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     dev.mark("phone & route");
+    radio.driving(!!drive && dev.on("sound"));
     if (dev.on("sound")) {
       listen(local.pos, forward(local), up(local));
       hear();
@@ -2179,6 +2183,11 @@ async function start(): Promise<void> {
       foot.select(Number(e.code.slice(5)) - 1);
     }
     if (e.code === "KeyR") foot.reload();
+  });
+  // Driving: R tunes the radio to the next station.
+  addEventListener("keydown", (e) => {
+    if (!drive || e.code !== "KeyR" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    void radio.next();
   });
 
   addEventListener("keydown", (e) => {

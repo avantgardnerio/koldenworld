@@ -18,7 +18,7 @@ const CONTROLS: [mode: string, keys: [string, string][]][] = [
   ]],
   ["Driving", [
     ["Mouse", "steer (left–right) and pedal (forward: gas, back: brake, then reverse)"], ["W A S D", "gas, brake, steer"],
-    ["Space", "handbrake"], ["F", "get out"], ["V", "fly"],
+    ["Space", "handbrake"], ["R", "radio: next station"], ["F", "get out"], ["V", "fly"],
   ]],
   ["Flying", [
     ["W A S D", "move"], ["E or Space / Q or C", "up / down"], ["Shift", "fast"], ["Mouse", "look"], ["F", "on foot, on the ground below"],
