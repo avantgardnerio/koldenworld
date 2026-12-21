@@ -1,0 +1,190 @@
+# The car radio's song generator as an AWS Batch array job (docker/radio): a job queue whose compute environment
+# scales from nothing to one GPU instance per station (g6.xlarge: an NVIDIA L4, 24 GB) for a run, and back to nothing
+# after. The instance store is formatted and mounted at /scratch at boot (the launch template) for the models; the root
+# volume is enlarged for the image (CUDA, torch). Songs go to the bucket under radio/ (in us-east-2; this stack runs
+# in us-east-1, where the account has GPU quota); the job's stdout to the log group. Deployed and run by
+# deploy/radio-run.sh.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: koldenworld radio song generator (AWS Batch, GPU)
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: The image to run (this stack's repository and a tag), x86_64.
+  Bucket:
+    Type: String
+    Default: koldenworld-data-2
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Subnets that give instances a public address (the default VPC's), to reach S3, ECR and Hugging Face.
+  InstanceType:
+    Type: String
+    Default: g6.xlarge
+  Vcpus:
+    Type: Number
+    Default: 4
+    Description: A job's vCPUs, the whole instance.
+  MaxVcpus:
+    Type: Number
+    Default: 44
+    Description: All jobs' vCPUs at once; 44 runs eleven stations side by side.
+  MemoryMiB:
+    Type: Number
+    Default: 14336
+    Description: The job's memory; under what ECS registers for the instance type (16 GiB less the agent's share).
+
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: koldenworld-radio
+      LifecyclePolicy:
+        LifecyclePolicyText: >-
+          {"rules": [{"rulePriority": 1, "description": "the last 5 images",
+          "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 5},
+          "action": {"type": "expire"}}]}
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /koldenworld/radio
+      RetentionInDays: 90
+
+  # Out only: S3, ECR and Hugging Face.
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: koldenworld radio generator, egress only
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - { IpProtocol: "-1", CidrIp: 0.0.0.0/0 }
+
+  # The instances: ECS's own policy (register, pull from ECR, write the log).
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # The job: writes the run's songs under radio/.
+  JobRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: radio
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub arn:aws:s3:::${Bucket}/radio/*
+
+  # The instance store at /scratch, early in boot (a boothook, before ECS starts and takes the job); a root volume
+  # big enough for the image.
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs: { VolumeSize: 100, VolumeType: gp3, DeleteOnTermination: true }
+        UserData:
+          Fn::Base64: |
+            MIME-Version: 1.0
+            Content-Type: multipart/mixed; boundary="==scratch=="
+
+            --==scratch==
+            Content-Type: text/cloud-boothook; charset="us-ascii"
+
+            #!/bin/bash
+            mountpoint -q /scratch && exit 0
+            dev=$(lsblk -dno NAME,MODEL | awk '/Instance Storage/ { print "/dev/" $1; exit }')
+            [ -n "$dev" ] || exit 0
+            mkfs.xfs -f "$dev"
+            mkdir -p /scratch
+            mount -o noatime "$dev" /scratch
+            --==scratch==--
+
+  ComputeEnvironment:
+    Type: AWS::Batch::ComputeEnvironment
+    Properties:
+      Type: MANAGED
+      State: ENABLED
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT_PROGRESSIVE
+        # No DesiredvCpus: Batch sets it, and an update that names it while a job runs is a refused scale-down.
+        MinvCpus: 0
+        MaxvCpus: !Ref MaxVcpus
+        InstanceTypes: [!Ref InstanceType]
+        Subnets: !Ref Subnets
+        SecurityGroupIds: [!Ref SecurityGroup]
+        InstanceRole: !GetAtt InstanceProfile.Arn
+        LaunchTemplate:
+          LaunchTemplateId: !Ref LaunchTemplate
+          Version: !GetAtt LaunchTemplate.LatestVersionNumber
+        Ec2Configuration:
+          - ImageType: ECS_AL2023_NVIDIA
+        Tags: { Name: koldenworld-radio }
+
+  JobQueue:
+    Type: AWS::Batch::JobQueue
+    Properties:
+      JobQueueName: koldenworld-radio
+      Priority: 1
+      ComputeEnvironmentOrder:
+        - { Order: 1, ComputeEnvironment: !Ref ComputeEnvironment }
+
+  # STATIONS, SONGS, SEED and OUT are given at submit (radio-run.sh); the array index picks the station.
+  JobDefinition:
+    Type: AWS::Batch::JobDefinition
+    Properties:
+      JobDefinitionName: koldenworld-radio
+      Type: container
+      PlatformCapabilities: [EC2]
+      RetryStrategy: { Attempts: 1 }
+      Timeout: { AttemptDurationSeconds: 14400 }
+      ContainerProperties:
+        Image: !Ref ImageUri
+        JobRoleArn: !GetAtt JobRole.Arn
+        ResourceRequirements:
+          - { Type: VCPU, Value: !Ref Vcpus }
+          - { Type: MEMORY, Value: !Ref MemoryMiB }
+          - { Type: GPU, Value: "1" }
+        Volumes:
+          - { Name: scratch, Host: { SourcePath: /scratch } }
+        MountPoints:
+          - { SourceVolume: scratch, ContainerPath: /scratch }
+        Environment:
+          - { Name: AWS_REGION, Value: !Ref AWS::Region }
+        LogConfiguration:
+          LogDriver: awslogs
+          Options:
+            awslogs-group: !Ref Logs
+            awslogs-stream-prefix: run
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+  JobQueue:
+    Value: !Ref JobQueue
+  JobDefinition:
+    Value: !Ref JobDefinition
