@@ -20,7 +20,7 @@ pub const APP_ROLE: &str = "koldenworld_app";
 const MAX_AGE: Duration = Duration::from_secs(50 * 60);
 
 /// The migrations, in order: (version, file name, SQL).
-const MIGRATIONS: [(i32, &str, &str); 2] = [
+const MIGRATIONS: [(i32, &str, &str); 3] = [
     (
         1,
         "0001_users_sessions.sql",
@@ -30,6 +30,11 @@ const MIGRATIONS: [(i32, &str, &str); 2] = [
         2,
         "0002_bans_visits.sql",
         include_str!("../migrations/0002_bans_visits.sql"),
+    ),
+    (
+        3,
+        "0003_invite_only.sql",
+        include_str!("../migrations/0003_invite_only.sql"),
     ),
 ];
 
@@ -156,18 +161,19 @@ pub async fn ban(endpoint: &str, email: &str, banned: bool) -> Result<(), String
     Ok(())
 }
 
-/// Every player (or those seen from `address`), most recent first: email, name, last seen, from where, banned.
+/// Every player (or those seen from `address`), most recent first: email, name, last seen, from where, banned, awaiting
+/// an invite.
 pub async fn players(endpoint: &str, address: Option<&str>) -> Result<(), String> {
     let db = connect(endpoint, "admin").await?;
     let rows = db
         .query(
             "SELECT u.email, coalesce(u.name, ''), max(v.at)::text, coalesce(
                     (SELECT string_agg(DISTINCT w.address, ' ') FROM visits w WHERE w.google_sub = u.google_sub), ''),
-                    coalesce(u.banned_at::text, '')
+                    coalesce(u.banned_at::text, ''), u.approved_at IS NULL
              FROM users u LEFT JOIN visits v ON v.google_sub = u.google_sub
              WHERE $1::text IS NULL OR EXISTS
                (SELECT 1 FROM visits w WHERE w.google_sub = u.google_sub AND w.address = $1)
-             GROUP BY u.google_sub, u.email, u.name, u.banned_at
+             GROUP BY u.google_sub, u.email, u.name, u.banned_at, u.approved_at
              ORDER BY max(v.at) DESC NULLS LAST",
             &[&address],
         )
@@ -181,8 +187,13 @@ pub async fn players(endpoint: &str, address: Option<&str>) -> Result<(), String
         } else {
             format!("  BANNED {banned}")
         };
+        let awaiting = if r.get::<_, bool>(5) {
+            "  AWAITING INVITE"
+        } else {
+            ""
+        };
         println!(
-            "{email} ({name})  last seen {}  from {from}{banned}",
+            "{email} ({name})  last seen {}  from {from}{banned}{awaiting}",
             seen.as_deref().unwrap_or("never")
         );
     }

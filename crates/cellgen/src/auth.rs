@@ -1,13 +1,15 @@
-//! Sign-in with Google, for anyone with a Google account, and what lets a signed-in browser at the cells and air
-//! traffic: CloudFront's own signed cookies (CloudFront-Policy, -Signature, -Key-Pair-Id), checked by CloudFront at the
+//! Sign-in with Google, invite only, and what lets a signed-in browser at the cells and air traffic: CloudFront's own
+//! signed cookies (CloudFront-Policy, -Signature, -Key-Pair-Id), checked by CloudFront at the
 //! edge (its key group, deploy/app.yml) before its cache or this server, and checked here too (`allowed`) where there's
 //! no CloudFront in front (local dev) so the game behaves the same.
 //!
 //! - GET /auth/google?then=<path>: to Google's consent screen, with a random state (also in a short cookie).
 //! - GET /auth/google/callback: Google's answer; the code traded for an ID token (straight from Google over TLS, with
-//!   our secret, so its claims are Google's), the player saved, a session made, the cookies set, back to <path>.
-//! - GET /auth/me: the signed-in player and fresh CloudFront cookies, or 401. The cookies last CLOUDFRONT (an hour) and
-//!   the viewer renews them here well before, so a ban (`cellgen ban`, db.rs) shuts a player out within the hour.
+//!   our secret, so its claims are Google's), the player saved, a session made, the cookies set, back to <path>. A
+//!   player not yet let in (users.approved_at, set by hand: migrations/0003) gets the session but no CloudFront cookies.
+//! - GET /auth/me: the signed-in player and fresh CloudFront cookies, 403 for one awaiting an invite, or 401. The
+//!   cookies last CLOUDFRONT (an hour) and the viewer renews them here well before, so a ban (`cellgen ban`, db.rs), or
+//!   approved_at set back to NULL, shuts a player out within the hour.
 //!   Each sign-in and renewal records the address and browser in `visits`, so the access logs' addresses map to players.
 //! - GET /auth/logout: the session ended, the cookies cleared.
 //!
@@ -59,6 +61,8 @@ struct Player {
     email: String,
     name: Option<String>,
     picture: Option<String>,
+    /// Let in (users.approved_at): until then, awaiting an invite.
+    approved: bool,
 }
 
 impl Auth {
@@ -199,8 +203,8 @@ impl Auth {
                 return (StatusCode::BAD_GATEWAY, "sign-in failed\n").into_response();
             }
         };
-        let token = match self.begin(&player).await {
-            Ok(Some(t)) => t,
+        let (token, approved) = match self.begin(&player).await {
+            Ok(Some(begun)) => begun,
             Ok(None) => {
                 println!("refused, banned: {} ({})", player.email, player.sub);
                 return (StatusCode::FORBIDDEN, "banned\n").into_response();
@@ -210,7 +214,11 @@ impl Auth {
                 return (StatusCode::BAD_GATEWAY, "sign-in failed\n").into_response();
             }
         };
-        println!("signed in: {} ({})", player.email, player.sub);
+        if approved {
+            println!("signed in: {} ({})", player.email, player.sub);
+        } else {
+            println!("awaiting invite: {} ({})", player.email, player.sub);
+        }
         self.visit(&player, "sign-in", headers).await;
         let mut response = (
             StatusCode::FOUND,
@@ -233,8 +241,10 @@ impl Auth {
                 .parse()
                 .unwrap(),
         );
-        for c in self.cloudfront_cookies(CLOUDFRONT) {
-            h.append(header::SET_COOKIE, c.parse().unwrap());
+        if approved {
+            for c in self.cloudfront_cookies(CLOUDFRONT) {
+                h.append(header::SET_COOKIE, c.parse().unwrap());
+            }
         }
         response
     }
@@ -256,6 +266,19 @@ impl Auth {
                 return (StatusCode::BAD_GATEWAY, "sessions unavailable\n").into_response();
             }
         };
+        if !player.approved {
+            let body =
+                serde_json::json!({ "awaiting": true, "email": player.email, "name": player.name });
+            return (
+                StatusCode::FORBIDDEN,
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                body.to_string(),
+            )
+                .into_response();
+        }
         self.visit(&player, "renewal", headers).await;
         let body = serde_json::json!({
             "email": player.email, "name": player.name, "picture": player.picture,
@@ -362,11 +385,12 @@ impl Auth {
             email: text("email").ok_or("no email")?,
             name: text("name"),
             picture: text("picture"),
+            approved: false, // the database says (begin)
         })
     }
 
-    /// The player saved, and a new session's token; None for a banned player.
-    async fn begin(&self, p: &Player) -> Result<Option<String>, String> {
+    /// The player saved, and a new session's token with whether they're let in; None for a banned player.
+    async fn begin(&self, p: &Player) -> Result<Option<(String, bool)>, String> {
         let db = self.db.client().await?;
         let e = |e: tokio_postgres::Error| e.to_string();
         let saved = db
@@ -374,7 +398,7 @@ impl Auth {
                 "INSERT INTO users (google_sub, email, name, picture) VALUES ($1, $2, $3, $4)
                  ON CONFLICT (google_sub) DO UPDATE
                  SET email = excluded.email, name = excluded.name, picture = excluded.picture, last_login = now()
-                 RETURNING banned_at IS NOT NULL",
+                 RETURNING banned_at IS NOT NULL, approved_at IS NOT NULL",
                 &[&p.sub, &p.email, &p.name, &p.picture],
             )
             .await
@@ -382,6 +406,7 @@ impl Auth {
         if saved.get::<_, bool>(0) {
             return Ok(None);
         }
+        let approved = saved.get::<_, bool>(1);
         let token = URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
         let expires = SystemTime::now() + SESSION;
         db.execute(
@@ -390,7 +415,7 @@ impl Auth {
         )
         .await
         .map_err(e)?;
-        Ok(Some(token))
+        Ok(Some((token, approved)))
     }
 
     /// Records where a player signed in or renewed from (the client's address as CloudFront forwards it), as best it
@@ -429,7 +454,7 @@ impl Auth {
         let db = self.db.client().await?;
         let row = db
             .query_opt(
-                "SELECT u.google_sub, u.email, u.name, u.picture
+                "SELECT u.google_sub, u.email, u.name, u.picture, u.approved_at IS NOT NULL
                  FROM sessions s JOIN users u ON u.google_sub = s.google_sub
                  WHERE s.token_sha256 = $1 AND s.expires_at > now() AND u.banned_at IS NULL",
                 &[&sha256(&token)],
@@ -441,6 +466,7 @@ impl Auth {
             email: r.get(1),
             name: r.get(2),
             picture: r.get(3),
+            approved: r.get(4),
         }))
     }
 

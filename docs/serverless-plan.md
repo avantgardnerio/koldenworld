@@ -160,6 +160,10 @@ Order: SDK (done) → built cells in S3 (done) → FABDEM range reads (done) →
   them out within the hour (`unban` lets them back). Each sign-in and renewal records its address and user agent in
   `visits`: `cellgen players <address>` maps an address from the access logs to players. IP blocking (AWS WAF,
   ~$6/month) only if account bans ever aren't enough.
+- **Invite only:** anyone can sign in, but a new player (`users.approved_at` NULL) gets a session and no CloudFront
+  cookies: `/auth/me` answers 403 and the viewer says "Awaiting invite". `cellgen players` lists them (AWAITING INVITE);
+  let one in as admin with `UPDATE users SET approved_at = now() WHERE email = '...'`, and NULL shuts them out again
+  within the hour.
 - **The database: Aurora DSQL** (serverless Postgres, no VPC, IAM auth tokens, nothing to pay while idle), not this
   machine's Postgres (localhost only). Migrations are plain SQL, forward only, in `crates/cellgen/migrations/`,
   applied by `cellgen migrate` as admin from `deploy.sh`; the server connects as `koldenworld_app`, mapped to the
