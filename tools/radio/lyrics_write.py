@@ -56,7 +56,7 @@ STYLES = {
                            caption="reggaeton, dembow beat, latin urban, male vocals in Spanish, deep bass, "
                                    "catchy perreo hook"),
     "regional-mexican-es": dict(performer="cantante de corridos", cities=["Culiacán", "Tijuana", "Los Ángeles",
-                                "Phoenix", "Chihuahua", "Mexicali"], cars=TRUCKS + FLASH[:1], syllables=(8, 13),
+                                "Phoenix", "Chihuahua", "Mexicali"], cars=TRUCKS + FLASH[:1], syllables=(10, 18),
                                 bpm=0, caption="corridos tumbados, regional Mexican, requinto guitar, acoustic "
                                                "guitar, tuba, male vocals in Spanish"),
     # Not on the radio (user, 2026-12-20): ACE-Step can't do these scenes (an American voice over generic rock, no
@@ -167,6 +167,10 @@ def main():
         print(f"# {name}: {len(lines)}/{n} lines, {bad} off the bar", file=sys.stderr)
         if len(lines) != n or bad > n // USABLE:
             print(f"# {name} doesn't fit: no song", file=sys.stderr)
+            sys.exit(3)
+        # Reggaeton's real Spanglish (an English hook) scores about 0.2; a verse gone English, 0.35 and up.
+        if p["language"] != "en" and english(lines) > 0.3:
+            print(f"# {name} is in English, not {song['language']}: no song", file=sys.stderr)
             sys.exit(3)
 
     text = f"Title: {title}\n" + "".join(
@@ -300,6 +304,16 @@ def misfit(lines, n, s):
     """How far from fitting: a missing or extra line counts as much as a whole section off the bar."""
     lo, hi = s["syllables"]
     return abs(len(lines) - n) * n + sum(not lo <= syllables(ln) <= hi for ln in lines)
+
+
+ENGLISH_WORDS = {"the", "my", "and", "is", "it's", "i'm", "you", "your", "with", "of", "this", "that", "in", "on",
+                 "just", "but", "she", "he", "we", "they", "been", "life's", "from", "here", "all", "can't", "don't"}
+
+
+def english(lines):
+    """The share of a section's words that are common English ones (a Spanish song that slipped into English)."""
+    words = re.findall(r"[a-záéíóúñü']+", " ".join(lines).lower())
+    return sum(w in ENGLISH_WORDS for w in words) / max(len(words), 1)
 
 
 def syllables(line):
