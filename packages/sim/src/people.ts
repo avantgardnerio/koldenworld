@@ -127,8 +127,13 @@ export interface PersonStart {
 
 const drawn: number[] = [];  // scratch: drawAncestry's
 
-/** Adds a person at their own pace, mid-stride somewhere, of an ancestry drawn from `mix` (who lives there). Returns their row. */
-export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rng: Rng, mix?: readonly MixRow[]): number {
+/**
+ * Adds a person at their own pace, mid-stride somewhere, of an ancestry drawn from `mix` (who lives there), or someone
+ * known: `who`, their figure, ancestry and look (as traffic.ts' ownerOf writes them). Returns their row.
+ */
+export function spawnPerson(
+  people: People, net: SidewalkNet, a: PersonStart, rng: Rng, mix?: readonly MixRow[], who?: ArrayLike<number>,
+): number {
   const i = people.add(), c = people.c;
   const lo = net.enter(a.cell, a.edge, a.dir), hi = net.leave(a.cell, a.edge, a.dir);
   c.cell[i] = a.cell;
@@ -144,6 +149,7 @@ export function spawnPerson(people: People, net: SidewalkNet, a: PersonStart, rn
   c.body[i] = rng.next() < 0.5 ? BODY.woman : BODY.man;
   drawAncestry(rng.int(2 ** 32), drawn, mix);
   [c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = drawn;
+  if (who) [c.body[i], c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = [who[0]!, who[1]!, who[2]!, who[3]!, who[4]!];
   return i;
 }
 

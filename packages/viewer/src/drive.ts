@@ -5,7 +5,7 @@
 // a slide shows. Getting out (F) leaves it parked: where it stands and which
 // way it faces, to start from again (Drive.from).
 
-import { forwardSpeed, placeVehicle, SEDAN, stepVehicle, type CarSpec, type DriveInput, type Vehicle } from "@game/sim";
+import { forwardSpeed, placeVehicle, RADIO_OFF, SEDAN, stepVehicle, type CarSpec, type DriveInput, type Vehicle } from "@game/sim";
 import { enuFrame, frameToFrame, type Frame, type Vec3 } from "@game/world";
 import { fromYawPitch } from "./camera.ts";
 import type { GlobeCamera } from "./globe-camera.ts";
@@ -23,11 +23,14 @@ export interface Parked {
   lon: number;
   heading: number;
   spec: CarSpec;  // what kind of car
+  station: number;  // the radio's (sim's STATIONS; RADIO_OFF: off), as it was left
 }
 
 export class Drive {
   readonly car: Vehicle;
   readonly local: LocalWorld;
+  /** The radio's station (sim's STATIONS; RADIO_OFF: off): set by whoever gets in, kept when it's parked. */
+  station: number = RADIO_OFF;
   private yaw: number;  // the camera's heading, radians counterclockwise from east
   private tilt = 0;     // the camera's share of the car's pitch, radians (lagging it)
   private w: LoadedWorld;
@@ -42,7 +45,9 @@ export class Drive {
 
   /** Back in a parked car. */
   static from(p: Parked, w: LoadedWorld): Drive {
-    return new Drive(p.lat, p.lon, p.heading, w, p.spec);
+    const d = new Drive(p.lat, p.lon, p.heading, w, p.spec);
+    d.station = p.station;
+    return d;
   }
 
   step(input: DriveInput, dt: number): void {
@@ -76,7 +81,7 @@ export class Drive {
     // Its heading carried from the anchor's ENU frame into the one where it stands.
     const there = enuFrame({ lat, lon, h: 0 }), m = frameToFrame(this.local.anchorFrame, there);
     const [dx, dy] = [m[0]! * Math.cos(c.heading) + m[4]! * Math.sin(c.heading), m[1]! * Math.cos(c.heading) + m[5]! * Math.sin(c.heading)];
-    return { lat, lon, heading: Math.atan2(dy, dx), spec: c.spec };
+    return { lat, lon, heading: Math.atan2(dy, dx), spec: c.spec, station: this.station };
   }
 
   /**

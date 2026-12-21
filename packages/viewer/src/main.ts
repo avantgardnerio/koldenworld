@@ -65,7 +65,8 @@ import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
   BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
-  BODY_SPECS, heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
+  BODY_SPECS, heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, OWNER, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
+  drawStation, RADIO_OFF,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
 import { glassBreak, gunshot, listen, sirens, thwack } from "./audio.ts";
@@ -403,6 +404,8 @@ async function start(): Promise<void> {
   const traffic = new TrafficView(1);
   const carInstances = emptyInstances();
   const peopleView = new PeopleView(1);
+  // A car's owner is drawn from who lives where it starts, as the people on the sidewalks are.
+  traffic.mixOf = (slot, edge) => peopleView.mixOf(slot, edge);
   const vagrantView = new VagrantView(2);
   const nearCars = new Float64Array(5 * 256);  // the traffic cars near the player's car, for its collisions
   const heard = new Float64Array(NEAR_STRIDE * ENGINES);  // the cars nearest the camera, for their engines
@@ -698,14 +701,16 @@ async function start(): Promise<void> {
   });
   // The phone (always), and the cells its map draws from (those ready, each frame).
   const phone = new Phone(document.body);
-  // The car radio, on while driving; R tunes it.
+  // The car radio, on while driving, on the car's station (a carjacked one's: its owner's); R tunes it. The player's
+  // own car is on theirs, kept for the session.
   const radio = new Radio((text) => phone.notify("radio", text));
+  let playerStation = drawStation(new Rng(Date.now() >>> 0));
   const mapCells: CellGpu[] = [];
   let carriedSign: SignLayer | undefined;
   const carriedModel = new Float32Array(16), carriedTurn = new Float32Array(9), carriedShift = new Float32Array(3);
   // Swinging it: where it can hit (in their frame, and in the view frame), what it hit (traffic's smash, aim), and the
   // view → their frame transform; the car they drive (a model).
-  const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(10);
+  const SIGN_POINTS = carriedSignPoints(), signPoints = new Float32Array(SIGN_POINTS.length), smashed = new Float64Array(10 + OWNER);
   const smashFrame = new Float64Array(16);
   let playerModel = PLAYER_MODEL;
   // How wanted they are; a crime at `at` (view frame) reported by whoever saw it (or heard it, within `heard` m: a
@@ -1263,7 +1268,7 @@ async function start(): Promise<void> {
    */
   const bail = (foot: OnFoot, vf: CellFrame, car: Float64Array) => {
     const [x, y, z, , , , cell, edge, dir, s] = car, me = foot.pose(vf).pos;
-    peopleView.bolt(cell!, edge!, dir!, s!, me, SCARED.bolt);
+    peopleView.bolt(cell!, edge!, dir!, s!, me, SCARED.bolt, car.subarray(10, 10 + OWNER));
     peopleView.scare([x!, y!, z!], SCARED.near, SCARED.seconds);
   };
   // People (P): rows of them walking the sidewalks.
@@ -1902,7 +1907,7 @@ async function start(): Promise<void> {
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     dev.mark("phone & route");
-    radio.driving(!!drive && dev.on("sound"));
+    radio.tune(drive && dev.on("sound") ? drive.station : undefined);
     if (dev.on("sound")) {
       listen(local.pos, forward(local), up(local));
       hear();
@@ -2098,6 +2103,7 @@ async function start(): Promise<void> {
       history.replaceState(null, "", formatGlobeHash(camera));
     } else {
       drive = new Drive(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded);
+      drive.station = playerStation;
       playerModel = PLAYER_MODEL;
       stolen = false;
       cargo = 0;
@@ -2124,6 +2130,7 @@ async function start(): Promise<void> {
       dropSign(foot);
       const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
       drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded, BODY_SPECS[bodyOf(model!)]);
+      drive.station = smashed[6 + OWNER - 1]!;  // on the owner's station
       playerModel = model!;
       stolen = true;
       cargo = 0;
@@ -2187,7 +2194,8 @@ async function start(): Promise<void> {
   // Driving: R tunes the radio to the next station.
   addEventListener("keydown", (e) => {
     if (!drive || e.code !== "KeyR" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    void radio.next();
+    drive.station = (drive.station + 1) % (RADIO_OFF + 1);
+    if (!stolen) playerStation = drive.station;
   });
 
   addEventListener("keydown", (e) => {

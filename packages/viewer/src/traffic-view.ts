@@ -25,7 +25,8 @@
 //   rectangles for its collisions.
 
 import {
-  BRAKING, CAR_LENGTH, createCars, GAP, JUNCTION, NONE, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars, type RoadNet,
+  BRAKING, CAR_LENGTH, createCars, GAP, JUNCTION, NONE, ownerOf, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars,
+  type MixRow, type RoadNet,
 } from "@game/sim";
 import {
   BROKEN, brokenModel, CAR_MODEL_COUNT, edgeHalfWidth, edgeLanes, isPolice, junctionReach, laneGeometry, lanePoint, ROAD_CLASSES, turnPoint,
@@ -82,6 +83,9 @@ export class TrafficView implements RoadNet {
   private rear = new Float64Array(3);
   private mid = new Float64Array(3);
   private front = new Float64Array(3);
+
+  /** Who lives along a cell's edge (PeopleView's mixOf), for a car's owner; unset: as anywhere (the sim's default). */
+  mixOf: (slot: number, edge: number) => readonly MixRow[] | undefined = () => undefined;
 
   constructor(seed: number) {
     this.rng = new Rng(seed);
@@ -230,7 +234,8 @@ export class TrafficView implements RoadNet {
         tc.populated = true;
         const p = tc.placements;
         for (let i = 0; i < p.count; i++) {
-          spawnCar(this.cars, this, { model: p.model[i]!, cell: tc.slot, edge: p.edge[i]!, dir: p.dir[i]!, lane: p.lane[i]!, s: p.s[i]! }, this.rng);
+          const start = { model: p.model[i]!, cell: tc.slot, edge: p.edge[i]!, dir: p.dir[i]!, lane: p.lane[i]!, s: p.s[i]! };
+          spawnCar(this.cars, this, start, this.rng, this.mixOf(tc.slot, start.edge));
         }
       } else if (tc.populated && d > far) tc.populated = false;
     }
@@ -279,7 +284,7 @@ export class TrafficView implements RoadNet {
    * A blow at points in the view frame (x, y, z interleaved): the first car (not already stopped for good) one of them
    * is in (its rectangle, grown by `reach` m, up to its roof) has the front window on that side broken and stops for good.
    * Its pose goes into `out` (middle x, y, z; forward x, y; the side hit, BROKEN.left or right; then where it is on
-   * the roads: cell, edge, dir, s); false if none was hit.
+   * the roads: cell, edge, dir, s; then its owner, OWNER numbers: ownerOf's); false if none was hit.
    */
   smash(points: ArrayLike<number>, reach: number, out: Float64Array): boolean {
     const { held, model, cell } = this.cars.c;
@@ -296,6 +301,7 @@ export class TrafficView implements RoadNet {
         held[i] = 1;
         model[i] = brokenModel(model[i]!, side);
         out.set([x, y, z, fx, fy, side, ...this.road(i)]);
+        ownerOf(this.cars, i, out, 10);
         return true;
       }
     }
@@ -304,7 +310,7 @@ export class TrafficView implements RoadNet {
 
   /**
    * The car stopped for good within `within` m of `me` (view frame), taken out of the traffic: its pose into `out`
-   * (middle x, y, z; forward x, y; its model); false if there's none.
+   * (middle x, y, z; forward x, y; its model; then its owner, OWNER numbers: ownerOf's); false if there's none.
    */
   take(me: readonly number[], within: number, out: Float64Array): boolean {
     const { held, model } = this.cars.c;
@@ -312,6 +318,7 @@ export class TrafficView implements RoadNet {
       const pose = held[i] ? this.pose(i) : undefined;
       if (!pose || Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) > within) continue;
       out.set([...pose, model[i]!]);
+      ownerOf(this.cars, i, out, 6);
       this.cars.remove(i);
       return true;
     }
@@ -358,6 +365,7 @@ export class TrafficView implements RoadNet {
     this.gunpoint = 0;
     held[best] = 1;
     out.set([...pose, BROKEN.none, ...this.road(best)]);
+    ownerOf(this.cars, best, out, 10);
     return true;
   }
   /**

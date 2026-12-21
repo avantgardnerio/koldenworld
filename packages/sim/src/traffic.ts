@@ -72,7 +72,14 @@
 // car) followed by a row pass with a cursor for the few cars that reached the
 // end of their road: move on to the road picked, or leave the simulation if
 // there was none.
+//
+// Each car has an owner driving it, drawn as it's added from who lives where it starts (as people.ts draws someone
+// on the sidewalk): who they are, their figure and look, and the radio station they listen to (radio.ts). When the
+// car's taken, they're the one who bolts (ownerOf), and the radio's on their station.
 
+import { drawAncestry, type MixRow } from "./ancestry.ts";
+import { BODY } from "./people.ts";
+import { drawStation } from "./radio.ts";
 import type { Rng } from "./rng.ts";
 import { Table } from "./table.ts";
 import { SEDAN } from "./vehicle.ts";
@@ -111,6 +118,13 @@ export const CAR = {
   wait: Float32Array,   // s stopped at the line of the junction ahead (0: not waiting)
   shift: Float32Array,  // lanes it's still to slide into its lane (changing lanes): it's drawn in lane + shift
   settle: Float32Array, // s before it may change lanes again
+  // Its owner, the one driving it (as people.ts' columns: who they are and look like), and the station they listen to.
+  body: Uint8Array,
+  origin: Uint8Array,
+  origin2: Uint8Array,
+  hispanic: Uint8Array,
+  look: Uint16Array,
+  station: Uint8Array,  // radio.ts' STATIONS
 } as const;
 export type Cars = Table<typeof CAR>;
 export const createCars = (capacity = 1024): Cars => new Table(CAR, capacity);
@@ -182,8 +196,15 @@ export interface CarStart {
   s: number;
 }
 
-/** Adds a car at rest, with its way onward picked. Returns its row. */
-export function spawnCar(cars: Cars, net: RoadNet, a: CarStart, rng: Rng): number {
+/** Numbers ownerOf writes: the owner's figure, ancestry (origin, second origin, Hispanic), look, and station. */
+export const OWNER = 6;
+const drawn: number[] = [];  // scratch: drawAncestry's
+
+/**
+ * Adds a car at rest, with its way onward picked, and its owner drawn from `mix` (who lives where it starts). Returns
+ * its row.
+ */
+export function spawnCar(cars: Cars, net: RoadNet, a: CarStart, rng: Rng, mix?: readonly MixRow[]): number {
   const i = cars.add();
   const c = cars.c, lanes = net.lanes(a.cell, a.edge, a.dir);
   c.model[i] = a.model;
@@ -199,8 +220,18 @@ export function spawnCar(cars: Cars, net: RoadNet, a: CarStart, rng: Rng): numbe
   c.shift[i] = 0;
   c.settle[i] = 0;
   c.pcell[i] = NONE;
+  c.body[i] = rng.next() < 0.5 ? BODY.woman : BODY.man;
+  drawAncestry(rng.int(2 ** 32), drawn, mix);
+  [c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = drawn;
+  c.station[i] = drawStation(rng);
   planNext(cars, net, i, rng);
   return i;
+}
+
+/** Car i's owner, OWNER numbers into `out` from `at`: their figure, ancestry, look and station. */
+export function ownerOf(cars: Cars, i: number, out: Float64Array, at = 0): void {
+  const c = cars.c;
+  out.set([c.body[i]!, c.origin[i]!, c.origin2[i]!, c.hispanic[i]!, c.look[i]!, c.station[i]!], at);
 }
 
 /** Removes every car whose cell fails the test (cells left behind). */

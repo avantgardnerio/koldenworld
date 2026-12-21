@@ -14,6 +14,7 @@ export {
 export {
   ANCESTRY, drawAncestry, HAIR, HAIR_COLORS, lookHair, lookOf, lookSkin, namedMix, SKIN_TONES, skinLab, US_2020, usCountsMix, type MixRow,
 } from "./ancestry.ts";
+export { drawStation, RADIO_OFF, STATIONS } from "./radio.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";
 export {
@@ -22,7 +23,7 @@ export {
 export { Table, type Columns, type Cursor, type Schema } from "./table.ts";
 export {
   ACCELERATION, BRAKING, CAR, CAR_LENGTH, createCars, GAP, JUNCTION, LANE_BONUS, laneSpeed, LOOK, MPH, nextLane, NONE, removeCars,
-  HELD, junctionAsks, junctionCaps, junctionHeldBy, spawnCar, stepTraffic,
+  HELD, junctionAsks, junctionCaps, junctionHeldBy, OWNER, ownerOf, spawnCar, stepTraffic,
   type CarStart, type Cars, type RoadNet,
 } from "./traffic.ts";
 export {

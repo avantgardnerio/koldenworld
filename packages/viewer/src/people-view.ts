@@ -90,7 +90,7 @@ export class PeopleView implements SidewalkNet {
   }
 
   /** Who lives along a cell's edge (its block group's mix, in the US; else its country's); undefined: unknown (the sim's default). */
-  private mixOf(slot: number, edge: number): MixRow[] | undefined {
+  mixOf(slot: number, edge: number): MixRow[] | undefined {
     const m = this.slots.get(slot)?.graph.edges.mix?.[edge];
     return m === undefined || m === NO_MIX ? undefined : this.mixes.get(slot)?.[m];
   }
@@ -170,15 +170,16 @@ export class PeopleView implements SidewalkNet {
 
   /**
    * Someone (a carjacked driver) out of a car on (cell, edge) travelling `dir`, `s` m along: onto the sidewalk on its
-   * right (or the other one, if there's none there), running from `from` (view frame) for about `seconds` s.
+   * right (or the other one, if there's none there), running from `from` (view frame) for about `seconds` s. They're
+   * `who`, the car's owner (traffic's ownerOf: their figure, ancestry and look).
    */
-  bolt(cell: number, edge: number, dir: number, s: number, from: Vec3, seconds: number): void {
+  bolt(cell: number, edge: number, dir: number, s: number, from: Vec3, seconds: number, who: ArrayLike<number>): void {
     const tc = this.slots.get(cell);
     if (!tc) return;
     // A sidewalk on the car's right, else on its left (sidewalks: bit 1 left of from → to, bit 2 right).
     const walks = tc.graph.edges.sidewalks[edge]!, right = dir > 0 ? 2 : 1;
     const side = walks & right || !walks ? dir : -dir;
-    const i = spawnPerson(this.people, this, { cell, edge, side, dir, s }, this.rng, this.mixOf(cell, edge));
+    const i = spawnPerson(this.people, this, { cell, edge, side, dir, s }, this.rng, this.mixOf(cell, edge), who);
     const { p } = this;
     this.place(i, p);
     if (p[3]! * (p[0]! - from[0]) + p[4]! * (p[1]! - from[1]) < 0) this.turnAround(i);
