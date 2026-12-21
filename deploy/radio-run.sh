@@ -51,9 +51,12 @@ docker push "$repo:$tag"
 run="$(date -u +%Y%m%dT%H%M%SZ)-$tag"
 out="s3://$bucket/radio/runs/$run"
 list="$(IFS=,; echo "${stations[*]}")"
+# An array job needs two children at least; one station is a plain job (its index defaults to 0).
+array=()
+[ ${#stations[@]} -lt 2 ] || array=(--array-properties "size=${#stations[@]}")
 job="$(aws batch submit-job --job-name "radio-$(date -u +%Y%m%dT%H%M%S)" \
   --job-queue "$(output JobQueue)" --job-definition "$(output JobDefinition)" \
-  --array-properties "size=${#stations[@]}" \
+  "${array[@]}" \
   --container-overrides "{\"environment\": [{\"name\": \"STATIONS\", \"value\": \"$list\"},
     {\"name\": \"SONGS\", \"value\": \"$songs\"}, {\"name\": \"SEED\", \"value\": \"${RADIO_SEED:-1000}\"},
     {\"name\": \"OUT\", \"value\": \"$out\"}]}" \

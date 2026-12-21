@@ -9,6 +9,8 @@ export AWS_PROFILE="${AWS_PROFILE-koldenworld}"
 export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
 job="${1:?job id}"
 size="$(aws batch describe-jobs --jobs "$job" --query 'jobs[0].arrayProperties.size' --output text)"
+single=no  # one station is a plain job, not an array (radio-run.sh)
+[ "$size" != None ] || { size=1; single=yes; }
 stations="$(aws batch describe-jobs --jobs "$job" \
   --query "jobs[0].container.environment[?name=='STATIONS'].value | [0]" --output text)"
 
@@ -16,7 +18,9 @@ while :; do
   echo "== $(date -u +%H:%M:%S)"
   done=0
   for ((i = 0; i < size; i++)); do
-    read -r status stream < <(aws batch describe-jobs --jobs "$job:$i" \
+    child="$job:$i"
+    [ "$single" = no ] || child="$job"
+    read -r status stream < <(aws batch describe-jobs --jobs "$child" \
       --query 'jobs[0].[status, container.logStreamName]' --output text)
     last=""
     if [ "$stream" != None ]; then
