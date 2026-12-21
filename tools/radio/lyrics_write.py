@@ -52,11 +52,11 @@ STYLES = {
                          caption="contemporary Christian worship, piano, swelling electric guitars, heartfelt vocals, "
                                  "congregational singalong chorus"),
     "latin-urban-es": dict(performer="reggaetonero", cities=["San Juan", "Bayamón", "Carolina", "Medellín", "Miami",
-                           "el Bronx"], cars=FLASH, syllables=(6, 10), bpm=92,
+                           "el Bronx"], cars=FLASH, syllables=(7, 12), bpm=92,
                            caption="reggaeton, dembow beat, latin urban, male vocals in Spanish, deep bass, "
                                    "catchy perreo hook"),
     "regional-mexican-es": dict(performer="cantante de corridos", cities=["Culiacán", "Tijuana", "Los Ángeles",
-                                "Phoenix", "Chihuahua", "Mexicali"], cars=TRUCKS + FLASH[:1], syllables=(7, 11),
+                                "Phoenix", "Chihuahua", "Mexicali"], cars=TRUCKS + FLASH[:1], syllables=(8, 13),
                                 bpm=0, caption="corridos tumbados, regional Mexican, requinto guitar, acoustic "
                                                "guitar, tuba, male vocals in Spanish"),
     # Not on the radio (user, 2026-12-20): ACE-Step can't do these scenes (an American voice over generic rock, no
@@ -136,8 +136,9 @@ LANGUAGES = {"en": "English", "es": "Spanish"}
 REAL_CARS = {"Benz", "Bentley", "Wraith", "Rolls", "Maybach", "Porsche", "Lambo", "Ferrari", "Rari", "Bugatti", "Chevy",
              "Ford", "Cadillac", "Chevrolet", "Dodge", "Jeep", "Toyota", "Honda", "Mercedes", "Lamborghini"}
 TRIES = 6
-# A song is kept when, after the rewrites, every section has its line count and at most one line in USABLE off the bar.
-USABLE = 4
+# A song is kept when, after the rewrites, every section has its line count and at most one line in USABLE off the bar
+# (the songs the user approved were kept on looser terms than fits(); one in four threw most of them away).
+USABLE = 2
 
 
 def main():

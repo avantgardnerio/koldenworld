@@ -51,7 +51,7 @@ def main():
         result = subprocess.run([sys.executable, "-I", f"{TOOLS}/lyrics_write.py", f"{TOOLS}/profiles/{station}.json",
                                  out, str(seed + tried)], capture_output=True, text=True)
         if result.returncode != 0:
-            log(f"seed {seed + tried}: no song ({result.returncode}) {result.stderr.strip()[-300:]}")
+            log(f"seed {seed + tried}: no song ({result.returncode}) {' | '.join(result.stderr.split(chr(10))[-4:])}")
             continue
         log(f"seed {seed + tried}: {result.stdout.splitlines()[0]}")
         upload(out + ".txt")
