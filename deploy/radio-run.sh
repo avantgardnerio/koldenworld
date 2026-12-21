@@ -20,9 +20,9 @@ export AWS_REGION=us-east-1 AWS_DEFAULT_REGION=us-east-1
 songs="${1:?songs per station}"
 shift
 stations=("$@")
-# The radio (tools/radio/lyrics_write.py's STYLES less the scenes it can't do).
+# The radio (tools/radio/lyrics_write.py's STYLES less the scenes it can't do; Zentropy instead of Christian).
 [ ${#stations[@]} -gt 0 ] || stations=(rap-en country-en rnb-en pop-en classic-rock-en alt-rock-en classic-soul-en
-  christian-en latin-urban-es regional-mexican-es bluegrass-en outlaw-country-en ska-en)
+  zentropy-en latin-urban-es regional-mexican-es bluegrass-en outlaw-country-en ska-en)
 bucket=koldenworld-data-2
 
 output() {  # key

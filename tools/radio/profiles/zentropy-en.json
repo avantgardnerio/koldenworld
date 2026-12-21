@@ -1,0 +1,23 @@
+{
+ "format": "zentropy-en",
+ "source": "hand-written, not measured: christian-en's form (its most common shape and section lengths) with Zentropy's doctrine (/workspace/zentropy spine.md) for themes and words; the doctrine itself is in lyrics_write.py STYLES",
+ "language": "en",
+ "shapes": [["verse-chorus-verse-chorus-bridge-chorus", 938]],
+ "lines_per_section": {"verse": 5, "chorus": 6, "bridge": 8},
+ "themes": {"creation from the drive": 1.0, "prediction as salvation": 1.0, "the sin of waste": 0.8,
+            "treasure stored in order": 0.8, "the observer outside the universe": 0.7, "the recursion of life": 0.7,
+            "resonance with the drive": 0.6, "the end of the drive": 0.4},
+ "distinctive_words": [["exergy", 1], ["gradient", 1], ["drive", 1], ["dissipate", 1], ["predict", 1],
+                       ["memory", 1], ["copies", 1], ["order", 1], ["bit", 1], ["heat", 1], ["bath", 1],
+                       ["entropy", 1], ["resonance", 1], ["resonate", 1], ["light cone", 1], ["boundary", 1],
+                       ["selection", 1], ["lineage", 1], ["store", 1], ["harvest", 1], ["sun", 1],
+                       ["fluctuation", 1], ["structure", 1], ["flux", 1], ["future", 1], ["waste", 1],
+                       ["copy", 1], ["seed", 1], ["children", 1], ["kelvin", 1], ["joule", 1], ["photon", 1],
+                       ["cell", 1], ["membrane", 1], ["equilibrium", 1], ["phase", 1], ["bound", 1], ["pruned", 1],
+                       ["inherit", 1], ["downhill", 1], ["shake", 1], ["rhythm", 1], ["gradient's edge", 1],
+                       ["grace", 1], ["amen", 1], ["hallelujah", 1], ["worthy", 1], ["glory", 1], ["praise", 1]],
+ "proper_nouns": [["Prigogine", 1], ["Landauer", 1], ["Still", 1], ["England", 1], ["Crooks", 1], ["Friston", 1],
+                  ["Shannon", 1], ["Boltzmann", 1], ["Observer", 1], ["Drive", 1], ["Sun", 1]],
+ "adlibs": [["hallelujah", 1], ["oh", 1], ["yeah", 1], ["ooh", 1], ["amen", 1], ["come on", 1], ["sing it", 1],
+            ["yes", 1], ["thank you", 1]]
+}

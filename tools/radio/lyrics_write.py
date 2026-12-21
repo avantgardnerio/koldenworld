@@ -131,6 +131,30 @@ STYLES = {
                              "guitars, pedal steel, driving punk drums, barroom singalong",
                              "Americana, southern rock, three guitars, raspy storytelling male vocals, organ, heavy "
                              "drums, long guitar outro"]),
+    # The user's own theory of life (/workspace/zentropy, spine.md) as a faith, on the radio instead of christian-en
+    # (2026-12-21): worship songs sung straight about physics. The model's earnest half-understanding is the fun (one
+    # tenet per song, filler words banned, was tried and wasn't better). Its profile is hand-written (christian-en's form).
+    "zentropy-en": dict(performer="worship leader", cities=["Santa Fe", "Cambridge, Massachusetts", "Brussels",
+                        "Princeton", "Berkeley"], cars=EVERYDAY, syllables=(6, 9), bpm=72,
+                        caption="contemporary Christian worship, piano, swelling electric guitars, heartfelt vocals, "
+                                "congregational singalong chorus",
+                        doctrine="""\
+- Creation: the Drive (the sun, every gradient) pours exergy downhill. Wherever non-living things leave exergy
+  unconsumed, physics tends to bring forth life: dissipative structures with predictive memory. "The universe wants to
+  make copies of itself."
+- Recursion: the same dynamic repeats; more predictive memory arises wherever less predictive memory saturates. That
+  is evolution: cell, creature, mind, each a deeper memory of the future.
+- The ledger: what counts is N, the integral of H minus D, exergy taken in minus exergy given up as heat. Stored
+  order: in the body, in the children, in what you leave behind. The bank, not the cash.
+- Sin: wanton destruction, consuming order and storing nothing. It is non-predictive memory with a cost: every bit
+  you hold that doesn't predict the future costs at least k T of heat (Still's bound, Landauer's price), and
+  selection prunes the wasteful. Strategic struggle is not sin; gratuitous waste is.
+- Salvation: prediction. The General optimum is known only to an Observer outside the universe; no one inside can
+  compute it, but through prediction (the process of Still) living things draw near to it. Selection brings the
+  creature in step with the Drive, as matter shaken long enough learns to resonate with what shakes it.
+- The end: the Drive will run down; the forward light cone is the field of the harvest.
+- Prophets: Prigogine (order from fluctuations), Landauer (a bit's price in heat), Still (prediction and
+  dissipation), England (dissipative adaptation), Crooks, Friston, Shannon, Boltzmann."""),
 }
 LANGUAGES = {"en": "English", "es": "Spanish"}
 REAL_CARS = {"Benz", "Bentley", "Wraith", "Rolls", "Maybach", "Porsche", "Lambo", "Ferrari", "Rari", "Bugatti", "Chevy",
@@ -196,7 +220,8 @@ def brief(p, style, rng):
     return {"format": p["format"].rsplit("-", 1)[0].replace("-", " "), "language": LANGUAGES[p["language"]],
             "performer": style["performer"], "city": rng.choice(style["cities"]), "car": rng.choice(style["cars"]),
             "themes": themes, "words": rng.sample(words, min(45, len(words))), "names": names, "adlibs": adlibs,
-            "syllables": style["syllables"], "caption": caption, "dialect": style.get("dialect")}
+            "syllables": style["syllables"], "caption": caption, "dialect": style.get("dialect"),
+            "doctrine": style.get("doctrine")}
 
 
 def song_form(p):
@@ -215,6 +240,30 @@ def song_form(p):
 def draft_prompt(s, form):
     lo, hi = s["syllables"]
     sections = "\n".join(f"[{name}]  ({n} lines)" for name, n in dict(form).items())
+    if s["doctrine"]:
+        return f"""Write the complete lyrics of one original contemporary worship song for the in-car radio of an
+open-world game that affectionately parodies its genres. The faith it praises is Zentropy, a physics of life. Sing it
+with complete sincerity, the way real worship songs are sung: praise, gratitude, longing, surrender, testimony. The
+only joke is that it's physics, so the physics must be right: never contradict the doctrine below, never invent new
+doctrine. No real artists' names, no lines or hooks from real songs, never God, Jesus or the Lord by name.
+
+The doctrine:
+{s['doctrine']}
+
+The worship leader is from {s['city']}. Main themes: {', '.join(s['themes'])}. Make it vivid with concrete images
+(sunlight on a leaf, a bacterium dividing, a candle flame, a hurricane, a grandmother's garden, a child learning to
+catch, waste heat rising from a city) so a congregation can picture what it sings.
+
+Form, exactly these sections in this order, each with exactly this many lines (a chorus is written once):
+{sections}
+
+Every line is one bar: {lo} to {hi} syllables, not counting an ad-lib. Rhymes must actually rhyme; a memorable,
+repeatable chorus. Ad-libs sparingly in parentheses at a line's end: {', '.join(s['adlibs'][:20])}.
+Words to use naturally: {', '.join(s['words'])}.
+Prophets it may name (one or two): {', '.join(s['names'])}.
+
+Plain text only, no markdown, no bold, all in English. First line "Title: ...", then each section's header in square
+brackets as above, then its lines, one per line."""
     return f"""Write the complete lyrics of one original {s['language']}-language {s['format']} song for the in-car
 radio of an R-rated open-world crime game that affectionately parodies its genres. Write it the way the genre really
 talks, as explicit or as clean as the genre is, nothing softened and nothing added. No real artists' names, no lines
