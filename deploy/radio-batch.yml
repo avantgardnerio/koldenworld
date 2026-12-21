@@ -28,8 +28,8 @@ Parameters:
     Description: A job's vCPUs, the whole instance.
   MaxVcpus:
     Type: Number
-    Default: 44
-    Description: All jobs' vCPUs at once; 44 runs eleven stations side by side.
+    Default: 52
+    Description: All jobs' vCPUs at once; 52 runs thirteen stations side by side.
   MemoryMiB:
     Type: Number
     Default: 14336

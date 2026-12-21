@@ -5,7 +5,7 @@
 #   s3://koldenworld-data-2/radio/runs/<UTC time>-<tag>/<station>/<station>-NNN.{txt,json,mp3}
 # and the instances go away when their station is done.
 #
-#   deploy/radio-run.sh <songs> [station...]      default: the radio's eleven stations
+#   deploy/radio-run.sh <songs> [station...]      default: the radio's thirteen stations
 #   RADIO_SEED=5000 deploy/radio-run.sh 20         other songs than the default seeds give
 #
 # Follow it with deploy/radio-logs.sh <job id>. Credentials as deploy.sh's. The stack is in us-east-1 (GPU quota);
@@ -22,7 +22,7 @@ shift
 stations=("$@")
 # The radio (tools/radio/lyrics_write.py's STYLES less the scenes it can't do).
 [ ${#stations[@]} -gt 0 ] || stations=(rap-en country-en rnb-en pop-en classic-rock-en alt-rock-en classic-soul-en
-  christian-en latin-urban-es regional-mexican-es bluegrass-en)
+  christian-en latin-urban-es regional-mexican-es bluegrass-en outlaw-country-en ska-en)
 bucket=koldenworld-data-2
 
 output() {  # key

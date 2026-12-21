@@ -111,7 +111,8 @@ STYLES = {
                        "choppy offbeat guitar, Farfisa organ, horn section, punchy bass, nervous fast drums",
                        "ska punk, energetic shouted male vocals, trumpet trombone and saxophone section, fast offbeat "
                        "upstrokes, distorted punk guitar breaks, pogo drums"]),
-    # Back on the radio: bluegrass passed the user's listen (2026-12-20).
+    # Back on the radio: bluegrass, outlaw country and ska passed the user's listen (2026-12-20; outlaw "nothing near
+    # what it should be, but okay").
     "bluegrass-en": dict(performer="string band", cities=["Nederland", "Telluride", "Bozeman", "Boulder",
                          "Asheville", "Silverthorne", "Duluth"], cars=TRUCKS + EVERYDAY[3:4], syllables=(6, 10), bpm=0,
                          caption=[
