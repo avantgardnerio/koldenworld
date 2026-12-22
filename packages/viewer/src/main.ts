@@ -48,7 +48,7 @@ import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { FIRE, Pursuit, SIGHT } from "./pursuit.ts";
-import { HEARTS, Phone } from "./phone.ts";
+import { ALERT, HEARTS, Phone } from "./phone.ts";
 import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
 import { engineSounds } from "./engines.ts";
@@ -67,6 +67,7 @@ import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
 import { pickHome } from "./home.ts";
 import { tankOf } from "./fuel.ts";
+import { fill, GALLON, pumps } from "./fuel-stop.ts";
 import { indoors } from "./indoors.ts";
 import { AT, CAMPING_PACK, ENVELOPE, IN_SAFE, inArms, leftInHouse, stageSupplies, SUPPLIES, WATERBOB, type Supplies } from "./supplies.ts";
 import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
@@ -178,6 +179,13 @@ const PACK_SHOWN = 3;
 const LAW_HOURS = 24, GUN_CALL_EVERY = 30;
 /** Hours after the grid goes down that the water tower keeps the pressure up (a placeholder for its own clock). */
 const PRESSURE_HOURS = 12;
+/**
+ * A gas stop: within `near` m of the station, at under `still` km/h, `settle` s, he's at the pumps; past `leave` m,
+ * he's left the line; turned away (no money), `retry` s before he's served again.
+ */
+const FUEL_STOP = { near: 40, still: 2, settle: 1, leave: 80, retry: 20 };
+/** A street's this near a point (m) to name it as where it is. */
+const STREET_NEAR = 120;
 /** The prepper's truck: this share of a tank to start. */
 const TRUCK_FUEL = 0.5;
 /** A supply carried in their arms: its foot this high (m), held in front. */
@@ -246,10 +254,11 @@ const SCARED = { bolt: 25, near: 25, shot: 40, suppressed: 15, seconds: 12 };
  */
 const FIGHT = { seconds: 6, hold: 4, first: 1.2 };
 /**
- * Running someone over: not under `slowest` m/s; they're thrown at `thrown` times the car's speed, so the blow is
- * ½ · their mass · (thrown · speed)² (most of the car's own energy stays with it, driving on).
+ * Running someone over (`on`: off for now, too easy to do by mistake): not under `slowest` m/s; they're thrown at
+ * `thrown` times the car's speed, so the blow is ½ · their mass · (thrown · speed)² (most of the car's own energy stays
+ * with it, driving on).
  */
-const RUN_OVER = { slowest: 1.5, thrown: 1.2 };
+const RUN_OVER = { on: false, slowest: 1.5, thrown: 1.2 };
 /** A swung sign's blow: ½ m v² of a 10 kg steel sign at 15 m/s (J); how near a person (m) it must come. */
 const SIGN_BLOW = { energy: 0.5 * 10 * 15 ** 2, reach: 0.35 };
 /** How many dropped signs lie about at most (the oldest goes). */
@@ -343,8 +352,8 @@ const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart === undefined ? Date.now() * timescale : clockStart + (performance.now() - clockOrigin) * timescale);
 /** ?collapse=<scenario>&since=<how long ago>: that long after day 0 (collapse.ts). */
 const collapse = collapseFrom(params, gameTime().getTime());
-/** Whether its emergency alert has come (or it started too long after for one). */
-let outageAlerted = false;
+/** Whether its emergency alert has come (or it started too long after for one); when it's off the phone (ms). */
+let outageAlerted = false, alertClears = Infinity;
 /** ?clouds=<0..1>: the cloud cover, whatever the weather (to look at the clouds). */
 const cloudCover = params.has("clouds") ? Number(params.get("clouds")) : undefined;
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
@@ -766,6 +775,93 @@ async function start(): Promise<void> {
     started: boolean; home?: { lat: number; lon: number }; door?: Vec3; next: number; routed?: boolean; atDoor?: boolean;
     bag?: boolean; supplies?: Supplies; homeCell?: CellGpu;
   } = { started: false, next: 0 };
+  /**
+   * The prepper's first errand, topping off the truck (fuel-stop.ts): whether it's done; the stations tried; the one
+   * he's headed for; s stopped at it in the truck; real ms left in its line, once he's in it.
+   */
+  const fuelStop: {
+    done: boolean; tried: Set<number>; target?: { osmId: number; name: string; ecef: Vec3 }; stopped: number; line?: number;
+    next: number;
+  } = { done: false, tried: new Set(), stopped: 0, next: 0 };
+  /** The nearest gas station (OSM fuel) not tried yet: headed for, the way there on the phone; its name and street. */
+  const nextStation = (vf: CellFrame, me: ArrayLike<number>): { name: string; street?: string } | undefined => {
+    let best: { osmId: number; name: string; at: Vec3 } | undefined, bd = Infinity;
+    for (const g of mapCells) {
+      const p = g.pois, m = g.model;
+      for (let i = 0; p && i < p.count; i++) {
+        if (p.kinds[p.kind[i]!] !== "fuel" || fuelStop.tried.has(p.osmId[i]!)) continue;
+        const at = toView(m, p.x[i]!, p.y[i]!, 0), d = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
+        if (d < bd) [best, bd] = [{ osmId: p.osmId[i]!, name: p.names[p.name[i]!] || "a gas station", at }, d];
+      }
+    }
+    if (!best) return;
+    const g = geo(vf, best.at), h = groundAt(g.lat, g.lon);
+    fuelStop.target = { osmId: best.osmId, name: best.name, ecef: geodeticToEcef({ ...g, h }) };
+    destination = { name: best.name, ...g };
+    route = undefined;
+    phone.notify("gas", `${best.name}, ${(bd / 1000).toFixed(1)} km: top off while the pumps still run`);
+    return { name: best.name, street: streetNear(mapCells, best.at) };
+  };
+  /** The station's attendant, out loud (a subtitle and a voice: theirs, by the station). */
+  const attendant = (line: string, station = fuelStop.target?.osmId ?? 0) => say("Attendant", line, undefined, { seed: station });
+  /**
+   * Each frame, once he's home: headed for a station; stopped at it in the truck a moment, its pumps tried (dark or
+   * dry: on to the next); in its line, waiting it out (driving off loses his place); then filled up, cash only with the
+   * grid down.
+   */
+  const topOff = (dt: number, vf: CellFrame) => {
+    if (fuelStop.done || !collapse) return;
+    const me = (drive ?? foot)?.pose(vf).pos;
+    if (!me) return;
+    if (!fuelStop.target) {
+      if (performance.now() >= fuelStop.next) {
+        fuelStop.next = performance.now() + 2000;
+        nextStation(vf, me);
+      }
+      return;
+    }
+    const at = ecefToLocal(vf, fuelStop.target.ecef), off = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
+    const atPumps = !!drive && off < FUEL_STOP.near && Math.abs(drive.kmh) < FUEL_STOP.still;
+    if (fuelStop.line !== undefined && off > FUEL_STOP.leave) {
+      fuelStop.line = undefined;
+      phone.notify("gas", "you left the line: back of it, if you come back");
+    }
+    fuelStop.stopped = atPumps ? fuelStop.stopped + dt : 0;
+    if (fuelStop.stopped < FUEL_STOP.settle) return;
+    const time = gameTime().getTime(), up = gridOn(collapse, time), hours = (time - collapse.start) / 3_600_000;
+    if (fuelStop.line === undefined) {
+      const p = pumps(fuelStop.target.osmId, up, hours);
+      if (!p.works) {
+        // Turned away, told where else to try.
+        const why = p.why === "dark" ? "pumps are out, no power" : "we're out of gas", here = fuelStop.target.osmId;
+        fuelStop.tried.add(here);
+        const next = nextStation(vf, me);
+        attendant(`Sorry bud, ${why}.` + (next ? ` Try the ${next.name}${next.street ? ` on ${next.street}` : ""}.` : ""), here);
+        if (!next) fuelStop.target = undefined;
+        return;
+      }
+      fuelStop.line = (p.wait * 60_000) / timescale;
+      attendant(p.wait >= 1 ? `About ${Math.round(p.wait)} minutes.${up ? "" : " Cash only."}` : up ? "Go ahead." : "Cash only. Go ahead.");
+    }
+    fuelStop.line -= dt * 1000;
+    if (fuelStop.line > 0 || !drive) return;
+    // His turn: filled with what the money buys (none on him: back for the cash, to the end of the line).
+    const want = tankOf(drive.car.spec).tank - drive.fuel, { litres, cost } = fill(want, inventory.money);
+    if (want >= 1 && litres < 0.1) {
+      attendant(up ? "Card's declined, bud." : "Cash only, bud. Card reader's dead.");
+      fuelStop.line = undefined;
+      fuelStop.stopped = -FUEL_STOP.retry;
+      return;
+    }
+    drive.fuel += litres;
+    inventory.money -= cost;
+    if (want >= 1) attendant("There you go.");
+    phone.notify("gas", want < 1 ? "the tank's already full" : `+${(litres / GALLON).toFixed(1)} gal, −$${cost.toFixed(2)}${up ? "" : " cash"}`
+      + (litres < want - 0.5 ? ": all the money you had" : ""));
+    fuelStop.done = true;
+    fuelStop.target = undefined;
+    if (destination && !destination.job) destination = route = undefined;
+  };
   /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
   const flashlight = createFlashlight();
   /** The last frame's time (performance.now() ms), for what runs down in real time; the game's clock then (ms). */
@@ -1631,8 +1727,10 @@ async function start(): Promise<void> {
     // As it goes down (or soon after: they've just arrived), the phone's emergency alert, once.
     if (collapse && light.mains === 0 && !outageAlerted) {
       outageAlerted = true;
+      alertClears = performance.now();
       if (gameTime().getTime() - collapse.start < OUTAGE_ALERT.within) {
         window.setTimeout(() => phone.alert(OUTAGE_ALERT.title, OUTAGE_ALERT.text), OUTAGE_ALERT.delay);
+        alertClears += OUTAGE_ALERT.delay + ALERT * 1000;
       }
     }
     nods.update(light.night);
@@ -1775,8 +1873,8 @@ async function start(): Promise<void> {
           }
         }
       }
-      // Once the power's out, the way home (before, he's just where he is).
-      if (prepper.home && !prepper.routed && light.mains === 0) {
+      // Once the power's out and its alert's off the phone, the way home (before, he's just where he is).
+      if (prepper.home && !prepper.routed && light.mains === 0 && performance.now() >= alertClears) {
         prepper.routed = true;
         destination = { name: "home", ...prepper.home };
         phone.notify("flooble maps", "directions home");
@@ -2032,9 +2130,10 @@ async function start(): Promise<void> {
       if (drive) {
         const me = drive.pose(vf);
         addCar(carInstances, playerModel, me);
-        // Running people over: whoever the car reaches, at more than a crawl, is thrown the way it goes.
+        // Running people over: whoever the car reaches, at more than a crawl, is thrown the way it goes (off for now:
+        // RUN_OVER.on; the car goes through them).
         const speed = drive.kmh / 3.6, fl = Math.hypot(me.fwd[0], me.fwd[1]) || 1;
-        if (Math.abs(speed) > RUN_OVER.slowest) {
+        if (RUN_OVER.on && Math.abs(speed) > RUN_OVER.slowest) {
           const energy = 0.5 * SCATTER.mass * (RUN_OVER.thrown * speed) ** 2;
           const hits = peopleView.runOver(me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy);
           const cops = pursuit?.runOver(vf, me.pos, me.fwd[0] / fl, me.fwd[1] / fl, CAR_HALF[0], CAR_HALF[1], speed, energy) ?? 0;
@@ -2262,18 +2361,23 @@ async function start(): Promise<void> {
     }
     [lastEcef, lastH] = [ecef, camera.h];
     const [yaw, pitch] = yawPitch(camera.rot);
+    // The errand: topping off the truck (fuel-stop.ts), once he's home.
+    if (prepper.atDoor) topOff(dt, vf);
     // Their home's front door, once the way there's been given, till they're at it (on foot, AT_DOOR m) or inside: a
     // chevron over it on the HUD (prepper.door: ECEF, just out in front of it), and how far. (The maps' "arrived"
     // comes tens of metres off: not enough to find a door by.)
+    // Then the gas station he's headed for, while topping off's his errand.
     let waypoint: Waypoint | undefined;
-    if (prepper.door && prepper.routed && !prepper.atDoor) {
-      const [x, y, z0] = ecefToLocal(vf, prepper.door), z = z0 + WAYPOINT_ABOVE, v = f.view;
+    const homeing = prepper.door && prepper.routed && !prepper.atDoor;
+    const target = homeing ? { at: prepper.door!, name: "home" } : fuelStop.target && { at: fuelStop.target.ecef, name: "gas" };
+    if (target) {
+      const [x, y, z0] = ecefToLocal(vf, target.at), z = z0 + WAYPOINT_ABOVE, v = f.view;
       const cw = v[3]! * x + v[7]! * y + v[11]! * z + v[15]!, aw = Math.abs(cw) || 1e-6;
       const me = (drive ?? foot)?.pose(vf).pos ?? local.pos;
-      if (foot && (Math.hypot(x - me[0]!, y - me[1]!) < AT_DOOR || foot.indoors)) prepper.atDoor = true;
+      if (homeing && foot && (Math.hypot(x - me[0]!, y - me[1]!) < AT_DOOR || foot.indoors)) prepper.atDoor = true;
       waypoint = {
         ndc: [(v[0]! * x + v[4]! * y + v[8]! * z + v[12]!) / aw, (v[1]! * x + v[5]! * y + v[9]! * z + v[13]!) / aw],
-        behind: cw <= 0, label: `home · ${Math.round(Math.hypot(x - me[0]!, y - me[1]!))} m`,
+        behind: cw <= 0, label: `${target.name} · ${Math.round(Math.hypot(x - me[0]!, y - me[1]!))} m`,
       };
     }
     if (dev.on("instruments")) instruments.draw(
@@ -2880,6 +2984,27 @@ function nearestPoi(cells: readonly CellGpu[], me: readonly number[], kinds: Rea
     }
   }
   return best;
+}
+
+/**
+ * The named street nearest `at` (view frame) in the loaded cells, as people say it: its name without its direction or
+ * its kind ("East Leetsdale Drive": "Leetsdale"); undefined if none's near.
+ */
+function streetNear(cells: readonly CellGpu[], at: readonly number[]): string | undefined {
+  let best: string | undefined, bd = STREET_NEAR;
+  for (const g of cells) {
+    const r = g.roads, m = g.model;
+    for (let e = 0; r && e < r.edges.count; e++) {
+      const name = r.names[r.edges.name[e]!];
+      if (!name) continue;
+      for (let q = r.edges.pointStart[e]!; q < r.edges.pointStart[e + 1]!; q++) {
+        const [x, y] = toView(m, r.points[2 * q]!, r.points[2 * q + 1]!, 0), d = Math.hypot(x - at[0]!, y - at[1]!);
+        if (d < bd) [best, bd] = [name, d];
+      }
+    }
+  }
+  return best?.replace(/^(North|South|East|West|N|S|E|W)\s+/, "")
+    .replace(/\s+(Street|Avenue|Drive|Boulevard|Road|Lane|Way|Place|Court|Parkway|Highway|St|Ave|Dr|Blvd|Rd)$/, "");
 }
 
 /** The road node in the loaded cells nearest `at` (view frame), at least `beyond` m from it. */

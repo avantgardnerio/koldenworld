@@ -6,7 +6,7 @@
 // a dull thwack. Sirens wail, one for each car: a tone sweeping up and down,
 // each at its own pace (so they drift in and out of step), louder the nearer
 // its car (sirens). A phone's emergency alert, the attention signal's two
-// tones in pulses (alertTone). The audio context starts on the first sound
+// tones in pulses (alertTone); its notifications, a quick two-note ding. The audio context starts on the first sound
 // (after a click, so the browser allows it).
 
 let ctx: AudioContext | undefined;
@@ -133,6 +133,25 @@ export function thwack(): void {
   hit.connect(lp).connect(hg).connect(c.destination);
   hit.start(t);
   hit.stop(t + 0.12);
+}
+
+/** A phone's notification: two short chimed notes (Hz, s each), this loud. */
+const DING = { notes: [1319, 1760], each: 0.09, gain: 0.08 };
+
+/** A phone's notification sound: two quick notes, chimed (bright, dying away). */
+export function ding(): void {
+  const { c } = audio(), t0 = c.currentTime;
+  DING.notes.forEach((f, k) => {
+    const o = c.createOscillator(), g = c.createGain(), t = t0 + k * DING.each;
+    o.type = "sine";
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(DING.gain, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + DING.each * 3);
+    o.connect(g).connect(c.destination);
+    o.start(t);
+    o.stop(t + DING.each * 3 + 0.02);
+  });
 }
 
 /** An emergency alert's attention signal: two tones at once (Hz, the EAS pair), in pulses (on, off, s), this loud. */

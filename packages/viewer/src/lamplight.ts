@@ -48,7 +48,7 @@ const CELL_HALF = 563, BUILT_FULL = 0.35;
  * middle to their hand), this long, this wide at the far end. A car's headlights, a flashlight's.
  */
 export const BEAMS = {
-  headlight: { from: 2.2, length: 24, width: 11 },
+  headlight: { from: 2.2, length: 45, width: 16 },
   flashlight: { from: 0.4, length: 35, width: 7 },
 };
 const POOL = Math.max(...KINDS.map((k) => k.radius));

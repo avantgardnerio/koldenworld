@@ -10,7 +10,7 @@
 // every frame from the loaded fine cells' road graphs and building footprints.
 
 import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
-import { alertTone } from "./audio.ts";
+import { alertTone, ding } from "./audio.ts";
 
 /** The map: m from the arrow to the map's sides; its size (CSS px), and where the arrow is (of its height, from the top). */
 const RANGE = 160;
@@ -32,7 +32,7 @@ export const HEARTS = 3;
 /** s a notification shows. */
 const NOTICE = 4;
 /** Seconds an emergency alert stays over the screen. */
-const ALERT = 25;
+export const ALERT = 25;
 
 /** The clock, read off a local time given as UTC (main.ts localTime). */
 const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "UTC" });
@@ -88,13 +88,14 @@ export class Phone {
     window.setTimeout(() => (el.hidden = true), ALERT * 1000);
   }
 
-  /** Shows a notification (app: its name, as the rows show it) for NOTICE s. */
+  /** Shows a notification (app: its name, as the rows show it) for NOTICE s, with its ding. */
   notify(app: string, text: string): void {
     this.notice.innerHTML = `<b></b> `;
     this.notice.firstElementChild!.textContent = app;
     this.notice.append(text);
     this.notice.hidden = false;
     this.noticeUntil = performance.now() + NOTICE * 1000;
+    ding();
   }
 
   /**
