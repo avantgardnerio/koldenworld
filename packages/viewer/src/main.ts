@@ -3,8 +3,8 @@
 // URL: /?[graph=1][&radius=<m>][&planes=0][&time=<ISO>][&timescale=<n>][&sun=fixed]#lat,lon,alt,yaw,pitch
 //   hash: the camera (without it, a default view of Denver); graph=1: the road
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
-//   horizon; planes=0: no live air traffic; time, timescale: the sun's clock
-//   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
+//   horizon; planes=0: no live air traffic; time, timescale: the game's clock
+//   (default the real clock ×60 since 1970: an hour a minute, the same for everyone; a promo's at its time, real speed); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
 //   showroom[=<paint>|paints]: every car body in a row ahead of the camera, or in all its paints (showroom.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; fightback=1: every driver whose car they take is armed and
@@ -36,7 +36,7 @@
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunNoNight, roadLineMesh, terrainHeightAt,
+  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunAt, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
@@ -57,7 +57,7 @@ import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
-import { lightAt, type Light } from "./light.ts";
+import { lightAt, MOON_DEG, type Light } from "./light.ts";
 import { createShadows } from "./shadow.ts";
 import { createSunLayer } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
@@ -146,6 +146,10 @@ const KEEP_FACTOR = 1.3;
 /** The load radius moves in steps of this (m), so climbing doesn't recompute the wanted cells every frame. */
 const RADIUS_STEP = 500;
 const MAX_DT = 0.1;  // s; a stalled tab must not teleport the camera
+/** Real seconds in a game hour (San Andreas' pace: a day in 24 minutes). */
+const GAME_HOUR_S = 60;
+/** The light's lowest height (its direction's up): under the horizon in twilight, it's held here (none direct then). */
+const LOW_LIGHT = 0.02;
 /** Downtown Denver, ~400 m above the ground (which is ~1,575 m above the ellipsoid there). */
 const DEFAULT_CAMERA: GlobeCamera = { lat: 39.7444, lon: -104.9896, h: 1975, rot: fromYawPitch(0, -35 * Math.PI / 180) };
 /** Cars and planes drawn this far toward the camera from the ground they're on (m, plus 0.1% of distance). */
@@ -272,13 +276,15 @@ const showCars = params.has("cars") || !(promoScene || showroomParam !== null) ?
 /** traffic=0: cars stand where they start (tests that look at exact pixels). */
 const moving = showCars && params.get("traffic") !== "0";
 const showPlanes = params.get("planes") !== "0";
-// The sun: where it really is by day, the day's arc again through the night (sunNoNight), so it's never night.
-// ?sun=fixed: the old fixed sun (tests); ?time=<ISO>: the clock starts there; ?timescale=<n>: it runs n times as fast.
+// The game's clock: an hour of it a real minute (GAME_HOUR_S), from the real clock since 1970 × 60, so it's the same
+// for everyone and the same at the same moment; the sun (and night) by it. ?sun=fixed: the old fixed sun (tests);
+// ?time=<ISO>: the clock starts there; ?timescale=<n>: it runs n times as fast as real time (or as the real clock ×n
+// since 1970, without ?time). A promo stays at its time, at real speed.
 const fixedSun = params.get("sun") === "fixed";
-const clockStart = params.has("time") ? Date.parse(params.get("time")!) : promoScene ? Date.parse(promoScene.time) : Date.now();
-const timescale = Number(params.get("timescale") ?? 1) || 1;
+const clockStart = params.has("time") ? Date.parse(params.get("time")!) : promoScene ? Date.parse(promoScene.time) : undefined;
+const timescale = Number(params.get("timescale") ?? (promoScene ? 1 : 3600 / GAME_HOUR_S)) || 1;
 const clockOrigin = performance.now();
-const gameTime = () => new Date(clockStart + (performance.now() - clockOrigin) * timescale);
+const gameTime = () => new Date(clockStart === undefined ? Date.now() * timescale : clockStart + (performance.now() - clockOrigin) * timescale);
 /** ?clouds=<0..1>: the cloud cover, whatever the weather (to look at the clouds). */
 const cloudCover = params.has("clouds") ? Number(params.get("clouds")) : undefined;
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
@@ -1433,6 +1439,8 @@ async function start(): Promise<void> {
   // as the sun goes off the screen; none with it behind the camera.
   const raysSun: [number, number] = [0, 0], raysColor: [number, number, number] = [0, 0, 0];
   const rays = { sun: raysSun, color: raysColor };
+  /** How much of them there are: all with the sun up, none from under the horizon, the moon's coming up with night. */
+  let raysFade = 1;
   const godRays = (view: Float32Array, sun: readonly number[], l: Light) => {
     const [x, y, z] = sun as [number, number, number];
     const cx = view[0]! * x + view[4]! * y + view[8]! * z, cy = view[1]! * x + view[5]! * y + view[9]! * z;
@@ -1441,7 +1449,7 @@ async function start(): Promise<void> {
     if (!dev.on("god rays") || cw <= 0) return rays;
     const [nx, ny] = [cx / cw, cy / cw];
     const off = Math.max(Math.abs(nx), Math.abs(ny));
-    const strength = (0.2 + 0.6 * l.golden) * (1 - Math.min(1, Math.max(0, (off - 0.8) / 0.8)));
+    const strength = raysFade * (0.2 + 0.6 * l.golden) * (1 - Math.min(1, Math.max(0, (off - 0.8) / 0.8)));
     [raysSun[0], raysSun[1]] = [0.5 * nx + 0.5, 0.5 * ny + 0.5];
     for (let i = 0; i < 3; i++) raysColor[i] = Math.min(1.2, l.sun[i]!) * strength;
     return rays;
@@ -1454,13 +1462,19 @@ async function start(): Promise<void> {
   const render = (dt = 0) => {
     const t0 = performance.now();
     dev.mark("player");
-    // Toward the sun, as long as its direct light is strong (shaders take n · sun), and the light's colours by its height:
-    // golden low down (light.ts).
-    let sun: [number, number, number] = SUN;
+    // Toward the light (shaders take n · sun) and its colours by the sun's height (light.ts): the sun by day, as long as
+    // its direct light is strong, golden low down; through twilight still the sun's way, just under the horizon (no direct
+    // light then: the sky glows where it went); at night the moon's, for now always full, so opposite the sun.
+    let sun: [number, number, number] = SUN, disc = sun;
+    raysFade = 1;
     if (!fixedSun) {
-      const { direction: [e, n, u], strength, elevation } = sunNoNight(gameTime(), camera.lat, camera.lon);
-      sun = [e * strength, n * strength, u * strength];
+      const { direction, strength, elevation } = sunAt(gameTime(), camera.lat, camera.lon);
+      const moon = elevation <= MOON_DEG, k = elevation > 0 ? strength : 1;
+      const [e, n, u] = moon ? direction.map((c) => -c) : direction;
+      sun = [e * k, n * k, Math.max(u, LOW_LIGHT) * k];
+      disc = moon || elevation > 0 ? sun : [0, 0, 0];
       lightAt(elevation, light);
+      raysFade = elevation > 0 ? 1 : light.night;
     }
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
@@ -1876,8 +1890,8 @@ async function start(): Promise<void> {
     drawn.cars = carTriangles;
     const people = peopleView.people.count;
     Object.assign(status, { cars, carTriangles, simTime: traffic.simTime, aircraft: air.count, people });
-    // The sun's disc, behind everything drawn (gone with its light at the horizon, where it wraps to sunrise).
-    sunLayer.draw(f, sun, h);
+    // The sun's disc (or the moon's), behind everything drawn; neither in twilight, the sun gone under the horizon.
+    sunLayer.draw(f, disc, h);
     // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.
     if (clouds.cover > 0 && dev.on("clouds")) skyLayer.drawClouds(f, vf, sun, clouds);
     dev.mark("clouds");

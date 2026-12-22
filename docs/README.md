@@ -16,5 +16,6 @@ Status (2026-11-21): the viewer streams S2 cells within the horizon from a cell 
 | [rendering.md](rendering.md) | Culling, LOD, streaming, instancing |
 | [testing.md](testing.md) | Headless CLI, text view, scenarios, replays, fixtures |
 | [roadmap.md](roadmap.md) | Milestones, open questions, risks |
+| [collapse.md](collapse.md) | The gameplay: civil order collapses many ways; sheriff, Guard, gangs, watches contest each place |
 
 Workflow is the top priority: everything except the 3D viewer must run and be testable headless in Node.

@@ -1,7 +1,9 @@
 // The light's colours by the sun's height: plain daylight high up; low down, golden hour. Then the sun's light warms to
 // amber, shadow (lit only by the sky) leans violet, the horizon turns peach-pink with an amber glow toward the sun, the
-// sky overhead lavender-blue, and the clouds pink (sky-layer.ts). The sun never sets (world sun.ts): sunset jumps
-// straight to sunrise, both golden, so the seam is the day's best moment, not its dullest.
+// sky overhead lavender-blue, and the clouds pink (sky-layer.ts). Once the sun's down, its direct light goes and the
+// blue hour comes: mauve at the horizon, glowing where the sun went, deep blue overhead, everything lit only by the
+// sky. Then night, anime-blue, never black: moonlight (the light's direction is the moon's then, main.ts) cool and
+// soft, shadow a dim blue, the sky navy.
 
 import { SKY } from "./style.ts";
 
@@ -9,6 +11,10 @@ import { SKY } from "./style.ts";
 const GOLDEN_DEG = 20;
 /** ... all of it from here down. */
 const GOLDEN_FULL_DEG = 4;
+/** Below the horizon (degrees): the sun's direct light gone by here; the blue hour full by here; night full by here. */
+const SET_DEG = -1, BLUE_DEG = -6, NIGHT_DEG = -12;
+/** From here down (degrees) the light comes from the moon, not the sun: neither gives direct light just above it. */
+export const MOON_DEG = BLUE_DEG;
 
 const ZENITH = [0.30, 0.52, 0.84];
 const WHITE = [1, 1, 1];
@@ -21,10 +27,27 @@ const GOLD = {
   disc: [1.0, 0.62, 0.32],
 };
 const DAY_DISC = [1.0, 0.92, 0.45];
+const BLUE = {
+  horizon: [0.52, 0.44, 0.62],  // mauve
+  glow: [0.86, 0.56, 0.48],     // where the sun went
+  zenith: [0.18, 0.22, 0.48],
+  shade: [0.46, 0.46, 0.66],    // the sky's light, all there is (the sun's the same: no direct light)
+  disc: [0.92, 0.94, 1.0],
+};
+const NIGHT = {
+  horizon: [0.10, 0.13, 0.27],
+  glow: [0.12, 0.15, 0.30],
+  zenith: [0.03, 0.05, 0.14],
+  sun: [0.40, 0.48, 0.74],      // moonlight
+  shade: [0.15, 0.18, 0.31],
+  disc: [0.92, 0.94, 1.0],      // the moon
+};
 
-/** What the shaders need: colours (rgb) and how golden the hour is (0..1). */
+/** What the shaders need: colours (rgb), how golden the hour is, how far past sunset, and how far into night (0..1). */
 export interface Light {
   golden: number;
+  dusk: number;   // 0 with the sun up, 1 once it's the blue hour, and on through night
+  night: number;
   sky: Float32Array;     // the horizon's colour, which fog fades to
   glow: Float32Array;    // the horizon toward the sun
   zenith: Float32Array;
@@ -35,21 +58,41 @@ export interface Light {
 
 /** The light with the sun `elevation` degrees up. */
 export function lightAt(elevation: number, out?: Light): Light {
-  const t = Math.min(1, Math.max(0, (GOLDEN_DEG - elevation) / (GOLDEN_DEG - GOLDEN_FULL_DEG)));
-  const g = t * t * (3 - 2 * t);
+  const g = ramp(GOLDEN_DEG, GOLDEN_FULL_DEG, elevation), set = ramp(0, SET_DEG, elevation);
+  const blue = ramp(0, BLUE_DEG, elevation), night = ramp(BLUE_DEG, NIGHT_DEG, elevation);
   const l = out ?? {
-    golden: 0, sky: new Float32Array(3), glow: new Float32Array(3), zenith: new Float32Array(3),
+    golden: 0, dusk: 0, night: 0, sky: new Float32Array(3), glow: new Float32Array(3), zenith: new Float32Array(3),
     sun: new Float32Array(3), shade: new Float32Array(3), disc: new Float32Array(3),
   };
-  l.golden = g;
-  const mix = (o: Float32Array, a: ArrayLike<number>, b: number[]) => { for (let i = 0; i < 3; i++) o[i] = a[i]! + (b[i]! - a[i]!) * g; };
-  mix(l.sky, SKY, GOLD.horizon);
-  mix(l.glow, SKY, GOLD.glow);
-  mix(l.zenith, ZENITH, GOLD.zenith);
-  mix(l.sun, WHITE, GOLD.sun);
-  mix(l.shade, WHITE, GOLD.shade);
-  mix(l.disc, DAY_DISC, GOLD.disc);
+  l.golden = g * (1 - night);
+  l.dusk = blue;
+  l.night = night;
+  // Day to golden, golden to the blue hour, the blue hour to night: o = a → b → c → d by g, blue, night.
+  const mix = (o: Float32Array, a: ArrayLike<number>, b: number[], c: ArrayLike<number>, d: number[], cw = blue) => {
+    for (let i = 0; i < 3; i++) {
+      const x = a[i]! + (b[i]! - a[i]!) * g, y = x + (c[i]! - x) * cw;
+      o[i] = y + (d[i]! - y) * night;
+    }
+  };
+  mix(l.sky, SKY, GOLD.horizon, BLUE.horizon, NIGHT.horizon);
+  mix(l.glow, SKY, GOLD.glow, BLUE.glow, NIGHT.glow);
+  mix(l.zenith, ZENITH, GOLD.zenith, BLUE.zenith, NIGHT.zenith);
+  mix(l.disc, DAY_DISC, GOLD.disc, BLUE.disc, NIGHT.disc);
+  // The sun's direct light goes fast as it sets, to the shade's (lit only by the sky, so walls still facing where it
+  // went aren't lit by it); the moon's comes up with night. The shade before night, as the sun's in between.
+  const shade = BLUE.shade.map((c, i) => {
+    const x = WHITE[i]! + (GOLD.shade[i]! - WHITE[i]!) * g;
+    return x + (c - x) * blue;
+  });
+  mix(l.shade, shade, shade, shade, NIGHT.shade);
+  mix(l.sun, WHITE, GOLD.sun, shade, NIGHT.sun, set);
   return l;
+}
+
+/** 0 at `from`, 1 at `to` (degrees, either way round), smooth between. */
+function ramp(from: number, to: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)));
+  return t * t * (3 - 2 * t);
 }
 
 /** The light's colour on a surface: the shade's, toward the sun's as the sun lights it directly (direct: 0..1, n · sun).

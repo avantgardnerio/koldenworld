@@ -44,6 +44,7 @@ uniform vec2 u_fog;      // start, end (m), as the scene's
 uniform vec3 u_zenith;   // the sky overhead
 uniform vec3 u_glow;     // the horizon toward the sun
 uniform float u_golden;  // how golden the hour is (light.ts)
+uniform float u_dusk;    // how far past sunset (light.ts)
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
 in vec2 v_ndc;
@@ -138,8 +139,9 @@ void main() {
   vec3 sum = vec3(0.0);
   float through = 1.0, hit = -1.0;
   // The sun's light on them (golden: pinker than the ground's amber), the sky's in their shade (never storm grey).
-  vec3 sunLight = mix(vec3(1.06, 1.03, 0.98), u_sunColor * vec3(1.0, 0.84, 0.86), u_golden);
-  vec3 shade = mix(vec3(0.70, 0.75, 0.84), vec3(0.66, 0.58, 0.78), u_golden);
+  // After sunset, the light's own colours (the blue hour's, then the moon's and the night sky's), a little brighter.
+  vec3 sunLight = mix(mix(vec3(1.06, 1.03, 0.98), u_sunColor * vec3(1.0, 0.84, 0.86), u_golden), u_sunColor * 1.1, u_dusk);
+  vec3 shade = mix(mix(vec3(0.70, 0.75, 0.84), vec3(0.66, 0.58, 0.78), u_golden), u_shade * 1.1, u_dusk);
   float forward = 1.0 + 1.2 * pow(toSun, 8.0);  // brighter toward the sun: light through their thin edges
   for (int i = 0; i < STEPS; i++) {
     // Steps a share of the distance (STRIDE, at least MIN_STEP m): fine near, where a slice would show, long far off,
@@ -199,7 +201,7 @@ export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [numb
   const uView = u("u_view"), uUnview = u("u_unview"), uEye = u("u_eye"), uSky = u("u_sky"), uSun = u("u_sun");
   const uOrigin = u("u_origin"), uAxes = u("u_axes"), uClouds = u("u_clouds");
   const uGround = u("u_ground"), uGrass = u("u_grass"), uFog = u("u_fog");
-  const uZenith = u("u_zenith"), uGlow = u("u_glow"), uGolden = u("u_golden");
+  const uZenith = u("u_zenith"), uGlow = u("u_glow"), uGolden = u("u_golden"), uDusk = u("u_dusk");
   const unview = new Float32Array(16), axes = new Float32Array(9);
 
   const draw = (f: Frame, vf: GeoFrame, sun: readonly [number, number, number], clouds: Clouds, pass: boolean, ground = 0) => {
@@ -220,6 +222,7 @@ export function createSkyLayer(gl: WebGL2RenderingContext, grass: readonly [numb
     gl.uniform3fv(uZenith, f.light.zenith);
     gl.uniform3fv(uGlow, f.light.glow);
     gl.uniform1f(uGolden, f.light.golden);
+    gl.uniform1f(uDusk, f.light.dusk);
     setLightUniforms(gl, p, f.light);
     setCloudUniforms(gl, p, clouds);
     gl.bindVertexArray(null);

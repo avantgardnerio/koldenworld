@@ -31,7 +31,7 @@ export const HEARTS = 3;
 /** s a notification shows. */
 const NOTICE = 4;
 
-const CLOCK = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
+const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 export class Phone {
   private el: HTMLElement;

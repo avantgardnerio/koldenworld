@@ -245,7 +245,7 @@ uniform vec4 u_jitter;    // how far noise moves each band's edge, m
 uniform bool u_terrain;
 uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
 uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a meadow
-uniform float u_golden;   // how golden the hour is (light.ts): the lamps come on with it
+uniform float u_golden;   // how golden the hour is, or how far into night (light.ts): the lamps come on with it
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
 ${SHADOW_GLSL}
@@ -617,7 +617,7 @@ export function createSolidLayer(
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
       f.shadows?.bind(p);
-      gl.uniform1f(uGolden, f.light.golden);
+      gl.uniform1f(uGolden, Math.max(f.light.golden, f.light.night));
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform1i(uTerrain, terrain ? 1 : 0);
