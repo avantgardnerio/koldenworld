@@ -11,6 +11,8 @@ const HOMES = new Set(["house", "detached", "semidetached_house", "terrace", "bu
 const HOUSE_AREA: [number, number] = [50, 400], HOUSE_HEIGHT = 12;
 /** The parked truck: this far in from the road's edge (m: its middle, half its width and a little). */
 const PARK_IN = 1.3;
+/** Out in front of the door (m): where something over it (main.ts's arrow) hangs clear of the wall. */
+const OUT_FRONT = 1.5;
 
 /** What it needs of a fine cell: its buildings, doors, roads, and its cell → view transform. */
 export interface HomeCell {
@@ -20,9 +22,13 @@ export interface HomeCell {
   model: Float32Array;
 }
 
-/** A home, in the view frame at the time: its front door, where the truck's parked and which way it faces (radians). */
+/**
+ * A home, in the view frame at the time: its front door, a point just out in front of it (OUT_FRONT m), where the
+ * truck's parked and which way it faces (radians).
+ */
 export interface Home {
   door: [number, number, number];
+  front: [number, number, number];
   park: [number, number];
   heading: number;
 }
@@ -49,7 +55,9 @@ export function pickHome(cells: readonly HomeCell[], me: ArrayLike<number>, rand
     m[0]! * x + m[4]! * y + m[8]! * z + m[12]!, m[1]! * x + m[5]! * y + m[9]! * z + m[13]!, m[2]! * x + m[6]! * y + m[10]! * z + m[14]!,
   ];
   const [px, py] = view(spot.x, spot.y, 0), [ax, ay] = view(spot.x + spot.ux, spot.y + spot.uy, 0);
-  return { door: view(dx, dy, dz), park: [px, py], heading: Math.atan2(ay - py, ax - px) };
+  // Out of the wall: right of its run (doors.ts).
+  const front = view(dx + d.uy[k]! * OUT_FRONT, dy - d.ux[k]! * OUT_FRONT, dz);
+  return { door: view(dx, dy, dz), front, park: [px, py], heading: Math.atan2(ay - py, ax - px) };
 }
 
 /** Whether building i is a home: tagged as one, or untagged and a house's size. */

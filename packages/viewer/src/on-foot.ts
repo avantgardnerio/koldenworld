@@ -42,6 +42,8 @@ import { PLAYER_LOOK, POSE, type PersonInstances } from "./person-layer.ts";
  * ground; kept `wall` m short of a wall behind them, and no nearer than `nearest`.
  */
 const VIEW = { back: 3.8, eye: 2.3, clearance: 0.5, wall: 0.3, nearest: 0.4, pitch: [-1.2, 0.5] as const, start: -0.2 };
+/** Indoors: the camera at their eyes (m up), easing there and back over this long (s). */
+const FIRST_PERSON = { eye: 1.65, ease: 0.25 };
 /** Getting out: how far from the car's middle, to its left (the driver's side), m. */
 const DOOR = 1.7;
 /** Getting back in: within this far of the car's middle, m. */
@@ -73,6 +75,10 @@ export class OnFoot {
   inventory: Inventory = createInventory();
   /** Hears of each shot: the muzzle and where it stopped (ECEF), whether it hit something, and the gun. */
   onShot?: (muzzle: Vec3, end: Vec3, hit: boolean, gun: ItemKind) => void;
+  /** Whether they're inside a building (main.ts sets it, each frame): the camera goes to their eyes. */
+  indoors = false;
+  /** How far the camera is into first person: 0 behind them, 1 at their eyes (eased toward `indoors`). */
+  private inside = 0;
   private sinceShot = Infinity;  // s
   private aimPitch = 0;          // radians: the right arm's, aiming
   private swayAmp = 0;           // the crosshair's U: 0 still, 1 walking, more running (eased)
@@ -103,6 +109,7 @@ export class OnFoot {
     this.pitch = Math.max(VIEW.pitch[0], Math.min(VIEW.pitch[1], this.pitch - input.look[1] * LOOK_RADIANS_PER_PX));
     stepInventory(this.inventory, dt);
     this.sinceShot += dt;
+    this.inside = Math.max(0, Math.min(1, this.inside + (this.indoors ? 1 : -1) * (dt / FIRST_PERSON.ease)));
     this.aimHeld = !!input.aim;
     const aiming = this.aiming;
     // The trigger works only aimed: otherwise the gun stays pointed at the ground.
@@ -220,7 +227,7 @@ export class OnFoot {
     const d: Vec3 = [Math.cos(yaw) * cq, Math.sin(yaw) * cq, Math.sin(pitch)];
     // The camera, as camera() places it (without its ground clearance), and the ray from beside them.
     const [cx, cy] = [Math.cos(this.yaw) * cp, Math.sin(this.yaw) * cp], back = this.cameraDistance();
-    const eye: Vec3 = [w.x - cx * back, w.y - cy * back, w.z + VIEW.eye - Math.sin(this.pitch) * back];
+    const eye: Vec3 = [w.x - cx * back, w.y - cy * back, w.z + this.eyeHeight - Math.sin(this.pitch) * back];
     return { from: [eye[0] + d[0] * back, eye[1] + d[1] * back, eye[2] + d[2] * back], d };
   }
 
@@ -254,10 +261,23 @@ export class OnFoot {
     return !!this.carAt && Math.hypot(this.walker.x - this.carAt.x, this.walker.y - this.carAt.y) < ENTER;
   }
 
-  /** The camera: behind and above them, looking where it looks; never under the ground (inside a shop, its floor). */
+  /** Whether the camera's at their eyes (indoors, eased all the way): their figure's not drawn then. */
+  get firstPerson(): boolean {
+    return this.inside >= 1;
+  }
+
+  /** How high above their feet the camera's line starts: over their head behind them, their eyes indoors (eased). */
+  private get eyeHeight(): number {
+    return VIEW.eye + (FIRST_PERSON.eye - VIEW.eye) * this.inside;
+  }
+
+  /**
+   * The camera: behind and above them, looking where it looks; never under the ground (inside a shop, its floor).
+   * Indoors, at their eyes.
+   */
   camera(): GlobeCamera {
     const w = this.walker, c = Math.cos(this.pitch);
-    const head: Vec3 = [w.x, w.y, w.z + VIEW.eye], back: Vec3 = [-Math.cos(this.yaw) * c, -Math.sin(this.yaw) * c, -Math.sin(this.pitch)];
+    const head: Vec3 = [w.x, w.y, w.z + this.eyeHeight], back: Vec3 = [-Math.cos(this.yaw) * c, -Math.sin(this.yaw) * c, -Math.sin(this.pitch)];
     const dist = this.cameraDistance();
     const [x, y] = [head[0] + back[0] * dist, head[1] + back[1] * dist];
     const { lat, lon } = this.local.geodetic(x, y);
@@ -271,9 +291,9 @@ export class OnFoot {
    */
   private cameraDistance(): number {
     const w = this.walker, c = Math.cos(this.pitch);
-    const head: Vec3 = [w.x, w.y, w.z + VIEW.eye], back: Vec3 = [-Math.cos(this.yaw) * c, -Math.sin(this.yaw) * c, -Math.sin(this.pitch)];
+    const head: Vec3 = [w.x, w.y, w.z + this.eyeHeight], back: Vec3 = [-Math.cos(this.yaw) * c, -Math.sin(this.yaw) * c, -Math.sin(this.pitch)];
     const { t } = this.local.raycast(head, back, VIEW.back + VIEW.wall);
-    return Math.max(VIEW.nearest, Math.min(VIEW.back, t - VIEW.wall));
+    return Math.max(VIEW.nearest, Math.min(VIEW.back, t - VIEW.wall)) * (1 - this.inside);
   }
 
   /** Where they stand and face, in a view frame. */

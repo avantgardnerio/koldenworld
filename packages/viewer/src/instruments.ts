@@ -33,6 +33,13 @@ export interface FlightData {
   lon: number;
 }
 
+/** Where they're going, on the screen: its clip x, y over w (may be off the screen), whether it's behind them, a label. */
+export interface Waypoint {
+  ndc: [number, number];
+  behind: boolean;
+  label: string;
+}
+
 export interface HandData {
   slots: string[];    // the inventory's items, by name
   selected: number;   // the one in hand
@@ -62,6 +69,8 @@ export interface DriveData {
 }
 
 const INK = "#f4fbff", OUTLINE = "rgb(10 20 30 / 0.75)", ACCENT = "#7fe0a0", BRAKE = "#ff7a6a";
+/** The waypoint's chevron: half its width (px), how far it keeps from the edge (px), its colour. */
+const WAYPOINT = { size: 14, margin: 40, color: "#ffb02e" };
 const FONT = "system-ui, sans-serif";
 /** The red dot sight's reticle, like a Holosun's: a dot and a ring, MOA across, drawn this many times true size. */
 const RETICLE = "#ff2a1f", RETICLE_DOT = 2, RETICLE_RING = 32, RETICLE_SCALE = 3;
@@ -82,7 +91,7 @@ export class Instruments {
    * Clears, sized to the window; then draws one set of instruments (or none), what's in hand on foot, and a hint at
    * the bottom if there is one.
    */
-  draw(flight?: FlightData, drive?: DriveData, hint?: string, hand?: HandData): void {
+  draw(flight?: FlightData, drive?: DriveData, hint?: string, hand?: HandData, waypoint?: Waypoint): void {
     const { canvas, ctx } = this, dpr = devicePixelRatio;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
@@ -96,7 +105,45 @@ export class Instruments {
     if (drive) this.dashboard(w, h, drive);
     else if (flight) this.hud(w, h, flight);
     if (hand) this.hand(w, h, hand);
+    if (waypoint) this.waypoint(w, h, waypoint);
     if (hint) this.text(hint, w / 2, h - 70, 15, "center");
+  }
+
+  // --- where they're going -----------------------------------------------------------
+
+  /**
+   * A chevron over where they're going, over everything: on the screen, pointing down at it, its label under; off it
+   * (or behind them), at the edge, pointing the way to turn.
+   */
+  private waypoint(w: number, h: number, d: Waypoint): void {
+    const [cx, cy] = [w / 2, h / 2];
+    let [x, y] = [(d.ndc[0] * 0.5 + 0.5) * w, (0.5 - d.ndc[1] * 0.5) * h];
+    const m = WAYPOINT.margin, on = !d.behind && x > m && x < w - m && y > m && y < h - m;
+    let angle = Math.PI / 2;  // pointing down
+    if (!on) {
+      // Toward it from the middle (behind them: the other way), to the edge.
+      let [dx, dy] = [x - cx, y - cy];
+      if (d.behind) [dx, dy] = [-dx, -dy];
+      const s = Math.min(Math.abs((cx - m) / (dx || 1e-6)), Math.abs((cy - m) / (dy || 1e-6)));
+      [x, y, angle] = [cx + dx * s, cy + dy * s, Math.atan2(dy, dx)];
+    }
+    const ctx = this.ctx, r = WAYPOINT.size;
+    ctx.save();
+    ctx.translate(x, on ? y - r : y);
+    ctx.rotate(angle - Math.PI / 2);
+    // A chevron pointing +y (down, before the turn): two strokes, outlined.
+    for (const [color, width] of [[OUTLINE, 7], [WAYPOINT.color, 4]] as const) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(-r, -r * 0.4);
+      ctx.lineTo(0, r * 0.4);
+      ctx.lineTo(r, -r * 0.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    const ly = on ? y - 2 * r - 16 : y + (y > cy ? -r - 18 : r + 6);
+    this.text(d.label, Math.max(60, Math.min(w - 60, x)), ly, 13, "center", WAYPOINT.color);
   }
 
   // --- on foot -----------------------------------------------------------------------

@@ -66,6 +66,7 @@ import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
 import { pickHome } from "./home.ts";
+import { indoors } from "./indoors.ts";
 import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
 import { collapseFrom, dayOf, gridOn, OUTAGE_ALERT } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
@@ -82,7 +83,7 @@ import { glassBreak, gunshot, listen, sirens, thwack } from "./audio.ts";
 import { Radio } from "./radio.ts";
 import { createPartsRenderer, emptyParts, PART_COUNT, partMids } from "./parts-layer.ts";
 import { createEffectsLayer, Effects } from "./effects-layer.ts";
-import { Instruments, type HandData } from "./instruments.ts";
+import { Instruments, type HandData, type Waypoint } from "./instruments.ts";
 import { PeopleView } from "./people-view.ts";
 import { VagrantView, type RoamCell } from "./vagrant-view.ts";
 import { createPersonRenderer, lookFor, peoplePalette, PERSON_STRIDE, PLAYER_LOOK, POSE, type PersonInstances } from "./person-layer.ts";
@@ -161,6 +162,10 @@ const GAME_HOUR_S = 60;
 const LOW_LIGHT = 0.02;
 /** Street lamps' posts are drawn this near (m); past it, their glowing heads alone. */
 const POST_DISTANCE = 400;
+/** The HUD's chevron over where they're going (a home's door): this high over the ground in front of it (m). */
+const WAYPOINT_ABOVE = 2;
+/** Within this far of the spot in front of their door (m), on foot, they've found it. */
+const AT_DOOR = 2;
 /** Soft armor (NIJ IIIA): the share of handgun hits it stops (those on the torso it covers; head and limbs it doesn't). */
 const ARMOR = { stops: 0.7 };
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
@@ -731,8 +736,10 @@ async function start(): Promise<void> {
    * Day 0's prepper: whether they've been set going, their home (its front door) once found, when to look next (ms),
    * whether the way home's been given (once the power's out), whether they've found their bag in the truck.
    */
-  const prepper: { started: boolean; home?: { lat: number; lon: number }; next: number; routed?: boolean; bag?: boolean } =
-    { started: false, next: 0 };
+  const prepper: {
+    started: boolean; home?: { lat: number; lon: number }; door?: Vec3; next: number; routed?: boolean; atDoor?: boolean;
+    bag?: boolean;
+  } = { started: false, next: 0 };
   /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
   const flashlight = createFlashlight();
   /** The last frame's time (performance.now() ms), for what runs down in real time. */
@@ -1693,6 +1700,7 @@ async function start(): Promise<void> {
         if (home) {
           const park = geo(vf, home.park), door = geo(vf, home.door);
           prepper.home = door;
+          prepper.door = toEcef(vf, home.front);
           foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation });
           playerModel = pickupModel(Math.floor(Math.random() * CAR_PAINTS.length));
         }
@@ -1703,6 +1711,11 @@ async function start(): Promise<void> {
         destination = { name: "home", ...prepper.home };
         phone.notify("flooble maps", "directions home");
       }
+    }
+    // Inside a building, the camera's at their eyes (on-foot.ts).
+    if (foot) {
+      const [x, y] = foot.pose(vf).pos;
+      foot.indoors = indoors(mapCells, x, y);
     }
     // The sun's shadows near the camera (shadow.ts): the fine cells' ground, buildings and trees in its map's reach,
     // seen from the sun, in camera view or not (what's behind the camera casts shadows in front of it).
@@ -1930,7 +1943,8 @@ async function start(): Promise<void> {
     }
     if (foot) {
       foot.instance(vf, playerInstances);
-      (inventory.pack ? playerRenderer : unpackedRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
+      // Their figure, unless the camera's at their eyes (indoors).
+      if (!foot.firstPerson) (inventory.pack ? playerRenderer : unpackedRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.carrying) {
         // The sign in their arms: its boxes are in their frame (x right, y ahead, z up), so that frame → the view's.
         if (!carriedSign) carriedSign = createSignLayer(gl, carriedSignBoxes(foot.carrying));
@@ -1982,10 +1996,10 @@ async function start(): Promise<void> {
       } else {
         traffic.gunpoint = 0;
       }
-      // The gun in hand, its suppressor on if they've one for it.
+      // The gun in hand, its suppressor on if they've one for it (not seen from their eyes: their figure isn't drawn).
       const can = suppressed(inventory) ? 1 : 0;
-      if (ITEMS[foot.holding].gun?.handgun) pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
-      if (foot.holding === "rifle") {
+      if (ITEMS[foot.holding].gun?.handgun && !foot.firstPerson) pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
+      if (foot.holding === "rifle" && !foot.firstPerson) {
         // Slung; shouldered aiming, patrol ready otherwise.
         slingRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
         (foot.aiming ? rifleRenderers : rifleCarryRenderers)[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
@@ -2114,12 +2128,27 @@ async function start(): Promise<void> {
     }
     [lastEcef, lastH] = [ecef, camera.h];
     const [yaw, pitch] = yawPitch(camera.rot);
+    // Their home's front door, once the way there's been given, till they're at it (on foot, AT_DOOR m) or inside: a
+    // chevron over it on the HUD (prepper.door: ECEF, just out in front of it), and how far. (The maps' "arrived"
+    // comes tens of metres off: not enough to find a door by.)
+    let waypoint: Waypoint | undefined;
+    if (prepper.door && prepper.routed && !prepper.atDoor) {
+      const [x, y, z0] = ecefToLocal(vf, prepper.door), z = z0 + WAYPOINT_ABOVE, v = f.view;
+      const cw = v[3]! * x + v[7]! * y + v[11]! * z + v[15]!, aw = Math.abs(cw) || 1e-6;
+      const me = (drive ?? foot)?.pose(vf).pos ?? local.pos;
+      if (foot && (Math.hypot(x - me[0]!, y - me[1]!) < AT_DOOR || foot.indoors)) prepper.atDoor = true;
+      waypoint = {
+        ndc: [(v[0]! * x + v[4]! * y + v[8]! * z + v[12]!) / aw, (v[1]! * x + v[5]! * y + v[9]! * z + v[13]!) / aw],
+        behind: cw <= 0, label: `home · ${Math.round(Math.hypot(x - me[0]!, y - me[1]!))} m`,
+      };
+    }
     if (dev.on("instruments")) instruments.draw(
       foot ? undefined
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
       drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
       foot && (within ? `Click: ${within.action}` : traffic.gunpoint > 0 ? "Holding them…" : foot.nearCar || traffic.held(foot.pose(vf).pos, ENTER) ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot, flashlight),
+      waypoint,
     );
     dev.mark("instruments");
     // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
