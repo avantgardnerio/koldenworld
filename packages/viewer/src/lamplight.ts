@@ -20,14 +20,19 @@ const FAR = 3000;
  * across the sidewalk, a porch light (an incandescent's amber), a building's lit windows all round it, a car's
  * headlights (cool white) down the road ahead.
  */
-export const LIGHT = { street: 0, shop: 1, porch: 2, building: 3, headlight: 4 } as const;
+export const LIGHT = { street: 0, shop: 1, porch: 2, building: 3, headlight: 4, sky: 5 } as const;
 const KINDS = [
   { radius: 15, color: [1.0, 0.8, 0.55] },
   { radius: 9, color: [0.95, 0.82, 0.6] },
   { radius: 5, color: [0.75, 0.52, 0.3] },
   { radius: 7, color: [0.5, 0.38, 0.24] },
   { radius: 4, color: [1.0, 0.95, 0.82] },
+  // A city's skyglow (its lights off the sky, back down on everything): over a cell, by how built up it is; its
+  // radius here how far it blends into the next cell's.
+  { radius: 150, color: [0.22, 0.18, 0.15] },
 ];
+/** Skyglow: a fine cell's half-width (m: an S2 level-13 cell, ~1.27 km²), and the share built over at full glow. */
+const CELL_HALF = 563, BUILT_FULL = 0.35;
 /**
  * A car's headlights' beam on the road: a cone from this far ahead of its middle (m, about its nose), this long, this
  * wide at its far end, and BEAM_NOSE m to either side at the nose (the lamps).
@@ -78,11 +83,11 @@ in vec4 i_lamp;           // x, y, z, kind
 in vec4 i_shape;          // half-length vector, half-width, brightness
 out vec2 v_at;            // m from the center, along and across the box
 flat out vec3 v_box;      // half-length, half-width, reach
-flat out float v_cone;    // a headlight's beam: a cone down the box
+flat out float v_mode;    // 1: a headlight's beam (a cone down the box); 2: skyglow (blending into the next box's)
 out vec3 v_color;
 void main() {
   vec4 k = u_kinds[int(i_lamp.w)];
-  v_cone = i_lamp.w == ${LIGHT.headlight}.0 ? 1.0 : 0.0;
+  v_mode = i_lamp.w == ${LIGHT.headlight}.0 ? 1.0 : i_lamp.w == ${LIGHT.sky}.0 ? 2.0 : 0.0;
   float len = length(i_shape.xy);
   vec2 u = len > 0.0 ? i_shape.xy / len : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
   v_box = vec3(len, i_shape.z, k.w);
@@ -96,11 +101,17 @@ const POOL_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 v_at;
 flat in vec3 v_box;
-flat in float v_cone;
+flat in float v_mode;
 in vec3 v_color;
 out vec4 color;
 void main() {
-  if (v_cone > 0.5) {
+  if (v_mode > 1.5) {
+    // Across each edge, down from 1 to 0 over the reach either side of it: next to a neighbour's, they add up to 1.
+    vec2 e = 1.0 - smoothstep(-v_box.z, v_box.z, abs(v_at) - v_box.xy);
+    color = vec4(v_color * e.x * e.y, 1.0);
+    return;
+  }
+  if (v_mode > 0.5) {
     // From the nose (u 0) down the road (u 1): widening from the lamps' width to the box's, soft at the sides,
     // fading with distance.
     float u = (v_at.x + v_box.x) / (2.0 * v_box.x);
@@ -161,6 +172,8 @@ export interface Lamplight {
   addGlows(glows: Float32Array, model: Float32Array): void;
   /** Adds a car's headlights' beam: the car's middle (x, y, z) and level forward (unit x, y), in the view frame. */
   addBeam(x: number, y: number, z: number, fx: number, fy: number): void;
+  /** Adds a fine cell's skyglow, placed by its cell → view `model`: `built`, the ground its buildings cover (m²). */
+  addSky(model: Float32Array, built: number): void;
   /** Draws the map from the lamps gathered; on: how far lamps are on (0..1), ground: the ground's height under the camera. */
   end(on: number, ground: number): void;
   /** Sets LAMP_GLSL's uniforms on the program in use. */
@@ -263,6 +276,13 @@ export function createLamplight(gl: WebGL2RenderingContext): Lamplight {
       room();
       const ahead = BEAM.from + BEAM.length / 2, half = BEAM.length / 2;
       data.set([x + fx * ahead, y + fy * ahead, z, LIGHT.headlight, fx * half, fy * half, BEAM.width / 2, 1], STRIDE * count++);
+    },
+    addSky(m, built) {
+      const glow = Math.min(1, built / (4 * CELL_HALF * CELL_HALF) / BUILT_FULL);
+      if (glow <= 0 || outOfReach(m)) return;
+      room();
+      const ex = m[0]!, ey = m[1]!, el = Math.hypot(ex, ey) || 1;
+      data.set([m[12]!, m[13]!, m[14]!, LIGHT.sky, (ex / el) * CELL_HALF, (ey / el) * CELL_HALF, CELL_HALF, glow], STRIDE * count++);
     },
     addGlows(glows, m) {
       if (outOfReach(m)) return;

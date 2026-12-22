@@ -35,7 +35,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, doorLights, buildingGlows, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -396,6 +396,7 @@ interface CellGpu {
   lamps?: Float32Array;       // its street lamps' heads, x, y, z (world lamps.ts)
   doorLights?: { shops: Float32Array; porches: Float32Array };  // where its shops' windows and porch lights light the ground
   glows?: Float32Array;       // its buildings' lit windows' glow on the ground round them (world buildingGlows)
+  built?: number;             // the ground its buildings cover (m²): its skyglow
   beacons?: Float32Array;     // aviation lights on its tall buildings, x, y, z (world beacons.ts)
   massingBeacons?: { lights: Float32Array; child: Uint8Array };  // a coarse tile's, on its massing, and their fine cells
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
@@ -552,7 +553,7 @@ async function start(): Promise<void> {
         (x, y) => { const [lon, lat] = toLonLat(x, y); return treeStand(lat, lon); },
       )),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
+      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), built: builtArea(c.buildings), beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
@@ -1579,6 +1580,7 @@ async function start(): Promise<void> {
           lamplight.add(g.doorLights.porches, g.model, LIGHT.porch);
         }
         if (g.glows) lamplight.addGlows(g.glows, g.model);
+        if (g.built) lamplight.addSky(g.model, g.built);
       }
       // Headlights: the traffic's, the police's, theirs.
       const beam = ({ pos, fwd }: { pos: ArrayLike<number>; fwd: ArrayLike<number> }) => {

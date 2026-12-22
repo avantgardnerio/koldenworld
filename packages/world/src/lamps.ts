@@ -4,6 +4,9 @@
 // (its people's mix says), on service roads and tracks, nor in tunnels (lit their own way). The lamp's head is HEIGHT m
 // over the ground. And the light buildings give the street: their lit windows' glow all round them, brighter at
 // shops' windows, and front doors' porch lights.
+//
+// Not lit yet: surface parking lots (among the brightest ground in a US city). cellgen doesn't keep amenity=parking
+// areas (only named points of interest), so there's nothing to place their lamps on; that needs it to extract them.
 
 import type { Buildings } from "./buildings.ts";
 import type { Doors } from "./doors.ts";
@@ -12,7 +15,7 @@ import { NO_MIX, ROAD_CLASSES, ROAD_STRUCTURES, type RoadClass, type RoadGraph }
 
 /** Metres between lamps, by class; a class not here isn't lit. */
 const SPACING: Partial<Record<RoadClass, number>> = {
-  motorway_link: 45, trunk: 40, trunk_link: 40, primary: 32, primary_link: 32, secondary: 32, secondary_link: 32,
+  motorway: 50, motorway_link: 45, trunk: 40, trunk_link: 40, primary: 32, primary_link: 32, secondary: 32, secondary_link: 32,
   tertiary: 35, tertiary_link: 35, unclassified: 40, residential: 38, living_street: 30,
 };
 /** The head's height over the ground (m); how far behind the kerb the post stands (m). */
@@ -99,6 +102,22 @@ export function buildingGlows(b: Buildings, bottom: Float32Array): Float32Array 
     out.push(s * ux - t * uy, s * uy + t * ux, bottom[i]!, ux * half, uy * half, (hi2 - lo2) / 2, glow);
   }
   return new Float32Array(out);
+}
+
+/** The ground a cell's buildings cover (m²): their footprints, parts left out (they're within their buildings). */
+export function builtArea(b: Buildings): number {
+  let sum = 0;
+  for (let i = 0; i < b.count; i++) {
+    if (b.isPart[i]) continue;
+    const r = b.ringStart[i]!, q0 = b.pointStart[r]!, q1 = b.pointStart[r + 1]!, p = b.points;
+    let s = 0;
+    for (let q = q0; q < q1; q++) {
+      const k = q + 1 < q1 ? q + 1 : q0;
+      s += p[2 * q]! * p[2 * k + 1]! - p[2 * k]! * p[2 * q + 1]!;
+    }
+    sum += Math.abs(s) / 2;
+  }
+  return sum;
 }
 
 /** 0..1, stable per integer. */
