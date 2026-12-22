@@ -36,7 +36,7 @@
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, roadLineMesh, terrainHeightAt,
+  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
@@ -60,6 +60,7 @@ import { createContrailLayer } from "./contrail-layer.ts";
 import { lightAt, MOON_DEG, MOON_DISC, type Light } from "./light.ts";
 import { createShadows } from "./shadow.ts";
 import { createSunLayer, type Body } from "./sun-layer.ts";
+import { createStarsLayer } from "./stars-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
@@ -1366,6 +1367,7 @@ async function start(): Promise<void> {
   const contrails = emptyContrails();
   const contrailLayer = showPlanes ? createContrailLayer(gl) : undefined;
   const sunLayer = createSunLayer(gl);
+  const starsLayer = createStarsLayer(gl, brightStars());
   const skyLayer = createSkyLayer(gl, [GROUND[3 * 3]!, GROUND[3 * 3 + 1]!, GROUND[3 * 3 + 2]!]);  // grass: KINDS' 4th
   // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
   const weather = fixedSun ? undefined : new Weather(cloudCover);
@@ -1470,12 +1472,13 @@ async function start(): Promise<void> {
     // light then: the sky glows where it went); at night the moon's, as strong as its phase, none with it down. The
     // moon's disc wherever it's up, faint by day.
     let sun: [number, number, number] = SUN, disc = sun;
-    let moonDisc: Body | undefined, moonDir: [number, number, number] = [0, 0, 0];
+    let moonDisc: Body | undefined, moonDir: [number, number, number] = [0, 0, 0], moonlight = 0, sidereal = 0;
     raysFade = 1;
     if (!fixedSun) {
       const time = gameTime(), { direction, strength, elevation } = sunAt(time, camera.lat, camera.lon);
       const m = moonAt(time, camera.lat, camera.lon), night = elevation <= MOON_DEG;
-      const moonlight = m.lit ** MOON_FALLOFF * Math.min(1, Math.max(0, m.elevation / MOON_RISE_DEG));
+      moonlight = m.lit ** MOON_FALLOFF * Math.min(1, Math.max(0, m.elevation / MOON_RISE_DEG));
+      sidereal = siderealAngle(time, camera.lon);
       const k = elevation > 0 ? strength : 1;
       const [e, n, u] = night ? m.direction : direction;
       sun = [e * k, n * k, Math.max(u, LOW_LIGHT) * k];
@@ -1899,7 +1902,8 @@ async function start(): Promise<void> {
     drawn.cars = carTriangles;
     const people = peopleView.people.count;
     Object.assign(status, { cars, carTriangles, simTime: traffic.simTime, aircraft: air.count, people });
-    // The sun's disc and the moon's, behind everything drawn (the sun's gone once it's under the horizon).
+    // The stars, then the sun's disc and the moon's, behind everything drawn (the sun's gone once it's under the horizon).
+    if (!fixedSun && dev.on("sky")) starsLayer.draw(f, camera.lat, sidereal, light.night, moonlight, h);
     sunLayer.draw(f, disc, h);
     if (moonDisc) sunLayer.draw(f, moonDir, h, moonDisc);
     // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.

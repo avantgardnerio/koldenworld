@@ -5,6 +5,7 @@ export {
 } from "./geodesy.ts";
 export { solarAngles, SUN_FADE_DEG, sunAt, type SunState } from "./sun.ts";
 export { moonAt, type MoonState } from "./moon.ts";
+export { brightStars, siderealAngle, type Stars } from "./stars.ts";
 export {
   cellCenter, cellChildren, cellContains, cellCorners, cellEdgeNeighbors, cellFace, cellFrame, cellFromInt64,
   cellFractions, cellFromLatLon, cellFromToken, cellLattice, cellLevel, cellOutline, cellParent, cellPoint, cellToInt64, cellToken, MAX_LEVEL, type CellId,
