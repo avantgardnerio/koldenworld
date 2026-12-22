@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { OWNER } from "@game/sim";
 import { BROKEN, brokenModel, buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
 import { emptyInstances, TrafficView } from "../src/traffic-view.ts";
 
@@ -60,7 +61,7 @@ describe("traffic view", () => {
       count: 1, model: Uint8Array.of(3), edge: Uint32Array.of(0), dir: Int8Array.of(1), lane: Uint8Array.of(1), s: Float32Array.of(20),
     }, identity);
     tc.visible = true;
-    const out = emptyInstances(), hit = new Float64Array(10), near = new Float64Array(50);
+    const out = emptyInstances(), hit = new Float64Array(10 + OWNER), near = new Float64Array(50);
     for (let k = 0; k < 90; k++) {
       t.yieldTo(undefined, near);
       t.update(1 / 30, () => 0, 1, 2, true);
@@ -97,7 +98,7 @@ describe("traffic view", () => {
       count: 1, model: Uint8Array.of(2), edge: Uint32Array.of(0), dir: Int8Array.of(1), lane: Uint8Array.of(1), s: Float32Array.of(20),
     }, identity);
     tc.visible = true;
-    const out = emptyInstances(), hit = new Float64Array(10), near = new Float64Array(50);
+    const out = emptyInstances(), hit = new Float64Array(10 + OWNER), near = new Float64Array(50);
     t.yieldTo(undefined, near);
     t.update(1 / 30, () => 0, 1, 2, true);
     t.instances(out);

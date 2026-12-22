@@ -510,6 +510,9 @@ static COUNTS_BY_ROW: std::sync::OnceLock<Result<Vec<Counted>, String>> =
     std::sync::OnceLock::new();
 /// A block group's counts (GROUPS'), tract and land (m²).
 type Counted = ([u32; 12], u64, f32);
+/// Every block group's place's murder rate over the nation's (murders.rs: us-2020/murders.parquet), by its row; read
+/// once (whole: a float each) and kept; empty where there's no such file.
+static MURDERS_BY_ROW: std::sync::OnceLock<Result<Vec<f32>, String>> = std::sync::OnceLock::new();
 /// Every country's mix (migrants.rs: world-2024/mixes.parquet), as a road graph's metadata has it, by UN code; read
 /// once and kept; empty where there's no such file.
 static COUNTRY_MIXES: std::sync::OnceLock<Result<HashMap<u32, serde_json::Value>, String>> =
@@ -542,6 +545,10 @@ pub fn people(
         .as_ref()
         .map_err(Clone::clone)?;
     if !counts.is_empty() {
+        let murders = MURDERS_BY_ROW
+            .get_or_init(read_murders)
+            .as_ref()
+            .map_err(Clone::clone)?;
         let group = lookup(
             &format!("{}/us-2020/cells.parquet", root()),
             "block_group",
@@ -565,18 +572,22 @@ pub fn people(
                 continue;
             }
             let cars = crate::cars::signatures(row, c, *land, *tract)?;
-            let mut m = serde_json::json!({ "counts": c });
+            let mut m = serde_json::json!({ "counts": c, "rural": crate::cars::rural(c, *land) });
+            // Its census region (1 Northeast, 2 Midwest, 3 South, 4 West), from its division; none for Puerto Rico.
+            if let Some(d) = crate::cars::division(*tract) {
+                m["region"] = serde_json::json!([1, 1, 2, 2, 3, 3, 3, 4, 4][d]);
+            }
+            // Its place's murder rate over the nation's (murders.rs), where it's known.
+            if let Some(&r) = murders.get(row as usize) {
+                m["murders"] = serde_json::json!((r as f64 * 100.0).round() / 100.0);
+            }
             if let Some(s) = splits.get(tract) {
                 m["splits"] = s.clone();
             }
             if !cars.is_empty() {
                 m["cars"] = serde_json::json!(cars);
             }
-            mixes.push(if m.as_object().is_some_and(|o| o.len() == 1) {
-                serde_json::json!(c)
-            } else {
-                m
-            });
+            mixes.push(m);
             mix[e] = (mixes.len() - 1) as u16;
             index.insert((false, row), mix[e]);
         }
@@ -616,7 +627,7 @@ pub fn country(lat: f64, lon: f64) -> Result<Option<u32>, String> {
 
 /// Each id's value in a table of cell ranges (cells_parquet's: first, last, `value`), or none: reading only the row
 /// groups that might hold them (their first ids reaching to the highest, last ids from the lowest).
-fn lookup(url: &str, value: &str, ids: &[u64]) -> Result<Vec<Option<u32>>, String> {
+pub fn lookup(url: &str, value: &str, ids: &[u64]) -> Result<Vec<Option<u32>>, String> {
     let (Some(&lo), Some(&hi)) = (ids.iter().min(), ids.iter().max()) else {
         return Ok(Vec::new());
     };
@@ -721,6 +732,28 @@ fn read_country_mixes() -> Result<HashMap<u32, serde_json::Value>, String> {
         .into_iter()
         .map(|(code, r)| (code, serde_json::Value::Array(r)))
         .collect())
+}
+
+/// murders.parquet's rates, by row; empty where there's no such file.
+fn read_murders() -> Result<Vec<f32>, String> {
+    let url = format!("{}/us-2020/murders.parquet", root());
+    let Some(size) = crate::s3::size(&url)? else {
+        return Ok(Vec::new());
+    };
+    let bytes = crate::s3::ranges(&url, &[(0, size)])?.remove(0);
+    let reader = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(bytes)
+        .and_then(|b| b.build())
+        .map_err(|e| format!("{url}: {e}"))?;
+    let mut out = Vec::new();
+    for batch in reader {
+        let batch = batch.map_err(|e| format!("{url}: {e}"))?;
+        let col = batch
+            .column_by_name("murders")
+            .and_then(|c| c.as_any().downcast_ref::<arrow_array::Float32Array>())
+            .ok_or(format!("{url}: no murders"))?;
+        out.extend_from_slice(col.values());
+    }
+    Ok(out)
 }
 
 /// block-groups.parquet's counts (GROUPS'), by row; empty where there's no such file.

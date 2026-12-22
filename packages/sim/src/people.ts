@@ -29,6 +29,9 @@
 // Someone waiting (for the player: they've a job for them) stands still for
 // `wait` s.
 //
+// Some carry a gun (armed: carry.ts). Threatened, someone armed may stand
+// their ground, gun up, for `fight` s (the viewer aims and fires it).
+//
 // Someone broken by a blow (breakPerson) lies in pieces where they stood:
 // they don't walk; `since` counts the s since. The blow is kept (its energy,
 // its direction in their cell's frame, a seed): enough for the viewer to work
@@ -38,6 +41,7 @@
 // followed by a row pass for the few who reached the end of their leg.
 
 import { drawAncestry, type MixRow } from "./ancestry.ts";
+import { drawArmed, type Place } from "./carry.ts";
 import type { Rng } from "./rng.ts";
 import { Table, type Cursor } from "./table.ts";
 
@@ -92,6 +96,9 @@ export const PERSON = {
   origin2: Uint8Array,
   hispanic: Uint8Array, // 1: Hispanic or Latino
   look: Uint16Array,    // their skin and hair (ancestry.ts' lookSkin, lookHair)
+  armed: Uint8Array,    // 1: a gun on them (carry.ts)
+  fight: Float32Array,  // s left standing their ground, gun up (armed, threatened); 0: not
+  fireIn: Float32Array, // fighting: s till they fire again
 } as const;
 export type People = Table<typeof PERSON>;
 export const createPeople = (capacity = 1024): People => new Table(PERSON, capacity);
@@ -129,10 +136,11 @@ const drawn: number[] = [];  // scratch: drawAncestry's
 
 /**
  * Adds a person at their own pace, mid-stride somewhere, of an ancestry drawn from `mix` (who lives there), or someone
- * known: `who`, their figure, ancestry and look (as traffic.ts' ownerOf writes them). Returns their row.
+ * known: `who`, their figure, ancestry, look and whether they're armed (as traffic.ts' ownerOf writes them). Armed or
+ * not, else, by who they are and `place` (carry.ts). Returns their row.
  */
 export function spawnPerson(
-  people: People, net: SidewalkNet, a: PersonStart, rng: Rng, mix?: readonly MixRow[], who?: ArrayLike<number>,
+  people: People, net: SidewalkNet, a: PersonStart, rng: Rng, mix?: readonly MixRow[], who?: ArrayLike<number>, place?: Place,
 ): number {
   const i = people.add(), c = people.c;
   const lo = net.enter(a.cell, a.edge, a.dir), hi = net.leave(a.cell, a.edge, a.dir);
@@ -147,16 +155,17 @@ export function spawnPerson(
   c.across[i] = WALK.keep;
   c.phase[i] = 2 * Math.PI * rng.next();
   c.body[i] = rng.next() < 0.5 ? BODY.woman : BODY.man;
-  drawAncestry(rng.int(2 ** 32), drawn, mix);
+  const row = drawAncestry(rng.int(2 ** 32), drawn, mix);
   [c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = drawn;
-  if (who) [c.body[i], c.origin[i], c.origin2[i], c.hispanic[i], c.look[i]] = [who[0]!, who[1]!, who[2]!, who[3]!, who[4]!];
+  c.armed[i] = drawArmed(rng, c.body[i] === BODY.woman, row, place);
+  if (who) [c.body[i], c.origin[i], c.origin2[i], c.hispanic[i], c.look[i], c.armed[i]] = [who[0]!, who[1]!, who[2]!, who[3]!, who[4]!, who[5]!];
   return i;
 }
 
 /** Breaks person i apart by a blow of `energy` J along (bx, by) (unit, their cell's frame); `seed` draws the pieces. */
 export function breakPerson(people: People, i: number, energy: number, bx: number, by: number, seed: number): void {
   const c = people.c;
-  [c.broken[i], c.since[i], c.energy[i], c.blowX[i], c.blowY[i], c.seed[i], c.fear[i], c.wait[i]] = [1, 0, energy, bx, by, seed, 0, 0];
+  [c.broken[i], c.since[i], c.energy[i], c.blowX[i], c.blowY[i], c.seed[i], c.fear[i], c.wait[i], c.fight[i]] = [1, 0, energy, bx, by, seed, 0, 0, 0];
 }
 
 /** Removes everyone on, crossing or heading for a cell that fails the test (cells left behind). */
@@ -173,12 +182,13 @@ const ways: number[] = [];
 
 export function stepPeople(people: People, net: SidewalkNet, dt: number, rng: Rng): void {
   // Batch: distance, and the phase with it.
-  const { s, end, speed, phase, fear, broken, since, wait } = people.c;
+  const { s, end, speed, phase, fear, broken, since, wait, fight } = people.c;
   const n = people.count, turn = (2 * Math.PI) / WALK.stride;
   for (let i = 0; i < n; i++) {
     since[i]! += dt;
-    const d = broken[i] || wait[i]! > 0 ? 0 : (fear[i]! > 0 ? FLEE.speed : speed[i]!) * dt;
+    const d = broken[i] || wait[i]! > 0 || fight[i]! > 0 ? 0 : (fear[i]! > 0 ? FLEE.speed : speed[i]!) * dt;
     wait[i] = Math.max(0, wait[i]! - dt);
+    fight[i] = Math.max(0, fight[i]! - dt);
     s[i]! += d;
     phase[i] = (phase[i]! + d * turn) % (2 * Math.PI);
     fear[i] = Math.max(0, fear[i]! - dt);

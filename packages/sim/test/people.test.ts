@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  breakPerson, createPeople, FLEE, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
+  breakPerson, CARRY, carryOdds, createPeople, FLEE, US_2020, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, WALK, type SidewalkNet,
 } from "../src/index.ts";
 
 // A tiny net in cell 0: 50 m edges, walkable from 3 m to 47 m. From the end of edge 0, a 4 m passage round the corner
@@ -29,6 +29,32 @@ describe("people", () => {
       expect(s[i]).toBeLessThanOrEqual(47);
     }
     expect(Math.max(...speed.subarray(0, 100)) - Math.min(...speed.subarray(0, 100))).toBeGreaterThan(WALK.spread);
+  });
+
+  it("carry a gun by who and where they are (none where it's unknown); someone known keeps theirs; standing their ground, they don't move", () => {
+    const people = createPeople(5000), n = net(), rng = new Rng(9), armed = () => people.c.armed.subarray(0, people.count).reduce((a, b) => a + b, 0);
+    for (let k = 0; k < 1000; k++) spawnPerson(people, n, start, rng);
+    expect(armed()).toBe(0);
+    for (let k = 0; k < 4000; k++) spawnPerson(people, n, start, rng, US_2020, undefined, { rural: false, region: 3 });
+    const share = armed() / 4000;
+    expect(share).toBeGreaterThan(CARRY / 2);
+    expect(share).toBeLessThan(CARRY * 2);
+    const white = US_2020.find((r) => r.group === "white")!;
+    expect(carryOdds(false, white, { rural: true, region: 3 })).toBeGreaterThan(2 * carryOdds(false, white, { rural: false, region: 1 }));
+    expect(carryOdds(true, white, { rural: false, region: 1 })).toBeLessThan(carryOdds(false, white, { rural: false, region: 1 }) / 2);
+    // Where murder's common, more carry unlawfully: men far more than women.
+    const black = US_2020.find((r) => r.group === "black")!, city = { rural: false, region: 2 };
+    expect(carryOdds(false, black, { ...city, murders: 8 })).toBeGreaterThan(2 * carryOdds(false, black, { ...city, murders: 0.5 }));
+    expect(carryOdds(true, black, { ...city, murders: 8 })).toBeLessThan(carryOdds(false, black, { ...city, murders: 8 }) / 3);
+    const i = spawnPerson(people, n, start, rng, undefined, [0, 0, 0, 0, 0, 1]);
+    expect(people.c.armed[i]).toBe(1);
+    people.c.fight[i] = 2;
+    stepPeople(people, n, 1, rng);
+    expect(people.c.s[i]).toBe(start.s);
+    stepPeople(people, n, 1.5, rng);
+    expect(people.c.fight[i]).toBe(0);
+    stepPeople(people, n, 1, rng);
+    expect(people.c.s[i]).toBeGreaterThan(start.s);
   });
 
   it("advances the phase with distance: a full turn per stride", () => {

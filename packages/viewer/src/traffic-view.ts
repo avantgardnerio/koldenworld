@@ -26,7 +26,7 @@
 
 import {
   BRAKING, CAR_LENGTH, createCars, GAP, JUNCTION, NONE, ownerOf, SEDAN, removeCars, Rng, spawnCar, stepTraffic, type Cars,
-  type MixRow, type RoadNet,
+  type MixRow, type Place, type RoadNet,
 } from "@game/sim";
 import {
   BROKEN, brokenModel, CAR_MODEL_COUNT, edgeHalfWidth, edgeLanes, isPolice, junctionReach, laneGeometry, lanePoint, ROAD_CLASSES, turnPoint,
@@ -86,6 +86,8 @@ export class TrafficView implements RoadNet {
 
   /** Who lives along a cell's edge (PeopleView's mixOf), for a car's owner; unset: as anywhere (the sim's default). */
   mixOf: (slot: number, edge: number) => readonly MixRow[] | undefined = () => undefined;
+  /** Where a cell's edge is (PeopleView's placeOf), for whether a car's owner carries; unset: unknown (no one does). */
+  placeOf: (slot: number, edge: number) => Place | undefined = () => undefined;
 
   constructor(seed: number) {
     this.rng = new Rng(seed);
@@ -235,7 +237,7 @@ export class TrafficView implements RoadNet {
         const p = tc.placements;
         for (let i = 0; i < p.count; i++) {
           const start = { model: p.model[i]!, cell: tc.slot, edge: p.edge[i]!, dir: p.dir[i]!, lane: p.lane[i]!, s: p.s[i]! };
-          spawnCar(this.cars, this, start, this.rng, this.mixOf(tc.slot, start.edge));
+          spawnCar(this.cars, this, start, this.rng, this.mixOf(tc.slot, start.edge), this.placeOf(tc.slot, start.edge));
         }
       } else if (tc.populated && d > far) tc.populated = false;
     }

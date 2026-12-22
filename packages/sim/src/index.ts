@@ -14,6 +14,7 @@ export {
 export {
   ANCESTRY, drawAncestry, HAIR, HAIR_COLORS, lookHair, lookOf, lookSkin, namedMix, SKIN_TONES, skinLab, US_2020, usCountsMix, type MixRow,
 } from "./ancestry.ts";
+export { CARRY, carryOdds, drawArmed, type Place } from "./carry.ts";
 export { drawStation, RADIO_OFF, STATIONS } from "./radio.ts";
 export { Rng } from "./rng.ts";
 export { placeWalker, stepWalker, WALKER, walkerGait, type WalkInput, type Walker } from "./walker.ts";

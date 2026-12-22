@@ -187,9 +187,9 @@ export const US_2020: readonly MixRow[] = usCountsMix(Object.keys(US_2020_COUNTS
 
 /**
  * A person drawn from `mix` by `seed` into `out`: their ancestries (ANCESTRY), 1 if they're Hispanic, and their look
- * (lookSkin, lookHair). The same seed, the same person.
+ * (lookSkin, lookHair). The same seed, the same person. Returns the mix's row they're of (their census group).
  */
-export function drawAncestry(seed: number, out: number[], mix: readonly MixRow[] = US_2020): void {
+export function drawAncestry(seed: number, out: number[], mix: readonly MixRow[] = US_2020): MixRow {
   if (mix.length === 0) mix = US_2020;
   const rng = new Rng(seed);
   let total = 0;
@@ -201,6 +201,7 @@ export function drawAncestry(seed: number, out: number[], mix: readonly MixRow[]
   out[1] = b;
   out[2] = hispanic ? 1 : 0;
   out[3] = look(a, b, rng);
+  return mix[k]!;
 }
 
 /** A look: its skin (0 .. SKIN_TONES − 1: skinLab's), and its hair (HAIR). */

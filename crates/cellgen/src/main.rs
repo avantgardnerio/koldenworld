@@ -31,6 +31,7 @@ mod local;
 mod markings;
 mod mesh;
 mod migrants;
+mod murders;
 mod osm;
 mod poi_table;
 mod pois;
@@ -67,13 +68,14 @@ const USAGE: &str = "usage:
                                                 --static the viewer's release build at / (default 127.0.0.1, port
                                                 PORT or 5175); sign-in with Google when GOOGLE_CLIENT_ID is set
                                                 (auth.rs)
-  cellgen demographics [us | world | acs | households]
+  cellgen demographics [us | world | acs | households | murders]
                                                 the US's block groups (2020 Census P.L. 94-171, P2: Hispanic, and
                                                 not, by race; demographics.rs), the world's countries, who was
                                                 born where (UN International Migrant Stock 2024; migrants.rs), the
                                                 US's tracts, each group's origins (ACS 2020-2024; acs.rs), or the
                                                 US's block groups' households by income, age and kids (ACS
-                                                2020-2024; cars.rs), fetched and written to S3
+                                                2020-2024; cars.rs), or their places' murder rates (FBI SRS
+                                                2018-2020; murders.rs), fetched and written to S3
   cellgen gateways                              the world's airfields (OurAirports) and sea ports (World Port Index),
                                                 fetched and written to S3 as one table (gateways.rs; CELLGEN_WORLD_S3)
   cellgen worldcover <lat> <lon> [<km>]         ESA WorldCover's classes around a point (default 3 km square), in
@@ -429,6 +431,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some("world") => runtime.block_on(migrants::import(|m| println!("{m}")))?,
                 Some("acs") => runtime.block_on(acs::import(|m| println!("{m}")))?,
                 Some("households") => runtime.block_on(cars::import(|m| println!("{m}")))?,
+                Some("murders") => runtime.block_on(murders::import(|m| println!("{m}")))?,
                 _ => return Err(USAGE.into()),
             }
             Ok(())

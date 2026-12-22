@@ -319,16 +319,13 @@ fn level_shares(
         ("race_asian", c(4) + c(5) + c(9)),
         ("race_other", c(3) + c(6) + c(7) + c(8) + c(10) + c(11)),
     ]);
-    let people: f64 = counts.iter().map(|&k| k as f64).sum();
-    let rural = people / (land as f64 / 1e6).max(1e-3) < RURAL;
+    let rural = rural(counts, land);
     put(&[
         ("rural_no", if rural { 0.0 } else { 1.0 }),
         ("rural_yes", if rural { 1.0 } else { 0.0 }),
     ]);
     // Its state's division; Puerto Rico has none: every one as likely (the lifts average out).
-    let division = DIVISION_STATES
-        .iter()
-        .position(|d| d.contains(&(tract / 1_000_000_000)));
+    let division = division(tract);
     for (d, level) in DIVISION_LEVELS.iter().enumerate() {
         q.insert(
             *level,
@@ -336,6 +333,19 @@ fn level_shares(
         );
     }
     Some(q)
+}
+
+/// Whether a block group (its GROUPS' counts, land in m²) is rural: under RURAL people per km².
+pub fn rural(counts: &[u32; 12], land: f32) -> bool {
+    let people: f64 = counts.iter().map(|&k| k as f64).sum();
+    people / (land as f64 / 1e6).max(1e-3) < RURAL
+}
+
+/// A tract's census division (0-based: DIVISION_STATES'), from its state; None for Puerto Rico.
+pub fn division(tract: u64) -> Option<usize> {
+    DIVISION_STATES
+        .iter()
+        .position(|d| d.contains(&(tract / 1_000_000_000)))
 }
 
 /// The lift table's columns, by trait (its levels' names' prefix: income_01 is income's).

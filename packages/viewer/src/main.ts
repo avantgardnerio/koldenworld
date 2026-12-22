@@ -7,7 +7,8 @@
 //   (default now, real speed; the sun never sets: world sun.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
 //   showroom[=<paint>|paints]: every car body in a row ahead of the camera, or in all its paints (showroom.ts); pick=1: the place picker
-//   (place-picker.ts), forgetting the remembered place; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
+//   (place-picker.ts), forgetting the remembered place; fightback=1: every driver whose car they take is armed and
+//   stands their ground; armed=1: on foot, a loaded 9mm pistol and 300blk folder (and two spare magazines each) from the start; cash=<n>: $n on Vonmo;
 //   job=cash|boost|piece: someone near hails them with that job at once (on foot); job=heist: a heist from the start (its
 //   meet the nearest place, its target a bank near); job=pickup: a pickup from the start (at an airfield or port near); job=unload: at a port.
 //   The URL describes the whole view.
@@ -44,7 +45,7 @@ import { forward, fromYawPitch, MIN_ALTITUDE, NEAR, up, viewProjection, yawPitch
 import { Drive } from "./drive.ts";
 import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
-import { Pursuit, SIGHT } from "./pursuit.ts";
+import { FIRE, Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
 import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
@@ -178,6 +179,12 @@ const DOOR_OPENS = 2.5, DOOR_SECONDS = 0.6;
  * `suppressed` m of a suppressed one) run about `seconds` s.
  */
 const SCARED = { bolt: 25, near: 25, shot: 40, suppressed: 15, seconds: 12 };
+/**
+ * An armed driver whose car they took stands their ground: for `seconds` s at first, `hold` s more each moment they
+ * see them; their gun out and first shot `first` s on. They shoot as police do under fire (pursuit's FIRE.gunfight:
+ * there's no good count of how civilians hit, so the officers' is the stand-in).
+ */
+const FIGHT = { seconds: 6, hold: 4, first: 1.2 };
 /**
  * Running someone over: not under `slowest` m/s; they're thrown at `thrown` times the car's speed, so the blow is
  * ½ · their mass · (thrown · speed)² (most of the car's own energy stays with it, driving on).
@@ -404,6 +411,7 @@ async function start(): Promise<void> {
   const peopleView = new PeopleView(1);
   // A car's owner is drawn from who lives where it starts, as the people on the sidewalks are.
   traffic.mixOf = (slot, edge) => peopleView.mixOf(slot, edge);
+  traffic.placeOf = (slot, edge) => peopleView.placeOf(slot, edge);
   const vagrantView = new VagrantView(2);
   const nearCars = new Float64Array(5 * 256);  // the traffic cars near the player's car, for its collisions
   const heard = new Float64Array(NEAR_STRIDE * ENGINES);  // the cars nearest the camera, for their engines
@@ -1190,6 +1198,36 @@ async function start(): Promise<void> {
     }
     return seen;
   };
+  /**
+   * Whoever's standing their ground against them (an armed driver whose car they took, FIGHT): kept at it while they
+   * see them (within FIRE.range, nothing but cars between: glass), firing as an officer under fire does.
+   */
+  const fightBack = (dt: number, vf: CellFrame, me: Vec3) => {
+    const local = (drive ?? foot)?.local;
+    if (!local || dead) return;
+    const m = frameToFrame(vf, local.anchorFrame, fightFrame), c = peopleView.people.c;
+    const L = (p: Vec3): Vec3 => [0, 1, 2].map((k) => m[k]! * p[0] + m[4 + k]! * p[1] + m[8 + k]! * p[2] + m[12 + k]!) as Vec3;
+    peopleView.fighters((i, at) => {
+      const [dx, dy] = [me[0] - at[0], me[1] - at[1]], d = Math.hypot(dx, dy);
+      if (d > FIRE.range || dead) return;
+      const [a, b] = [L([at[0], at[1], at[2] + 1.6]), L([me[0], me[1], me[2] + 1])];
+      const to: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], tl = Math.hypot(...to);
+      if (local.raycast(a, [to[0] / tl, to[1] / tl, to[2] / tl], tl, false).t < tl - 1) return;
+      peopleView.holdGround(i, FIGHT.hold, FIGHT.first);
+      c.fireIn[i]! -= dt;
+      if (c.fireIn[i]! > 0) return;
+      c.fireIn[i] = FIRE.every * (2 / 3 + (2 / 3) * Math.random());
+      const odds = FIRE.gunfight * (d < FIRE.close ? FIRE.near : d > FIRE.distant ? FIRE.far : 1), hit = Math.random() < odds;
+      // From the muzzle: arm's length toward them, off the right shoulder.
+      const [fx, fy] = [dx / (d || 1), dy / (d || 1)], from: Vec3 = [at[0] + fy * 0.24 + fx * 0.6, at[1] - fx * 0.24 + fy * 0.6, at[2] + 1.38];
+      const miss = () => (Math.random() - 0.5) * 3, aim: Vec3 = hit ? [me[0], me[1], me[2] + 1.2] : [me[0] + miss(), me[1] + miss(), me[2] + 2 * Math.random()];
+      effects.shot(toEcef(vf, from), toEcef(vf, aim), hit, performance.now() / 1000);
+      gunshot("pistol");
+      peopleView.scare(at, SCARED.shot, SCARED.seconds);
+      if (hit) hurt(vf, me, from);
+    });
+  };
+  const fightFrame = new Float64Array(16);
   /** A point in the view frame, in ECEF. */
   const toEcef = (vf: CellFrame, p: Vec3): Vec3 =>
     [0, 1, 2].map((k) => vf.origin[k]! + vf.east[k]! * p[0] + vf.north[k]! * p[1] + vf.up[k]! * p[2]) as Vec3;
@@ -1274,12 +1312,13 @@ async function start(): Promise<void> {
   };
   const witnessFrame = new Float64Array(16);
   /**
-   * A stopped car (as traffic writes it, view frame): its driver bolts onto the sidewalk beside it, running from them;
-   * everyone near runs too.
+   * A stopped car (as traffic writes it, view frame): its driver bolts onto the sidewalk beside it, running from them
+   * (or, armed, stands their ground: FIGHT); everyone near runs too.
    */
   const bail = (foot: OnFoot, vf: CellFrame, car: Float64Array) => {
     const [x, y, z, , , , cell, edge, dir, s] = car, me = foot.pose(vf).pos;
-    peopleView.bolt(cell!, edge!, dir!, s!, me, SCARED.bolt, car.subarray(10, 10 + OWNER));
+    if (params.has("fightback")) car[10 + 5] = 1;  // every driver armed (ownerOf's armed)
+    peopleView.bolt(cell!, edge!, dir!, s!, me, SCARED.bolt, car.subarray(10, 10 + OWNER), FIGHT);
     peopleView.scare([x!, y!, z!], SCARED.near, SCARED.seconds);
   };
   // People (P): rows of them walking the sidewalks.
@@ -1296,6 +1335,8 @@ async function start(): Promise<void> {
   const officerRenderer = createPersonRenderer(gl, officerMesh(), peoplePalette());
   const officersPlain: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
   const officersArmed: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
+  // Civilians standing their ground, gun up (their pistols, drawn with them).
+  const civilianGuns: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
   const officerPartsRenderer = createPartsRenderer(gl, officerMesh(), peoplePalette());
   const officerParts = emptyParts(), OFFICER_MIDS = partMids(officerMesh());
   const womanInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
@@ -1680,6 +1721,7 @@ async function start(): Promise<void> {
       // The police after them (lights flashing, each side in turn).
       const me = (drive ?? foot)?.pose(vf).pos;
       policeSeen = !!me && police(dt, vf, me);
+      if (me) fightBack(dt, vf, me);
       const flash = Math.floor(performance.now() / 250) % 2 ? LIGHTS.blue : LIGHTS.red;
       pursuit?.instances(vf, flash, (model, pose) => addCar(carInstances, model, pose));
       // Their officers out of the cars: walking, or standing with their pistols up.
@@ -1781,13 +1823,15 @@ async function start(): Promise<void> {
       dev.mark("people sim");
     }
     if (showPeople && dev.on("people draw")) {
-      peopleView.instances(personInstances, womanInstances);
+      peopleView.instances(personInstances, womanInstances, civilianGuns, (drive ?? foot)?.pose(vf).pos);
       // Shops' staff, standing behind their counters.
       for (const g of visible) for (const inside of g.interiors?.values() ?? []) addStaff(personInstances, womanInstances, inside.staff, g.model);
       // A pickup's pilot, by their plane.
       const scene = pickupScene(vf);
       if (scene) addPerson(personInstances, scene.pilot, scene.pilotFwd, scene.seed);
       personTriangles = personRenderer.draw(f, sun, ROAD_BIAS, personInstances);
+      // The pistols of whoever's standing their ground.
+      pistolRenderer.draw(f, sun, ROAD_BIAS, civilianGuns);
       // The broken, in pieces.
       peopleView.parts(manParts, womanParts, PART_MIDS);
       personTriangles += manPartsRenderer.draw(f, sun, ROAD_BIAS, manParts) + womanPartsRenderer.draw(f, sun, ROAD_BIAS, womanParts);

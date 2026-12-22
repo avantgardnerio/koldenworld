@@ -29,7 +29,8 @@
 //   populated cells, so the edge of the populated area is like a dead end.
 // - Scared (scare: a smash, a shot, a car held up), people near it turn away
 //   from it and run; a carjacked driver bolts onto the sidewalk beside their
-//   car (bolt). Where the way on forks, a runner looks AWAY_OVER m down each
+//   car (bolt), or, armed, stands their ground there, gun up at the one who
+//   took it (fighters, holdGround). Where the way on forks, a runner looks AWAY_OVER m down each
 //   way for the one taking them farthest from what they run from (away).
 // - Struck (strike: a swung sign), a person breaks apart where they stand;
 //   their parts (parts) fly, land and lie as world's scatterPart has them;
@@ -38,7 +39,7 @@
 
 import {
   AWAY_OVER, BODY, breakPerson, createPeople, namedMix, NO_CROSSING, PASSAGE, removePeople, Rng, SIDEWALK_LEG, spawnPerson, stepPeople, usCountsMix,
-  WALKER, type MixRow, type People, type SidewalkNet,
+  WALKER, type MixRow, type People, type Place, type SidewalkNet,
 } from "@game/sim";
 import { NO_MIX, offsetPoint, placePeople, scatterPart, SIDEWALK, sidewalkOffset, turnPoint, type Vec3 } from "@game/world";
 import { PART_COUNT, PART_STRIDE, type PartInstances } from "./parts-layer.ts";
@@ -95,6 +96,15 @@ export class PeopleView implements SidewalkNet {
     return m === undefined || m === NO_MIX ? undefined : this.mixes.get(slot)?.[m];
   }
 
+  /** Where a cell's edge is (its US block group: rural or not, its census region), for who carries; undefined: unknown. */
+  placeOf(slot: number, edge: number): Place | undefined {
+    const tc = this.slots.get(slot), m = tc?.graph.edges.mix?.[edge];
+    const mix = m === undefined || m === NO_MIX ? undefined : tc!.graph.people?.mixes[m];
+    return mix && !Array.isArray(mix) && "counts" in mix && mix.rural !== undefined
+      ? { rural: mix.rural, region: mix.region, murders: mix.murders }
+      : undefined;
+  }
+
   /** Unregisters a cell; everyone on, crossing or heading for its sidewalks leaves with it. */
   remove(tc: TrafficCell): void {
     if (!this.slots.delete(tc.slot)) return;
@@ -123,7 +133,8 @@ export class PeopleView implements SidewalkNet {
         for (let i = 0; i < p.count; i++) {
           const dir = p.dir[i]!, s = dir > 0 ? p.s[i]! : tc.lengths[p.edge[i]!]! - p.s[i]!;
           const edge = p.edge[i]!;
-          spawnPerson(this.people, this, { cell: slot, edge, side: p.side[i]!, dir, s }, this.rng, this.mixOf(slot, edge));
+          spawnPerson(this.people, this, { cell: slot, edge, side: p.side[i]!, dir, s }, this.rng, this.mixOf(slot, edge), undefined,
+            this.placeOf(slot, edge));
         }
       } else if (this.populated.has(slot) && d > far) {
         this.populated.delete(slot);
@@ -134,22 +145,43 @@ export class PeopleView implements SidewalkNet {
     if (moving) stepPeople(this.people, this, dt, this.rng);
   }
 
-  /** Writes everyone in visible cells into `men` or `women` by their body, in the view frame. */
-  instances(men: PersonInstances, women: PersonInstances): void {
+  /**
+   * Writes everyone in visible cells into `men` or `women` by their body, in the view frame; anyone standing their
+   * ground faces `foe` (view frame), gun up, and is written into `guns` too (for their pistols).
+   */
+  instances(men: PersonInstances, women: PersonInstances, guns: PersonInstances, foe?: Vec3): void {
     const c = this.people.c, { p } = this;
-    men.count = women.count = 0;
+    men.count = women.count = guns.count = 0;
     for (let i = 0; i < this.people.count; i++) {
       if (!this.slots.get(c.cell[i]!)?.visible || c.broken[i]) continue;
       this.place(i, p);
-      const [fx, fy] = [p[3]!, p[4]!], fl = Math.hypot(fx, fy) || 1, out = c.body[i] === BODY.woman ? women : men;
-      if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
-        const grown = new Float32Array(out.data.length * 2);
-        grown.set(out.data);
-        out.data = grown;
-      }
-      const o = PERSON_STRIDE * out.count++, d = out.data;
-      d.set([p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, c.fear[i]! > 0 ? WALKER.runGait : 1, POSE.upright, 0, c.look[i]!], o);
+      let [fx, fy] = [p[3]!, p[4]!];
+      const fighting = c.fight[i]! > 0 && foe;
+      if (fighting) [fx, fy] = [foe[0] - p[0]!, foe[1] - p[1]!];
+      const fl = Math.hypot(fx, fy) || 1;
+      const row = fighting
+        ? [p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, 0, 0, POSE.aim, 0, c.look[i]!]
+        : [p[0]!, p[1]!, p[2]!, fx / fl, fy / fl, 0, c.phase[i]!, c.fear[i]! > 0 ? WALKER.runGait : 1, POSE.upright, 0, c.look[i]!];
+      add(c.body[i] === BODY.woman ? women : men, row);
+      if (fighting) add(guns, row);
     }
+  }
+
+  /** Everyone standing their ground (armed, threatened, not broken): their row and where they stand (view frame). */
+  fighters(visit: (i: number, at: Vec3) => void): void {
+    const c = this.people.c, { p } = this;
+    for (let i = 0; i < this.people.count; i++) {
+      if (c.fight[i]! <= 0 || c.broken[i] || !this.slots.has(c.cell[i]!)) continue;
+      this.place(i, p);
+      visit(i, [p[0]!, p[1]!, p[2]!]);
+    }
+  }
+
+  /** Person i stands their ground (or keeps on) for `seconds` s more; their first shot, if new to it, `first` s off. */
+  holdGround(i: number, seconds: number, first: number): void {
+    const c = this.people.c;
+    if (c.fight[i]! <= 0) c.fireIn[i] = first;
+    c.fight[i] = Math.max(c.fight[i]!, seconds);
   }
 
   /**
@@ -171,11 +203,13 @@ export class PeopleView implements SidewalkNet {
   /**
    * Someone (a carjacked driver) out of a car on (cell, edge) travelling `dir`, `s` m along: onto the sidewalk on its
    * right (or the other one, if there's none there), running from `from` (view frame) for about `seconds` s. They're
-   * `who`, the car's owner (traffic's ownerOf: their figure, ancestry and look).
+   * `who`, the car's owner (traffic's ownerOf: their figure, ancestry and look, whether they're armed); armed, they
+   * stand their ground there instead, for `fight.seconds` s, their first shot `fight.first` s off. Their row; −1: no one.
    */
-  bolt(cell: number, edge: number, dir: number, s: number, from: Vec3, seconds: number, who: ArrayLike<number>): void {
+  bolt(cell: number, edge: number, dir: number, s: number, from: Vec3, seconds: number, who: ArrayLike<number>,
+    fight: { seconds: number; first: number }): number {
     const tc = this.slots.get(cell);
-    if (!tc) return;
+    if (!tc) return -1;
     // A sidewalk on the car's right, else on its left (sidewalks: bit 1 left of from → to, bit 2 right).
     const walks = tc.graph.edges.sidewalks[edge]!, right = dir > 0 ? 2 : 1;
     const side = walks & right || !walks ? dir : -dir;
@@ -183,7 +217,10 @@ export class PeopleView implements SidewalkNet {
     const { p } = this;
     this.place(i, p);
     if (p[3]! * (p[0]! - from[0]) + p[4]! * (p[1]! - from[1]) < 0) this.turnAround(i);
-    this.frighten(i, from, seconds);
+    // Armed, they stand their ground (main.ts aims and fires for them, and keeps it up while they see them).
+    if (this.people.c.armed[i]) this.holdGround(i, fight.seconds, fight.first);
+    else this.frighten(i, from, seconds);
+    return i;
   }
 
   /**
@@ -574,4 +611,14 @@ function toView(m: Float32Array, p: Float64Array, up: number): void {
   p[3] = m[0]! * fx + m[4]! * fy + m[8]! * fz;
   p[4] = m[1]! * fx + m[5]! * fy + m[9]! * fz;
   p[5] = m[2]! * fx + m[6]! * fy + m[10]! * fz;
+}
+
+/** Appends one person's numbers (PERSON_STRIDE) to an instance list, growing it as needed. */
+function add(out: PersonInstances, row: readonly number[]): void {
+  if (PERSON_STRIDE * (out.count + 1) > out.data.length) {
+    const grown = new Float32Array(out.data.length * 2);
+    grown.set(out.data);
+    out.data = grown;
+  }
+  out.data.set(row, PERSON_STRIDE * out.count++);
 }

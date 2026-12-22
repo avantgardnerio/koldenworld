@@ -6,6 +6,9 @@ import { PERSON_STRIDE, type PersonInstances } from "../src/person-layer.ts";
 import { emptyParts, PART_COUNT, PART_STRIDE } from "../src/parts-layer.ts";
 import { TrafficView } from "../src/traffic-view.ts";
 
+/** Whoever's standing their ground's pistols (none here). */
+const guns: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 4), count: 0 };
+
 // A crossroads: four 100 m roads out of a junction at the origin, east, north, west and south, sidewalks on both
 // sides, each ending in a dead end; the north road is two ways, joined at OSM node 3, 50 m out.
 const frame = enuFrame({ lat: 0, lon: 0, h: 0 });
@@ -54,7 +57,7 @@ describe("people view", () => {
     let last: Float32Array | undefined;
     for (let k = 0; k < 30 * 300; k++) {
       step(v, 1 / 30);
-      v.instances(out, out);  // men and women in one list
+      v.instances(out, out, guns);  // men and women in one list
       expect(out.count).toBe(n);
       const now = out.data.slice(0, PERSON_STRIDE * n);
       if (last) {
@@ -101,7 +104,7 @@ describe("people view", () => {
     const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
     const where = () => {
       const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
-      v.instances(men, women);
+      v.instances(men, women, guns);
       return [...Array(men.count).keys()].map((k) => [...men.data.subarray(PERSON_STRIDE * k, PERSON_STRIDE * k + 8)])
         .concat([...Array(women.count).keys()].map((k) => [...women.data.subarray(PERSON_STRIDE * k, PERSON_STRIDE * k + 8)]));
     };
@@ -131,13 +134,13 @@ describe("people view", () => {
   it("struck, someone breaks into their parts where they stood, which fly off with the blow and come to rest", () => {
     const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
     const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
-    v.instances(men, women);
+    v.instances(men, women, guns);
     const standing = men.count + women.count, [x, y, z] = men.count ? men.data : women.data, at = new Float64Array(3);
     expect(v.strike([x! + 5, y!, z! + 1], 0.35, 1000, [x! - 1, y!, z!], at)).toBe(false);  // missed
     expect(v.strike([x!, y!, z! + 1], 0.35, 1000, [x! - 1, y!, z!], at)).toBe(true);
     expect([...at]).toEqual([x, y, z].map((n) => expect.closeTo(n!, 4)));
     expect([...c.broken.subarray(0, v.people.count)].filter((b) => b)).toHaveLength(1);
-    v.instances(men, women);
+    v.instances(men, women, guns);
     expect(men.count + women.count).toBe(standing - 1);
     // Its parts: one of each, starting where they stood; then off along the blow (east), lying still.
     const mids = [new Float64Array(3 * PART_COUNT), new Float64Array(3 * PART_COUNT)] as const;
@@ -158,7 +161,7 @@ describe("people view", () => {
   it("shot, the first one standing along the line breaks apart, and the shot stops there", () => {
     const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
     const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
-    v.instances(men, women);
+    v.instances(men, women, guns);
     const [x, y, z] = men.count ? men.data : women.data;
     // From 20 m south of them and 10 m north past them, at chest height; then high over their head.
     expect(v.shoot([x!, y! - 20, z! + 1.3], [x!, y! + 10, z! + 1.3], 500)).toBeCloseTo(2 / 3, 1);
@@ -170,7 +173,7 @@ describe("people view", () => {
   it("run over, everyone the car reaches breaks apart, thrown the way it goes", () => {
     const v = crossroads(), c = v.people.c, men: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
     const women: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 8), count: 0 };
-    v.instances(men, women);
+    v.instances(men, women, guns);
     const [x, y, z] = men.count ? men.data : women.data;
     expect(v.runOver([x! + 10, y!, z!], 1, 0, 2.4, 0.9, 10, 4000)).toBe(0);  // 10 m off
     expect(v.runOver([x! - 1, y!, z!], 1, 0, 2.4, 0.9, -5, 1000)).toBeGreaterThan(0);  // backing over them, westward

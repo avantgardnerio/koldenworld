@@ -28,8 +28,10 @@
 //!
 //! The schema metadata (values JSON-encoded) holds the cell's token, ROAD_GRAPH_VERSION, and `people`: the mixes, as
 //! {groups: [names], mixes: [mix]} (demographics.rs), a mix either a US block group's 2020 Census counts ([count per
-//! group], or {counts, splits?: {group: [[weight, ancestry, ancestry]]}, cars?: [[body, weight]]} with its tract's
-//! split of its groups (acs.rs) and the car bodies standing out there (cars.rs)) or a country's ({country: UN code,
+//! group], or {counts, rural, region?, murders?, splits?: {group: [[weight, ancestry, ancestry]]}, cars?: [[body,
+//! weight]]}: whether it's rural, its census region (1-4; none in Puerto Rico) and its place's murder rate over the
+//! nation's (murders.rs), with its tract's split of its groups (acs.rs) and the
+//! car bodies standing out there (cars.rs)) or a country's ({country: UN code,
 //! rows: [[share, ancestry, ancestry, hispanic 0/1]]}: migrants.rs).
 
 use crate::geodesy::{self, Frame};
@@ -48,8 +50,9 @@ use std::sync::Arc;
 
 /// The TS ROAD_GRAPH_VERSION, bumped for draping on the drawn ground, then for who lives along each edge (in the US),
 /// then the world over, then for bridges and tunnels only where the terrain agrees (a tunnel's edges through the hill),
-/// then for each US block group's signature cars (cars.rs).
-pub const ROAD_GRAPH_VERSION: u32 = 10;
+/// then for each US block group's signature cars (cars.rs), then for whether it's rural, its region and its place's
+/// murder rate (who carries a gun: the viewer's sim/carry.ts).
+pub const ROAD_GRAPH_VERSION: u32 = 12;
 /// Edge structure, as the TS ROAD_STRUCTURES.
 const ROAD_STRUCTURES: [&str; 3] = ["ground", "bridge", "tunnel"];
 /// Lattice squares across a fine cell's ground (cell::TERRAIN_N): the grid the crossings are found on.
