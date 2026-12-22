@@ -28,8 +28,11 @@ export interface WallGrid {
   query: number;
 }
 
-/** Buildings' walls, open where their doors are; with units, the shops' inside walls (interiors.ts unitWalls) too. */
-export function wallGrid(b: Buildings, doors: Doors = NO_DOORS, units?: Units): WallGrid {
+/**
+ * Buildings' walls, open where their doors are (businesses', and front door `open`: a home that opens); with units,
+ * the shops' inside walls (interiors.ts unitWalls) too.
+ */
+export function wallGrid(b: Buildings, doors: Doors = NO_DOORS, units?: Units, open = -1): WallGrid {
   const seg: number[] = [], top: number[] = [];
   const byBuilding = doorIndex(doors, b.count);
   for (let i = 0; i < b.count; i++) {
@@ -42,7 +45,7 @@ export function wallGrid(b: Buildings, doors: Doors = NO_DOORS, units?: Units): 
         const len = Math.hypot(qx - px, qy - py), [dx, dy] = len > 0 ? [(qx - px) / len, (qy - py) / len] : [0, 0];
         // The wall between its open doors (a front door stays shut: wall).
         let from = 0;
-        const openings = len > 0 ? doorsAlong(doors, byBuilding, i, px, py, dx, dy, len, false) : [];
+        const openings = len > 0 ? doorsAlong(doors, byBuilding, i, px, py, dx, dy, len, false, open) : [];
         for (let o = 0; o <= openings.length; o += 3) {
           const to = o < openings.length ? openings[o]! : len;
           if (to > from || len === 0) {

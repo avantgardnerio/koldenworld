@@ -11,11 +11,11 @@ import type { ModelMesh } from "./model-mesh.ts";
 
 const SWATCH = {
   frame: 0, panel: 1, handle: 2, wood: 3, top: 4, metal: 5, glass: 6, red: 7, yellow: 8, blue: 9, green: 10, cream: 11,
-  pole: 12, lamp: 13,
+  pole: 12, lamp: 13, bucket: 14, jug: 15,
 } as const;
 const PALETTE = [
   "#2b2d31", "#4d6570", "#b9bec4", "#7a5a3c", "#d9d4c7", "#6b6f75", "#9fc7cf", "#c4473a", "#e0b43c", "#3f6fb5",
-  "#4f9a5a", "#efe6cf", "#3a3e44", "#fff1d6",
+  "#4f9a5a", "#efe6cf", "#3a3e44", "#fff1d6", "#f1f0ea", "#3d7fd1",
 ];
 const PALETTE_SIZE = 16;
 
@@ -30,7 +30,9 @@ export const PROPS_PALETTE: Uint8Array = (() => {
 })();
 
 /** The models, by index: what a prop instance names. */
-export const PROPS = ["door", "table", "chair", "counter", "case", "shelf", "register", "post"] as const;
+export const PROPS = [
+  "door", "table", "chair", "counter", "case", "shelf", "register", "post", "bucket", "radios", "batteries", "jug",
+] as const;
 export type Prop = (typeof PROPS)[number];
 export const PROP = Object.fromEntries(PROPS.map((p, i) => [p, i])) as Record<Prop, number>;
 
@@ -38,10 +40,51 @@ export const PROP = Object.fromEntries(PROPS.map((p, i) => [p, i])) as Record<Pr
 export const PROP_SIZE: Record<Prop, [number, number]> = {
   door: [DOOR.width, 0.05], table: [0.8, 0.8], chair: [0.44, 0.44], counter: [1.0, 0.6], case: [1.0, 0.6],
   shelf: [1.0, 0.4], register: [0.4, 0.35], post: [0.6, 0.3],
+  bucket: [0.3, 0.3], radios: [0.5, 0.35], batteries: [0.3, 0.2], jug: [0.27, 0.27],
 };
 
 export function propMeshes(): ModelMesh[] {
-  return [doorMesh(), tableMesh(), chairMesh(), counterMesh(false), counterMesh(true), shelfMesh(), registerMesh(), postMesh()];
+  return [
+    doorMesh(), tableMesh(), chairMesh(), counterMesh(false), counterMesh(true), shelfMesh(), registerMesh(), postMesh(),
+    bucketMesh(), radiosMesh(), batteriesMesh(), jugMesh(),
+  ];
+}
+
+/** A 5-gallon food-safe bucket of dry goods (rice, beans): white, its lid on, a wire handle over it. */
+function bucketMesh(): ModelMesh {
+  const b = new Builder(), w = PROP_SIZE.bucket[0] / 2;
+  b.box(-w * 0.9, w * 0.9, -w * 0.9, w * 0.9, 0, 0.35, SWATCH.bucket);
+  b.box(-w, w, -w, w, 0.35, 0.38, SWATCH.bucket);
+  b.box(-w, -w + 0.01, -0.01, 0.01, 0.3, 0.42, SWATCH.metal);
+  b.box(w - 0.01, w, -0.01, 0.01, 0.3, 0.42, SWATCH.metal);
+  b.box(-w, w, -0.01, 0.01, 0.42, 0.43, SWATCH.metal);
+  return b.mesh();
+}
+
+/** A hard case of handheld radios (Baofengs, a dozen): black, latched, a handle on top. */
+function radiosMesh(): ModelMesh {
+  const b = new Builder(), [w, d] = [PROP_SIZE.radios[0] / 2, PROP_SIZE.radios[1] / 2];
+  b.box(-w, w, -d, d, 0, 0.22, SWATCH.frame);
+  b.box(-w * 0.3, w * 0.3, -0.02, 0.02, 0.22, 0.26, SWATCH.metal);
+  for (const x of [-w * 0.6, w * 0.6]) b.box(x - 0.03, x + 0.03, d, d + 0.01, 0.15, 0.2, SWATCH.handle);
+  return b.mesh();
+}
+
+/** A box of batteries (AA, AAA, CR123A): cardboard, a label band. */
+function batteriesMesh(): ModelMesh {
+  const b = new Builder(), [w, d] = [PROP_SIZE.batteries[0] / 2, PROP_SIZE.batteries[1] / 2];
+  b.box(-w, w, -d, d, 0, 0.15, SWATCH.wood);
+  b.box(-w - 0.002, w + 0.002, -d - 0.002, d + 0.002, 0.05, 0.09, SWATCH.yellow);
+  return b.mesh();
+}
+
+/** A 5-gallon water jug: blue, square, a cap and a grip on top. */
+function jugMesh(): ModelMesh {
+  const b = new Builder(), w = PROP_SIZE.jug[0] / 2;
+  b.box(-w, w, -w, w, 0, 0.44, SWATCH.jug);
+  b.box(-0.03, 0.03, -w + 0.03, -w + 0.09, 0.44, 0.48, SWATCH.frame);
+  b.box(-0.06, 0.06, -0.01, 0.01, 0.44, 0.47, SWATCH.jug);
+  return b.mesh();
 }
 
 /** A street lamp's post (lamps.ts): a dark pole LAMP_HEIGHT m up to its lamp, a flat head over it, lit underneath. */

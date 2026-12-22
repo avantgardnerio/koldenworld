@@ -62,6 +62,22 @@ export function shopUnits(b: Buildings, d: Doors, level?: Float32Array): Units {
   };
 }
 
+/**
+ * `u` and one more: front door k's (a home's, not a business's), its whole building's ground floor (the outer ring, a
+ * floor tall), so it opens and there's an inside behind it.
+ */
+export function withHome(u: Units, b: Buildings, d: Doors, k: number): Units {
+  const i = d.building[k]!, r = b.ringStart[i]!, ring = b.points.subarray(2 * b.pointStart[r]!, 2 * b.pointStart[r + 1]!);
+  const points = new Float32Array(u.points.length + ring.length);
+  points.set(u.points);
+  points.set(ring, u.points.length);
+  return {
+    count: u.count + 1, door: Uint32Array.from([...u.door, k]), z: Float32Array.from([...u.z, d.z[k]!]),
+    height: Float32Array.from([...u.height, floorHeight(b, i)]),
+    pointStart: Uint32Array.from([...u.pointStart, points.length / 2]), points,
+  };
+}
+
 /** A ring's area (x y interleaved, counterclockwise positive). */
 /** The unit whose outline (x, y: m in the cell's frame) is in, or −1 (even–odd, each piece's ring). */
 export function unitAt(u: Units, x: number, y: number): number {

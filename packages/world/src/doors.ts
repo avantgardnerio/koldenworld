@@ -52,16 +52,17 @@ const along: number[] = [];
 
 /**
  * Building i's doors on the wall from (x0, y0), `len` m along (dx, dy): their openings as (from, to, door) triples,
- * m along it, in order, flat in an array reused by the next call. shut: front doors too (else only businesses').
+ * m along it, in order, flat in an array reused by the next call. shut: front doors too (else only businesses', and
+ * front door `open`).
  */
 export function doorsAlong(
-  d: Doors, index: DoorIndex, i: number, x0: number, y0: number, dx: number, dy: number, len: number, shut = true,
+  d: Doors, index: DoorIndex, i: number, x0: number, y0: number, dx: number, dy: number, len: number, shut = true, open = -1,
 ): number[] {
   along.length = 0;
   for (let n = index.start[i]!; n < index.start[i + 1]!; n++) {
     const k = index.order[n]!, [rx, ry] = [d.x[k]! - x0, d.y[k]! - y0];
     const s = rx * dx + ry * dy;
-    if (!shut && d.poi[k]! < 0) continue;
+    if (!shut && d.poi[k]! < 0 && k !== open) continue;  // a front door, shut (but `open`'s)
     if (Math.abs(rx * dy - ry * dx) > ON_WALL || s - DOOR.width / 2 < 0 || s + DOOR.width / 2 > len) continue;
     along.push(s - DOOR.width / 2, s + DOOR.width / 2, k);
   }

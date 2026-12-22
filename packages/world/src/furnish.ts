@@ -20,7 +20,8 @@ import { DOOR, type Doors } from "./doors.ts";
 import { PROP, PROP_SIZE, type Prop } from "./props.ts";
 import type { Units } from "./units.ts";
 
-export type Layout = "tables" | "counter" | "aisles" | "store";
+/** How a unit's furnished: a business's by its kind (layoutFor); a home's (the prepper's: nothing in it yet). */
+export type Layout = "tables" | "counter" | "aisles" | "store" | "home";
 
 const TABLES = new Set(["restaurant", "cafe", "fast_food", "bar", "pub", "ice_cream", "food_court", "biergarten", "bakery", "coffee", "deli", "tea", "pastry"]);
 const COUNTERS = new Set(["bank", "post_office", "pharmacy", "bureau_de_change", "money_transfer", "weapons", "jewelry", "pawnbroker", "mobile_phone", "travel_agency"]);
@@ -180,7 +181,9 @@ export function furnish(u: Units, k: number, d: Doors, layout: Layout, kind = ""
     }
   };
 
-  if (layout === "tables") {
+  if (layout === "home") {
+    // Its rooms and furniture: to come.
+  } else if (layout === "tables") {
     const tc = tBack - 1.3;
     counter(tc, false);
     for (let t = ENTRANCE.depth + 0.6; t <= tc - 1.6; t += 2.4) {

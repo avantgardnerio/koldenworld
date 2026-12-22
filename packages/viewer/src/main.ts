@@ -37,7 +37,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, LAMP_HEIGHT, CAR_PAINTS, pickupModel, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, withHome, type Prop, LAMP_HEIGHT, CAR_PAINTS, pickupModel, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -67,6 +67,7 @@ import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
 import { pickHome } from "./home.ts";
 import { indoors } from "./indoors.ts";
+import { AT, inArms, leftInHouse, stageSupplies, SUPPLIES, type Supplies } from "./supplies.ts";
 import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
 import { collapseFrom, dayOf, gridOn, OUTAGE_ALERT } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
@@ -166,6 +167,10 @@ const POST_DISTANCE = 400;
 const WAYPOINT_ABOVE = 2;
 /** Within this far of the spot in front of their door (m), on foot, they've found it. */
 const AT_DOOR = 2;
+/** A supply carried in their arms: its foot this high (m), held in front. */
+const CARRIED_UP = 0.6;
+/** What each supply's called, picking it up. */
+const SUPPLY_NAMES: Partial<Record<Prop, string>> = { bucket: "bucket of dry goods", radios: "radios", batteries: "batteries", jug: "water jug" };
 /** Soft armor (NIJ IIIA): the share of handgun hits it stops (those on the torso it covers; head and limbs it doesn't). */
 const ARMOR = { stops: 0.7 };
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
@@ -435,6 +440,7 @@ interface CellGpu {
   signs?: SignLayer;          // drawn: those not gone, and the business signs
   doors?: Doors;        // a fine cell's doors (businesses' and front doors), drawn as props in their doorways
   doorOpen?: Float32Array;  // per door: how far open, 0 (shut) .. 1 (slid aside into the wall)
+  homeDoor?: number;        // the prepper's front door (a row of doors), if it's here: it opens
   shopUnits?: Units;        // each door's share of its building, inside
   unitLayouts?: { layout: Layout; kind: string; name: string }[];  // per unit: how it's furnished (by its business's kind), its name
   interiors?: Map<number, Interior>;  // by unit: its shell, furniture and staff, built once the camera comes near its door
@@ -681,7 +687,10 @@ async function start(): Promise<void> {
   // On foot: the thing in reach (as of the last frame) and what a click does to it; a yanked sign in their arms, as a
   // mesh in their frame, and that frame → the view's.
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
-  let within: { g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean; cargo?: "open" | "crate" | "load" } | undefined;
+  let within: {
+    g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean;
+    cargo?: "open" | "crate" | "load"; supply?: number;
+  } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
   /** Puts down the sign they carry, at their feet, lying the way they face. */
@@ -738,7 +747,7 @@ async function start(): Promise<void> {
    */
   const prepper: {
     started: boolean; home?: { lat: number; lon: number }; door?: Vec3; next: number; routed?: boolean; atDoor?: boolean;
-    bag?: boolean;
+    bag?: boolean; supplies?: Supplies; homeCell?: CellGpu;
   } = { started: false, next: 0 };
   /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
   const flashlight = createFlashlight();
@@ -1431,8 +1440,9 @@ async function start(): Promise<void> {
   const vagrantInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // The player on foot.
   const playerRenderer = createPersonRenderer(gl, playerMesh(), peoplePalette());
-  /** …without a backpack (they've none: the prepper's, until he finds it in his truck). */
+  /** …without a backpack (they've none: the prepper's, until he finds it in his truck); with a helmet, night vision on. */
   const unpackedRenderer = createPersonRenderer(gl, playerMesh(false), peoplePalette());
+  const helmetRenderer = createPersonRenderer(gl, playerMesh(true, true), peoplePalette());
   const playerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE), count: 0 };
   // What's in their hand (drawn with them), and what shots leave behind.
   const pistolRenderer = createPersonRenderer(gl, pistolMesh(), peoplePalette());
@@ -1701,8 +1711,24 @@ async function start(): Promise<void> {
           const park = geo(vf, home.park), door = geo(vf, home.door);
           prepper.home = door;
           prepper.door = toEcef(vf, home.front);
+          // ?start=home (testing): straight to his front door, facing it.
+          if (params.get("start") === "home") {
+            const front = geo(vf, home.front);
+            foot = onFoot(new OnFoot(front.lat, front.lon, Math.atan2(home.door[1] - home.front[1], home.door[0] - home.front[0]), loaded));
+          }
           foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation });
           playerModel = pickupModel(Math.floor(Math.random() * CAR_PAINTS.length));
+          // His front door opens onto the house's ground floor: a unit of its own, its walls cut for the doorway.
+          const g = home.cell;
+          if (g.shopUnits && g.footprints && g.doors && g.unitLayouts) {
+            g.shopUnits = withHome(g.shopUnits, g.footprints, g.doors, home.doorRow);
+            g.walls = wallGrid(g.footprints, g.doors, g.shopUnits, home.doorRow);
+            g.unitLayouts.push({ layout: "home", kind: "home", name: "home" });
+            g.homeDoor = home.doorRow;
+            // His supplies for the rally point, staged inside the door (supplies.ts).
+            prepper.supplies = stageSupplies(g.doors, home.doorRow);
+            prepper.homeCell = g;
+          }
         }
       }
       // Once the power's out, the way home (before, he's just where he is).
@@ -1819,6 +1845,19 @@ async function start(): Promise<void> {
       }
     }
     if (crateInArms && foot?.car && foot.nearCar && !within) within = { sign: -1, action: ACTIONS.load[0], cargo: "load" };
+    // The prepper's supplies: one staged in the house picked up (empty-handed); the one in their arms loaded, at the truck.
+    const sup = prepper.supplies, hc = prepper.homeCell;
+    if (sup && hc && walker && foot && !foot.aiming && !within) {
+      const held = inArms(sup);
+      if (held < 0 && foot.holding === "hands" && !foot.carrying && !crateInArms) {
+        let near: number = JOB.reach;
+        for (let i = 0; i < SUPPLIES.length; i++) {
+          if (sup.at[i] !== AT.house) continue;
+          const p = toView(hc.model, sup.x[i]!, sup.y[i]!, sup.z[i]!), d = Math.hypot(p[0] - walker[0], p[1] - walker[1]);
+          if (d < near) [near, within] = [d, { sign: -1, action: `pick up the ${SUPPLY_NAMES[SUPPLIES[i]!]}`, supply: i }];
+        }
+      } else if (held >= 0 && foot.car && foot.nearCar) within = { sign: -1, action: "load it in the truck", supply: held };
+    }
     // The pilot, at a pickup.
     const scene = walker && foot && !foot.aiming && !within ? pickupScene(vf) : undefined;
     if (scene && Math.hypot(scene.pilot[0] - walker![0], scene.pilot[1] - walker![1], scene.pilot[2] - walker![2]) < JOB.reach) {
@@ -1847,7 +1886,7 @@ async function start(): Promise<void> {
     }
     for (const g of dev.on("shops") ? visible : []) {
       if (!g.doors || !g.doorOpen || !g.shopUnits || !g.interiors) continue;
-      openDoors(g.doors, g.doorOpen, g.model, walker, dt);
+      openDoors(g.doors, g.doorOpen, g.model, walker, dt, g.homeDoor);
       addDoors(propInstances, g.doors, g.doorOpen, g.model);
       const u = g.shopUnits;
       for (let k = 0; k < u.count; k++) {
@@ -1865,6 +1904,25 @@ async function start(): Promise<void> {
     }
     // Street lamps' posts, near enough to see.
     for (const g of visible) if (g.lamps) addPosts(propInstances, g.lamps, g.model, f.eye);
+    // The prepper's supplies: in the house where they're staged, in his arms, in his truck's bed (in the order loaded).
+    if (prepper.supplies && prepper.homeCell) {
+      const s = prepper.supplies, m = prepper.homeCell.model, truck = drive?.pose(vf) ?? foot?.carPose(vf);
+      const fwd: Vec3 = [m[0]! * s.fx + m[4]! * s.fy, m[1]! * s.fx + m[5]! * s.fy, m[2]! * s.fx + m[6]! * s.fy];
+      const pose = (p: { pos: ArrayLike<number>; fwd: ArrayLike<number> }, x: number, ahead: number, up: number) => {
+        const fl = Math.hypot(p.fwd[0]!, p.fwd[1]!) || 1, [fx, fy] = [p.fwd[0]! / fl, p.fwd[1]! / fl], [rx, ry] = [fy, -fx];
+        return { pos: [p.pos[0]! + rx * x + fx * ahead, p.pos[1]! + ry * x + fy * ahead, p.pos[2]! + up] as Vec3, fwd: [fx, fy, 0] as Vec3 };
+      };
+      let bed = 0;
+      for (let i = 0; i < SUPPLIES.length; i++) {
+        const prop = PROPS.indexOf(SUPPLIES[i]!);
+        if (s.at[i] === AT.house) addCar(propInstances, prop, { pos: toView(m, s.x[i]!, s.y[i]!, s.z[i]!), fwd });
+        else if (s.at[i] === AT.arms && foot) addCar(propInstances, prop, pose(foot.pose(vf), 0, 0.42, CARRIED_UP));
+        else if (s.at[i] === AT.truck && truck) {
+          const B = UNLOAD_AT.bed, k = bed++;
+          addCar(propInstances, prop, pose(truck, (k % 2 ? 1 : -1) * 0.4, B.rows[Math.floor(k / 2) % B.rows.length]!, B.floor));
+        }
+      }
+    }
     propRenderer.draw(f, sun, 0, propInstances);
     dev.mark("shops");
     let carTriangles = 0;
@@ -1944,7 +2002,9 @@ async function start(): Promise<void> {
     if (foot) {
       foot.instance(vf, playerInstances);
       // Their figure, unless the camera's at their eyes (indoors).
-      if (!foot.firstPerson) (inventory.pack ? playerRenderer : unpackedRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
+      // (Night vision comes out of the backpack: on, they've one.)
+      const figure = nods.on && inventory.pack ? helmetRenderer : inventory.pack ? playerRenderer : unpackedRenderer;
+      if (!foot.firstPerson) figure.draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.carrying) {
         // The sign in their arms: its boxes are in their frame (x right, y ahead, z up), so that frame → the view's.
         if (!carriedSign) carriedSign = createSignLayer(gl, carriedSignBoxes(foot.carrying));
@@ -2279,6 +2339,18 @@ async function start(): Promise<void> {
         within = undefined;
         input.fire = 0;
       }
+      // A supply picked up, or the one in their arms loaded into the truck (the phone counting what's left).
+      if (input.fire && within?.supply !== undefined && prepper.supplies) {
+        const s = prepper.supplies, i = within.supply;
+        if (s.at[i] === AT.house) s.at[i] = AT.arms;
+        else {
+          s.at[i] = AT.truck;
+          const left = leftInHouse(s);
+          phone.notify("supplies", left > 0 ? `${left} more to load` : "all loaded: text the parish, then the rally point");
+        }
+        within = undefined;
+        input.fire = 0;
+      }
       if (input.fire && within?.pilot) {
         takePackage();
         within = undefined;
@@ -2405,6 +2477,10 @@ async function start(): Promise<void> {
     if (e.code !== "KeyF" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || jail) return;
     if (crateInArms) {
       phone.notify("job", "load the crate first (click by your vehicle)");
+      return;
+    }
+    if (prepper.supplies && inArms(prepper.supplies) >= 0) {
+      phone.notify("supplies", "load it first (click by your truck)");
       return;
     }
     wheel = pedal = 0;
@@ -2746,9 +2822,9 @@ function toView(m: Float32Array, x: number, y: number, z: number): Vec3 {
  * Each business's door eases toward open while someone on foot (at `walker`, in the view frame) is within DOOR_OPENS
  * of it, else shut; front doors stay shut.
  */
-function openDoors(d: Doors, open: Float32Array, model: Float32Array, walker: Vec3 | undefined, dt: number): void {
+function openDoors(d: Doors, open: Float32Array, model: Float32Array, walker: Vec3 | undefined, dt: number, home?: number): void {
   for (let k = 0; k < d.count; k++) {
-    if (d.poi[k]! < 0) continue;
+    if (d.poi[k]! < 0 && k !== home) continue;  // front doors shut, but their own
     const at = walker && toView(model, d.x[k]!, d.y[k]!, d.z[k]!);
     const near = at !== undefined && Math.hypot(at[0] - walker![0], at[1] - walker![1], at[2] - walker![2]) < DOOR_OPENS;
     open[k] = Math.min(1, Math.max(0, open[k]! + (near ? 1 : -1) * dt / DOOR_SECONDS));

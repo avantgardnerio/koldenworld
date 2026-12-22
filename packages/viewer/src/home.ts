@@ -26,7 +26,9 @@ export interface HomeCell {
  * A home, in the view frame at the time: its front door, a point just out in front of it (OUT_FRONT m), where the
  * truck's parked and which way it faces (radians).
  */
-export interface Home {
+export interface Home<C extends HomeCell = HomeCell> {
+  cell: C;      // the cell it's in
+  doorRow: number;  // its front door: a row of the cell's doors
   door: [number, number, number];
   front: [number, number, number];
   park: [number, number];
@@ -34,8 +36,8 @@ export interface Home {
 }
 
 /** A home near `me` (view frame) among `cells`, at random (`random`: 0..1); undefined if none's loaded near. */
-export function pickHome(cells: readonly HomeCell[], me: ArrayLike<number>, random: () => number): Home | undefined {
-  const found: { cell: HomeCell; door: number }[] = [];
+export function pickHome<C extends HomeCell>(cells: readonly C[], me: ArrayLike<number>, random: () => number): Home<C> | undefined {
+  const found: { cell: C; door: number }[] = [];
   for (const cell of cells) {
     const { footprints: b, doors: d, model: m } = cell;
     if (!b || !d || !cell.roads) continue;
@@ -57,7 +59,7 @@ export function pickHome(cells: readonly HomeCell[], me: ArrayLike<number>, rand
   const [px, py] = view(spot.x, spot.y, 0), [ax, ay] = view(spot.x + spot.ux, spot.y + spot.uy, 0);
   // Out of the wall: right of its run (doors.ts).
   const front = view(dx + d.uy[k]! * OUT_FRONT, dy - d.ux[k]! * OUT_FRONT, dz);
-  return { door: view(dx, dy, dz), front, park: [px, py], heading: Math.atan2(ay - py, ax - px) };
+  return { cell, doorRow: k, door: view(dx, dy, dz), front, park: [px, py], heading: Math.atan2(ay - py, ax - px) };
 }
 
 /** Whether building i is a home: tagged as one, or untagged and a house's size. */

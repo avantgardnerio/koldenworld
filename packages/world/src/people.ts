@@ -52,7 +52,10 @@ const PALETTE_SIZE = 16;
  * What a figure wears: swatches for its top, legs and head, whether it carries a bundle or a backpack on its back,
  * whether it's a uniform (an officer's: cap, duty belt, badge), and whether it's a woman's (a skirt over bare legs, long hair, a bust, a narrower waist and shoulders).
  */
-interface Outfit { top: number; legs: number; head: number; bundle: boolean; woman?: boolean; backpack?: boolean; uniform?: boolean }
+interface Outfit {
+  top: number; legs: number; head: number; bundle: boolean; woman?: boolean; backpack?: boolean; uniform?: boolean;
+  helmet?: boolean;  // a bump helmet, night vision on its mount flipped down over the eyes
+}
 const PEDESTRIAN: Outfit = { top: SWATCH.shirt, legs: SWATCH.pants, head: SWATCH.hair, bundle: false };
 const WOMAN: Outfit = { top: SWATCH.blouse, legs: SWATCH.skirt, head: SWATCH.hair, bundle: false, woman: true };
 const VAGRANT: Outfit = { top: SWATCH.coat, legs: SWATCH.worn, head: SWATCH.beanie, bundle: true };
@@ -165,8 +168,11 @@ export const vagrantMesh = (): PersonMesh => figure(VAGRANT);
 /** A police officer: a navy uniform, a peaked cap, a duty belt, a gold badge. */
 export const officerMesh = (): PersonMesh => figure(OFFICER);
 
-/** The player on foot: a pedestrian in a red jacket, to stand out; a backpack on, if they've one. */
-export const playerMesh = (backpack = true): PersonMesh => figure({ ...PLAYER, backpack });
+/**
+ * The player on foot: a pedestrian in a red jacket, to stand out; a backpack on, if they've one; a helmet, its night
+ * vision down, if they've that on.
+ */
+export const playerMesh = (backpack = true, helmet = false): PersonMesh => figure({ ...PLAYER, backpack, helmet });
 
 /**
  * Where a gun's muzzle is, below the right shoulder with the arm hanging (m), by gun: the arm raised, this far ahead
@@ -386,6 +392,13 @@ function figure(o: Outfit): PersonMesh {
   const cap = o.head === SWATCH.beanie;
   column(b, 0.12, 1.51, cap ? 1.71 : 1.75, SWATCH.skin);
   column(b, cap ? 0.13 : 0.125, cap ? 1.71 : 1.75, PERSON_HEIGHT, o.head);
+  if (o.helmet) {
+    // Its shell over the hair; the mount on its front, an arm down from it, the two tubes out in front of the eyes.
+    column(b, 0.145, 1.71, PERSON_HEIGHT + 0.05, SWATCH.pack);
+    b.box(-0.04, 0.04, 0.13, 0.17, 1.74, 1.81, SWATCH.shoes);
+    b.box(-0.025, 0.025, 0.15, 0.19, 1.66, 1.76, SWATCH.shoes);
+    for (const x of [-0.035, 0.035]) b.box(x - 0.024, x + 0.024, 0.13, 0.27, 1.6, 1.67, SWATCH.shoes);
+  }
   if (o.uniform) {
     // A peaked cap over the hair, its brim out front; a duty belt round the waist; a badge on the left breast.
     column(b, 0.135, PERSON_HEIGHT - 0.06, PERSON_HEIGHT + 0.03, SWATCH.navy);
