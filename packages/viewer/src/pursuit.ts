@@ -151,7 +151,7 @@ export class Pursuit {
         [c.ox[i], c.oy[i]] = r.point(c.ox[i]!, c.oy[i]!);
         [c.ovx[i], c.ovy[i]] = r.vector(c.ovx[i]!, c.ovy[i]!);
         c.oheading[i] = r.heading(c.oheading[i]!);
-        this.routes[i] = undefined;
+        this.routes[i] = this.goals[i] = undefined;
       }
       return this.step(dt, vf, me, goal, driving, speed, threat, cells, near, n);
     }
@@ -190,7 +190,8 @@ export class Pursuit {
       if (!straight) {
         c.replan[i]! -= dt;
         const last = this.goals[i];
-        if (!this.routes[i] || c.replan[i]! <= 0 || !last || Math.hypot(last[0] - gx, last[1] - gy) > MOVED) {
+        // (No way found is tried again only when it's time: finding one is a search of every cell's roads.)
+        if (c.replan[i]! <= 0 || !last || Math.hypot(last[0] - gx, last[1] - gy) > MOVED) {
           this.routes[i] = this.plan(v, [gx, gy], cells, toL, toV);
           [this.goals[i], c.replan[i]] = [[gx, gy], REPLAN];
         }
