@@ -1,4 +1,4 @@
-// Viewer entry: stream the S2 cells around the camera and fly over them.
+// The game (loaded by boot.ts once the player is let in): stream the S2 cells around the camera and fly over them.
 //
 // URL: /?[graph=1][&radius=<m>][&planes=0][&time=<ISO>][&timescale=<n>][&sun=fixed]#lat,lon,alt,yaw,pitch
 //   hash: the camera (without it, a default view of Denver); graph=1: the road
@@ -46,7 +46,6 @@ import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { Pursuit, SIGHT } from "./pursuit.ts";
 import { HEARTS, Phone } from "./phone.ts";
-import { tooWeak, tooWeakNote } from "./device-check.ts";
 import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
 import { engineSounds } from "./engines.ts";
@@ -90,7 +89,6 @@ import { createTreeLayer, LEAF_DISTANCE, type TreeLayer } from "./tree-layer.ts"
 import { frustumPlanes, sphereVisible } from "./frustum.ts";
 import { CellStreamer } from "./streaming.ts";
 import { CAR_HALF, emptyInstances, NEAR_STRIDE, TrafficView, type TrafficCell } from "./traffic-view.ts";
-import { signedIn } from "./sign-in.ts";
 import { createPaint } from "./paint.ts";
 import {
   BUILDING_COLORS_RGB, BUILDING_WINDOWS, GROUND, PAINTS, CLASS_COLORS_RGB, fogRange, INTERIOR_COLORS, MASSING, SUN, UNIT_COLOR,
@@ -2276,10 +2274,8 @@ function treeRoom(mesh: CellGround, drawn: Surface, buildings: Buildings): (x: n
 
 // Where to start: the URL's camera, else where they last were, else (a signed-in player new to this browser) wherever
 // they pick (place-picker.ts). ?pick=1 forgets where they were and asks, camera or not (then leaves the URL, so a
-// reload stays put). A promo scene has its own camera. First, a device that can't take it (a phone) gets a note.
-const weak = tooWeak();
-(weak ? tooWeakNote(weak) : Promise.resolve()).then(signedIn).then(async (who) => {
-  if (who === "out") return;
+// reload stays put). A promo scene has its own camera. Called by boot.ts once the player is let in.
+export async function begin(who: "in" | "open"): Promise<void> {
   if (params.has("pick")) {
     forgetPlace();
     await pickPlace();
@@ -2292,11 +2288,14 @@ const weak = tooWeak();
     else if (who === "in") await pickPlace();
   }
   await start();
-}).catch((err: unknown) => {
+}
+
+/** The game failing to start: says so (window.viewer, for the headless tests). */
+export function failed(err: unknown): void {
   status.state = "error";
   status.error = err instanceof Error ? err.message : String(err);
   console.error(err);
-});
+}
 
 /** What the instruments show of what's in hand, on foot. */
 function handData(foot: OnFoot): HandData {

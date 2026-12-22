@@ -6,8 +6,8 @@
 # With GoogleClientId and CloudFrontPublicKey (deploy.sh passes both once the client exists), sign-in with Google
 # (crates/cellgen/src/auth.rs): cells and air traffic need CloudFront signed cookies, checked at the edge against the
 # key group, and the players and sessions live in an Aurora DSQL cluster. Without them, everything is public and
-# concurrency stays low. The viewer's files are always public (its sign-in screen). The server is GET-only (OAC would
-# need signed bodies otherwise).
+# concurrency stays low. The viewer's entry is always public (its sign-in screen); the game's code under /game/ needs the
+# cookies too. The server is GET-only (OAC would need signed bodies otherwise).
 AWSTemplateFormatVersion: "2010-09-09"
 Description: koldenworld game server (Lambda behind CloudFront)
 
@@ -365,6 +365,16 @@ Resources:
             AllowedMethods: [GET, HEAD]
             Compress: true
             CachePolicyId: !Ref AircraftCache
+            TrustedKeyGroups: !If [HasAuth, [!Ref Players], !Ref AWS::NoValue]
+            OriginRequestPolicyId: acba4595-bd28-49b8-b9fe-13317c0390fa
+          # The game's code (the viewer's build puts it under game/; its entry, the sign-in screen, is public): as the
+          # viewer's files, but for players only.
+          - PathPattern: /game/*
+            TargetOriginId: lambda
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
             TrustedKeyGroups: !If [HasAuth, [!Ref Players], !Ref AWS::NoValue]
             OriginRequestPolicyId: acba4595-bd28-49b8-b9fe-13317c0390fa
           # Sign-in: never cached; the browser's cookies and query reach the server (managed CachingDisabled and
