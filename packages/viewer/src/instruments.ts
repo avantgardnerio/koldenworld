@@ -38,6 +38,7 @@ export interface HandData {
   selected: number;   // the one in hand
   rounds?: string;    // a gun in hand: what's in it ("18/18", "reloading")
   mags: Mag[];        // each gun they have, in inventory order
+  kit: string;        // what they carry not in hand (pockets, backpack), as a line; "" for none
   crosshair: boolean; // a gun in hand
   aiming: boolean;
   sway: [number, number];  // the crosshair off the middle, radians right and up
@@ -108,6 +109,7 @@ export class Instruments {
       this.box(x, y, bw, bh, on ? ACCENT : "rgb(255 255 255 / 0.35)");
       this.text(`${i + 1}  ${name}${on && d.rounds ? `  ${d.rounds}` : ""}`, x, y + 5, 13, "center", on ? INK : "rgb(244 251 255 / 0.6)");
     });
+    if (d.kit) this.text(d.kit, w / 2, y - 26, 12, "center", "rgb(244 251 255 / 0.75)");
     this.mags(w, h, d.mags);
     if (!d.crosshair) return;
     // Off the middle by its sway, as the view projects it.

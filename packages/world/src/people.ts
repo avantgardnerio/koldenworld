@@ -165,8 +165,8 @@ export const vagrantMesh = (): PersonMesh => figure(VAGRANT);
 /** A police officer: a navy uniform, a peaked cap, a duty belt, a gold badge. */
 export const officerMesh = (): PersonMesh => figure(OFFICER);
 
-/** The player on foot: a pedestrian in a red jacket, to stand out, a backpack on (what they carry is in it). */
-export const playerMesh = (): PersonMesh => figure(PLAYER);
+/** The player on foot: a pedestrian in a red jacket, to stand out; a backpack on, if they've one. */
+export const playerMesh = (backpack = true): PersonMesh => figure({ ...PLAYER, backpack });
 
 /**
  * Where a gun's muzzle is, below the right shoulder with the arm hanging (m), by gun: the arm raised, this far ahead

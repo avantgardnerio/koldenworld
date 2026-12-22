@@ -37,7 +37,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, LAMP_HEIGHT, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, LAMP_HEIGHT, CAR_PAINTS, pickupModel, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -65,6 +65,8 @@ import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
+import { pickHome } from "./home.ts";
+import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
 import { collapseFrom, dayOf, gridOn, OUTAGE_ALERT } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
@@ -72,7 +74,7 @@ import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
   BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
-  BODY_SPECS, heldGun, ITEMS, lootCar, meetLine, nextBig, offerJob, OWNER, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
+  BODY_SPECS, carry, has, heldGun, ITEMS, KIT, type KitKind, lootCar, meetLine, nextBig, offerJob, OWNER, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
   drawStation, RADIO_OFF,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
@@ -159,6 +161,8 @@ const GAME_HOUR_S = 60;
 const LOW_LIGHT = 0.02;
 /** Street lamps' posts are drawn this near (m); past it, their glowing heads alone. */
 const POST_DISTANCE = 400;
+/** Soft armor (NIJ IIIA): the share of handgun hits it stops (those on the torso it covers; head and limbs it doesn't). */
+const ARMOR = { stops: 0.7 };
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
  * horizon to MOON_RISE_DEG up. The moon's disc by day: this opaque. */
 const MOON_FALLOFF = 1.5, MOON_RISE_DEG = 8, MOON_DAY_ALPHA = 0.45;
@@ -688,7 +692,13 @@ async function start(): Promise<void> {
   // What they carry, in the car and out: empty hands, or (armed=1) a loaded pistol and rifle with two spare magazines'
   // worth each, till they find more.
   const inventory = createInventory();
-  if (armed) for (const k of ["pistol", "rifle"] as const) give(inventory, k, 3 * ITEMS[k].gun!.magazine);
+  // A backpack, as ever, in the world as it is; the prepper's is at home (day 0).
+  inventory.pack = !collapse;
+  if (armed) {
+    inventory.pack = true;
+    carry(inventory, "nods");
+    for (const k of ["pistol", "rifle"] as const) give(inventory, k, 3 * ITEMS[k].gun!.magazine);
+  }
   inventory.money = cash;
   // Jobs: the one offered or taken (where to meet, once they've talked), the last kind done, their rep; a cash job's
   // pay-back on its way (s till it comes). Whether the car they drive is a stolen one.
@@ -717,6 +727,16 @@ async function start(): Promise<void> {
   // them there.
   // `job`: a job's (kept till the job moves on, rather than done with on arrival).
   let destination: { name: string; lat: number; lon: number; job?: boolean } | undefined;
+  /**
+   * Day 0's prepper: whether they've been set going, their home (its front door) once found, when to look next (ms),
+   * whether the way home's been given (once the power's out), whether they've found their bag in the truck.
+   */
+  const prepper: { started: boolean; home?: { lat: number; lon: number }; next: number; routed?: boolean; bag?: boolean } =
+    { started: false, next: 0 };
+  /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
+  const flashlight = createFlashlight();
+  /** The last frame's time (performance.now() ms), for what runs down in real time. */
+  let lastReal: number | undefined;
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
   let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
   const dev = new DevPanel(gl);
@@ -805,7 +825,7 @@ async function start(): Promise<void> {
     const at = ecefToLocal(vf, geodeticToEcef({ lat: p.lat, lon: p.lon, h: 0 })), far = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
     return { far, km: far < 1000 ? `${Math.round(far / 10) * 10} m` : `${(far / 1000).toFixed(1)} km` };
   };
-  const have = (): Have => ({ money: inventory.money, pistol: inventory.items.includes("pistol"), stolenCar: !!drive && stolen, got: errand?.got, crates: drive ? cargo : 0 });
+  const have = (): Have => ({ money: inventory.money, pistol: inventory.items.some((k) => ITEMS[k].gun?.handgun), stolenCar: !!drive && stolen, got: errand?.got, crates: drive ? cargo : 0 });
   // The job card, top middle, while there's a job: what they said, and what's left to do.
   const jobCard = document.querySelector<HTMLElement>("#job")!, jobSaid = jobCard.querySelector<HTMLElement>(".said")!;
   const jobTodo = jobCard.querySelector<HTMLElement>(".todo")!;
@@ -1245,7 +1265,7 @@ async function start(): Promise<void> {
         const miss = () => (Math.random() - 0.5) * 3, to: Vec3 = hit ? [me[0], me[1], me[2] + 1.2] : [me[0] + miss(), me[1] + miss(), me[2] + 2 * Math.random()];
         effects.shot(toEcef(vf, from), toEcef(vf, to), hit, performance.now() / 1000);
         gunshot("pistol");
-        if (hit) hurt(vf, me, from);
+        if (hit) hurt(vf, me, from, true);
       });
     }
     return seen;
@@ -1276,7 +1296,7 @@ async function start(): Promise<void> {
       effects.shot(toEcef(vf, from), toEcef(vf, aim), hit, performance.now() / 1000);
       gunshot("pistol");
       peopleView.scare(at, SCARED.shot, SCARED.seconds);
-      if (hit) hurt(vf, me, from);
+      if (hit) hurt(vf, me, from, true);
     });
   };
   const fightFrame = new Float64Array(16);
@@ -1290,7 +1310,14 @@ async function start(): Promise<void> {
   // Their health, in hearts (the Flipbit's), healing a heart every HEAL s while no one's after them.
   let hearts = HEARTS, healIn = HEAL, lastShot = -Infinity;  // performance.now() ms of their last shot
   /** Hit by a shot from `from` (view frame): a heart gone (the screen flashes red); none left, they fall. */
-  const hurt = (vf: CellFrame, me: Vec3, from: Vec3) => {
+  const hurt = (vf: CellFrame, me: Vec3, from: Vec3, handgun = false) => {
+    // Soft armor (IIIA) stops a handgun round where it covers them (ARMOR: the torso's share of hits); it still hurts.
+    if (handgun && has(inventory, "armor") && Math.random() < ARMOR.stops) {
+      hurtFlash.classList.add("hit");
+      requestAnimationFrame(() => requestAnimationFrame(() => hurtFlash.classList.remove("hit")));
+      phone.notify("flipbit", "hit in the vest: it held");
+      return;
+    }
     hearts--;
     healIn = HEAL;
     hurtFlash.classList.add("hit");
@@ -1397,6 +1424,8 @@ async function start(): Promise<void> {
   const vagrantInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE * 64), count: 0 };
   // The player on foot.
   const playerRenderer = createPersonRenderer(gl, playerMesh(), peoplePalette());
+  /** …without a backpack (they've none: the prepper's, until he finds it in his truck). */
+  const unpackedRenderer = createPersonRenderer(gl, playerMesh(false), peoplePalette());
   const playerInstances: PersonInstances = { data: new Float32Array(PERSON_STRIDE), count: 0 };
   // What's in their hand (drawn with them), and what shots leave behind.
   const pistolRenderer = createPersonRenderer(gl, pistolMesh(), peoplePalette());
@@ -1512,6 +1541,11 @@ async function start(): Promise<void> {
   const render = (dt = 0) => {
     const t0 = performance.now();
     dev.mark("player");
+    // Real hours since the last frame (they play in real time): what the flashlight's batteries run down by (flat: out,
+    // and the phone says).
+    const realNow = performance.now(), realHours = Math.max(0, realNow - (lastReal ?? realNow)) / 3_600_000;
+    lastReal = realNow;
+    if (drain(flashlight, realHours)) phone.notify("flashlight", "batteries dead");
     // Toward the light (shaders take n · sun) and its colours by the sun's height (light.ts): the sun by day, as long as
     // its direct light is strong, golden low down; through twilight still the sun's way, just under the horizon (no direct
     // light then: the sky glows where it went); at night the moon's, as strong as its phase, none with it down. The
@@ -1624,16 +1658,52 @@ async function start(): Promise<void> {
         if (n > 0 && sum > 0) lamplight.addSky(g.model, sum / n);
       }
       // Headlights: the traffic's, the police's, theirs.
-      const beam = ({ pos, fwd }: { pos: ArrayLike<number>; fwd: ArrayLike<number> }) => {
+      const beam = ({ pos, fwd }: { pos: ArrayLike<number>; fwd: ArrayLike<number> }, kind?: "flashlight") => {
         const l = Math.hypot(fwd[0]!, fwd[1]!) || 1;
-        lamplight.addBeam(pos[0]!, pos[1]!, pos[2]!, fwd[0]! / l, fwd[1]! / l);
+        lamplight.addBeam(pos[0]!, pos[1]!, pos[2]!, fwd[0]! / l, fwd[1]! / l, kind);
       };
       if (showCars) traffic.headlights((x, y, z, fx, fy) => lamplight.addBeam(x, y, z, fx, fy));
       pursuit?.instances(vf, LIGHTS.red, (_, pose) => beam(pose));
       if (drive) beam(drive.pose(vf));
+      // Their flashlight, on (L), where they look.
+      if (foot && beamOf(flashlight) > 0) {
+        const { pos, fwd } = foot.lookPose(vf), l = Math.hypot(fwd[0], fwd[1]) || 1;
+        lamplight.addBeam(pos[0], pos[1], pos[2], fwd[0] / l, fwd[1] / l, "flashlight", beamOf(flashlight));
+      }
     }
     lamplight.end(dev.on("lamps") ? light.dusk : 0, ground);
     dev.mark("lamps");
+    // Day 0 (a collapse: the prepper, memory day0-prepper-slice): on foot where they are, their concealed pistol on
+    // them; then, once the cells near have loaded, their home near (home.ts), the pickup out front, the way there on
+    // the phone.
+    if (collapse && !dead && !jail) {
+      if (!prepper.started) {
+        prepper.started = true;
+        // Pockets only (his backpack's at home): keys, wallet, phone, light, knife, a tourniquet and hemostatic gauze,
+        // lock picks; the P365 XL carried concealed, 12 + 1, and a spare magazine.
+        for (const k of ["keys", "wallet", "phone", "flashlight", "knife", "tourniquet", "gauze", "lockpicks"] as const) carry(inventory, k);
+        give(inventory, "p365xl", 2 * ITEMS.p365xl.gun!.magazine + 1);
+        flashlight.has = true;
+        if (!foot && !drive) foot = onFoot(new OnFoot(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded));
+      }
+      const now = performance.now();
+      if (foot && !prepper.home && now >= prepper.next) {
+        prepper.next = now + 1000;
+        const home = pickHome(mapCells, foot.pose(vf).pos, Math.random);
+        if (home) {
+          const park = geo(vf, home.park), door = geo(vf, home.door);
+          prepper.home = door;
+          foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation });
+          playerModel = pickupModel(Math.floor(Math.random() * CAR_PAINTS.length));
+        }
+      }
+      // Once the power's out, the way home (before, he's just where he is).
+      if (prepper.home && !prepper.routed && light.mains === 0) {
+        prepper.routed = true;
+        destination = { name: "home", ...prepper.home };
+        phone.notify("flooble maps", "directions home");
+      }
+    }
     // The sun's shadows near the camera (shadow.ts): the fine cells' ground, buildings and trees in its map's reach,
     // seen from the sun, in camera view or not (what's behind the camera casts shadows in front of it).
     if (dev.on("shadows") && shadows.begin(sun, ground, local.pos[2], forward(local))) {
@@ -1860,7 +1930,7 @@ async function start(): Promise<void> {
     }
     if (foot) {
       foot.instance(vf, playerInstances);
-      playerRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
+      (inventory.pack ? playerRenderer : unpackedRenderer).draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.carrying) {
         // The sign in their arms: its boxes are in their frame (x right, y ahead, z up), so that frame → the view's.
         if (!carriedSign) carriedSign = createSignLayer(gl, carriedSignBoxes(foot.carrying));
@@ -1914,7 +1984,7 @@ async function start(): Promise<void> {
       }
       // The gun in hand, its suppressor on if they've one for it.
       const can = suppressed(inventory) ? 1 : 0;
-      if (foot.holding === "pistol") pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
+      if (ITEMS[foot.holding].gun?.handgun) pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
       if (foot.holding === "rifle") {
         // Slung; shouldered aiming, patrol ready otherwise.
         slingRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
@@ -2049,7 +2119,7 @@ async function start(): Promise<void> {
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
       drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
       foot && (within ? `Click: ${within.action}` : traffic.gunpoint > 0 ? "Holding them…" : foot.nearCar || traffic.held(foot.pose(vf).pos, ENTER) ? "F: get in" : foot.car ? undefined : "V: fly"),
-      foot && handData(foot),
+      foot && handData(foot, flashlight),
     );
     dev.mark("instruments");
     // The phone, always: around them, or (flying) under the camera (the view frame's origin); full health, till there's harm.
@@ -2317,6 +2387,16 @@ async function start(): Promise<void> {
       dropSign(foot);
       drive = Drive.from(foot.car, loaded);
       foot = undefined;
+      // The prepper's own truck, the first time: his get-home bag behind the seat (a backpack, night vision, the 300blk
+      // folder and three magazines).
+      if (collapse && prepper.home && !stolen && !prepper.bag) {
+        prepper.bag = true;
+        inventory.pack = true;
+        carry(inventory, "nods");
+        carry(inventory, "armor");
+        give(inventory, "rifle", 3 * ITEMS.rifle.gun!.magazine);
+        phone.notify("truck", "your bag: soft armor (on), night vision, the 300blk folder, 3 mags");
+      }
     } else if (foot && traffic.take(foot.pose(viewFrame(camera)).pos, ENTER, smashed)) {
       // A carjacked car: out of the traffic, theirs to drive, as it is (its broken window too).
       dropSign(foot);
@@ -2399,9 +2479,22 @@ async function start(): Promise<void> {
     history.replaceState(null, "", url);
     render();
   });
+  // L: their flashlight, if they carry one, on or off.
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyL" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    if (!flashlight.has) return;
+    click(flashlight);
+    phone.notify("flashlight", flashlight.mode < 0 ? (flashlight.battery > 0 ? "off" : "batteries dead") : HL_X.modes[flashlight.mode]!.name);
+    render();
+  });
   // N: night vision (nods.ts).
   addEventListener("keydown", (e) => {
     if (e.code !== "KeyN" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    // In a collapse, only with the real thing (it's in a backpack); else free, to look at the night with.
+    if (collapse && !nods.on && !has(inventory, "nods")) {
+      phone.notify("night vision", inventory.pack ? "not in your pack" : "in your bag, in the truck");
+      return;
+    }
     nods.toggle();
     render();
   });
@@ -2498,14 +2591,21 @@ export function failed(err: unknown): void {
 }
 
 /** What the instruments show of what's in hand, on foot. */
-function handData(foot: OnFoot): HandData {
+function handData(foot: OnFoot, light: Flashlight): HandData {
   const inv = foot.inventory, gun = heldGun(inv);
+  // Their kit: in their pockets, and their backpack's, if they've one (its flashlight's mode and charge).
+  const name = (k: KitKind) => k !== "flashlight" ? KIT[k].name
+    : `${KIT[k].name} (${light.mode < 0 ? "off" : HL_X.modes[light.mode]!.name} · ${Math.round(100 * light.battery)}%)`;
+  const where = (pack: boolean, worn: boolean) => inv.kit.filter((k) => !!KIT[k].pack === pack && !!KIT[k].worn === worn).map(name);
+  const [pockets, packed, worn] = [where(false, false), where(true, false), where(false, true)];
+  const kit = inv.kit.length === 0 ? "" : (worn.length ? `wearing: ${worn.join(" · ")}   ` : "") + `pockets: ${pockets.join(" · ")}`
+    + (inv.pack ? `   pack: ${packed.join(" · ") || "—"}` : "");
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
   const mags = inv.items.flatMap((k, i) => {
     const g = ITEMS[k].gun;
     return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.ammo[g.caliber], rifle: k === "rifle", inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
   });
-  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, mags, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
+  return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, mags, kit, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
 }
 
 /** Adds one car (position and forward direction, in the view frame) to a model's instances. */

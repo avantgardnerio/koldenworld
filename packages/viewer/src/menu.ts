@@ -14,7 +14,7 @@ const CONTROLS: [mode: string, keys: [string, string][]][] = [
     ["Click by a street sign", "yank it out; click again to swing it"],
     ["Click by someone at a counter", "talk: see what they sell, and buy"], ["1 – 9", "take what you've found in hand (puts a sign down)"],
     ["Right button", "aim; hold it on a car to carjack it"], ["Left button, aiming", "fire"], ["R", "reload"],
-    ["F", "get in your car, or a carjacked one"], ["V", "fly"],
+    ["F", "get in your car, or a carjacked one"], ["L", "flashlight, if you carry one"], ["V", "fly"],
   ]],
   ["Driving", [
     ["Mouse", "steer (left–right) and pedal (forward: gas, back: brake, then reverse)"], ["W A S D", "gas, brake, steer"],

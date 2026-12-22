@@ -3,9 +3,9 @@ export {
   type People, type PersonStart, type SidewalkNet,
 } from "./people.ts";
 export {
-  buy, createInventory, drop, fire, give, GUN_GOODS, held, heldGun, ITEMS, LOOT, lootCar, owned, reload, select, stepInventory,
-  suppressed,
-  type Caliber, type Good, type Gun, type Inventory, type ItemKind,
+  buy, carry, createInventory, drop, fire, give, GUN_GOODS, has, held, heldGun, ITEMS, KIT, LOOT, lootCar, owned, reload, select,
+  stepInventory, suppressed,
+  type Caliber, type Good, type Gun, type Inventory, type ItemKind, type KitKind,
 } from "./inventory.ts";
 export {
   BAD, BARKS, BIG, canDeliver, expand, GRAMMAR, HEIST, heistCut, heistJob, HEISTS, heistTake, JOB_KINDS, meetLine, MEETS, NEXT, nextBig, offerJob, PAY, payout, PICKUP, pickupJob, PICKUPS, RANK, UNLOAD, unloadJob, UNLOADS,

@@ -30,7 +30,7 @@ import {
   createInventory, fire, held, heldGun, placeWalker, reload, select, stepInventory, stepWalker, WALKER, walkerGait,
   type Inventory, type ItemKind, type Walker,
 } from "@game/sim";
-import { geodeticToEcef, MUZZLE, SHOULDER, type Frame, type Vec3 } from "@game/world";
+import { enuProjection, geodeticToEcef, MUZZLE, SHOULDER, type Frame, type Vec3 } from "@game/world";
 import { fromYawPitch, LOOK_RADIANS_PER_PX, type CameraInput } from "./camera.ts";
 import type { Parked } from "./drive.ts";
 import type { GlobeCamera } from "./globe-camera.ts";
@@ -61,8 +61,9 @@ const SWING = { out: 0.3, back: 0.4 };
 export class OnFoot {
   readonly walker: Walker;
   readonly local: LocalWorld;
-  /** The car they got out of, parked: where (to drive it again), and in this frame (to draw it, and bump into it). */
-  readonly car?: Parked;
+  /** The car they got out of (or theirs, parked somewhere: park): where (to drive it again), and in this frame (to
+   * draw it, and bump into it). */
+  car?: Parked;
   private carAt?: { x: number; y: number; heading: number };
   private half: readonly [number, number];
   private yaw: number;    // the camera's heading, radians counterclockwise from east
@@ -279,6 +280,19 @@ export class OnFoot {
   pose(view: Frame): { pos: Vec3; fwd: Vec3 } {
     const w = this.walker;
     return this.local.pose(view, w.x, w.y, w.z, w.heading);
+  }
+
+  /** Where they stand, facing where they look (the camera's heading, not their body's), in a view frame. */
+  lookPose(view: Frame): { pos: Vec3; fwd: Vec3 } {
+    const w = this.walker;
+    return this.local.pose(view, w.x, w.y, w.z, this.yaw);
+  }
+
+  /** Their car, parked away from them (`car`: where and facing which way), to walk to and drive. */
+  park(car: Parked): void {
+    const [x, y] = enuProjection(this.local.anchorFrame)(car.lon, car.lat);
+    this.car = car;
+    this.carAt = { x, y, heading: car.heading };
   }
 
   /** The parked car's position and forward direction in a view frame, if there is one. */

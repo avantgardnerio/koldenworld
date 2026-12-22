@@ -26,27 +26,31 @@ export const SKYGLOW = [0.12, 0.1, 0.085];
  * The kinds of light, each how far (m) its light reaches past its shape (a point's: its pool's radius) and its colour
  * at full strength: a street lamp's (warm-white LED, ~3000 K; its head glows: drawHeads), a shop's window spilling
  * across the sidewalk, a porch light (an incandescent's amber), a building's lit windows all round it, a car's
- * headlights (cool white) down the road ahead.
+ * headlights (cool white) down the road ahead, a flashlight's beam (an LED's, tighter). A beam's radius is how wide
+ * it starts (m to either side, at its lamps: BEAMS for the rest).
  */
-export const LIGHT = { street: 0, shop: 1, porch: 2, building: 3, headlight: 4, sky: 5 } as const;
+export const LIGHT = { street: 0, shop: 1, porch: 2, building: 3, headlight: 4, sky: 5, flashlight: 6 } as const;
 const KINDS = [
   { radius: 15, color: [1.0, 0.8, 0.55] },
   { radius: 9, color: [0.95, 0.82, 0.6] },
   { radius: 5, color: [0.75, 0.52, 0.3] },
   { radius: 7, color: [0.34, 0.26, 0.17] },
-  { radius: 4, color: [2.4, 2.3, 2.0] },
+  { radius: 0.9, color: [2.4, 2.3, 2.0] },
   // A city's skyglow (its lights off the sky, back down on everything): over a cell, by how built up it is; its
   // radius here how far it blends into the next cell's.
   { radius: 150, color: SKYGLOW },
+  { radius: 0.2, color: [2.2, 2.25, 2.3] },
 ];
 /** Skyglow: a fine cell's half-width (m: an S2 level-13 cell, ~1.27 km²), and the share built over at full glow. */
 const CELL_HALF = 563, BUILT_FULL = 0.35;
 /**
- * A car's headlights' beam on the road: a cone from this far ahead of its middle (m, about its nose), this long, this
- * wide at its far end, and BEAM_NOSE m to either side at the nose (the lamps).
+ * Beams on the ground, cones: from this far ahead of where they're from (m: a car's middle to its nose; someone's
+ * middle to their hand), this long, this wide at the far end. A car's headlights, a flashlight's.
  */
-const BEAM = { from: 2.2, length: 24, width: 11 };
-const BEAM_NOSE = 0.9;
+export const BEAMS = {
+  headlight: { from: 2.2, length: 24, width: 11 },
+  flashlight: { from: 0.4, length: 35, width: 7 },
+};
 const POOL = Math.max(...KINDS.map((k) => k.radius));
 const STREET_COLOR = KINDS[LIGHT.street]!.color;
 /** How high above the ground (m) their light is gone (a pool lights the street, and walls up to about the lamps). */
@@ -99,7 +103,7 @@ flat out float v_mode;    // 1: a headlight's beam (a cone down the box); 2: sky
 out vec3 v_color;
 void main() {
   vec4 k = u_kinds[int(i_lamp.w)];
-  v_mode = i_lamp.w == ${LIGHT.headlight}.0 ? 1.0 : i_lamp.w == ${LIGHT.sky}.0 ? 2.0 : 0.0;
+  v_mode = i_lamp.w == ${LIGHT.headlight}.0 || i_lamp.w == ${LIGHT.flashlight}.0 ? 1.0 : i_lamp.w == ${LIGHT.sky}.0 ? 2.0 : 0.0;
   // The coarse map has only street lamps and skyglow: the rest are details, near only.
   if (u_coarse && i_lamp.w != ${LIGHT.street}.0 && i_lamp.w != ${LIGHT.sky}.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -133,7 +137,7 @@ void main() {
     // fading with distance.
     float u = (v_at.x + v_box.x) / (2.0 * v_box.x);
     if (u <= 0.0 || u >= 1.0) discard;
-    float t = abs(v_at.y) / mix(${BEAM_NOSE.toFixed(2)}, v_box.y, u);
+    float t = abs(v_at.y) / mix(v_box.z, v_box.y, u);  // a beam's reach: how wide it starts
     if (t >= 1.0) discard;
     color = vec4(v_color * (1.0 - smoothstep(0.45, 1.0, t)) * pow(1.0 - u, 1.4) * smoothstep(0.0, 0.06, u), 1.0);
     return;
@@ -188,7 +192,8 @@ export interface Lamplight {
   /** Adds a cell's buildings' glows (world buildingGlows: GLOW_STRIDE floats each), placed by `model`. */
   addGlows(glows: Float32Array, model: Float32Array): void;
   /** Adds a car's headlights' beam: the car's middle (x, y, z) and level forward (unit x, y), in the view frame. */
-  addBeam(x: number, y: number, z: number, fx: number, fy: number): void;
+  /** …a flashlight's, `scale` of its length and brightness (a lower mode). */
+  addBeam(x: number, y: number, z: number, fx: number, fy: number, kind?: "headlight" | "flashlight", scale?: number): void;
   /** Adds a fine cell's skyglow, placed by its cell → view `model`: `built`, the ground its buildings cover (m²). */
   addSky(model: Float32Array, built: number): void;
   /** Draws the map from the lamps gathered; on: how far lamps are on (0..1), ground: the ground's height under the camera. */
@@ -290,11 +295,11 @@ export function createLamplight(gl: WebGL2RenderingContext): Lamplight {
         data.set([x, y, m[2]! * a + m[6]! * b + m[10]! * c + m[14]!, kind, 0, 0, 0, 1], STRIDE * count++);
       }
     },
-    addBeam(x, y, z, fx, fy) {
+    addBeam(x, y, z, fx, fy, kind = "headlight", scale = 1) {
       if (Math.abs(x - cx) > reach || Math.abs(y - cy) > reach) return;
       room();
-      const ahead = BEAM.from + BEAM.length / 2, half = BEAM.length / 2;
-      data.set([x + fx * ahead, y + fy * ahead, z, LIGHT.headlight, fx * half, fy * half, BEAM.width / 2, 1], STRIDE * count++);
+      const b = BEAMS[kind], half = (b.length * scale) / 2, ahead = b.from + half;
+      data.set([x + fx * ahead, y + fy * ahead, z, LIGHT[kind], fx * half, fy * half, (b.width * scale) / 2, scale], STRIDE * count++);
     },
     addSky(m, built) {
       const glow = Math.min(1, built / (4 * CELL_HALF * CELL_HALF) / BUILT_FULL);

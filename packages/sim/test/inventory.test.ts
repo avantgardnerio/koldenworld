@@ -1,17 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { buy, createInventory, drop, fire, give, GUN_GOODS, held, ITEMS, LOOT, lootCar, owned, reload, select, stepInventory, suppressed } from "../src/index.ts";
+import { buy, carry, createInventory, drop, fire, give, GUN_GOODS, has, held, ITEMS, LOOT, lootCar, owned, reload, select, stepInventory, suppressed } from "../src/index.ts";
 
 const pistol = ITEMS.pistol.gun!, rifle = ITEMS.rifle.gun!;
 
-/** Empty hands, then a loaded pistol and a loaded rifle, each with a spare magazine's worth. */
+/** Empty hands, then a loaded pistol and a loaded rifle (in their backpack), each with a spare magazine's worth. */
 function armed() {
-  const inv = createInventory();
+  const inv = { ...createInventory(), pack: true };
   give(inv, "pistol", 2 * pistol.magazine);
   give(inv, "rifle", 2 * rifle.magazine);
   return inv;
 }
 
 describe("inventory", () => {
+  it("a carry pistol holds a round in the chamber: 12 + 1, a fresh magazine on a chambered round 13, from empty 12", () => {
+    const inv = createInventory(), i = give(inv, "p365xl", 13 + 12 + 12);
+    expect(inv.rounds[i]).toBe(13);
+    expect(inv.ammo["9mm"]).toBe(24);
+    select(inv, i);
+    for (let k = 0; k < 5; k++) {
+      fire(inv);
+      stepInventory(inv, 1);
+    }
+    reload(inv);
+    stepInventory(inv, 2);
+    expect(inv.rounds[i]).toBe(13);  // a round still chambered
+    for (let k = 0; k < 13; k++) {
+      fire(inv);
+      stepInventory(inv, 1);
+    }
+    expect(inv.rounds[i]).toBe(0);
+    reload(inv);
+    stepInventory(inv, 2);
+    expect(inv.rounds[i]).toBe(12);  // slide locked back: a magazine's worth
+  });
+
   it("starts with nothing but empty hands, and no money", () => {
     const inv = createInventory();
     expect(inv.items).toEqual(["hands"]);
@@ -20,8 +42,20 @@ describe("inventory", () => {
     expect(fire(inv)).toBe(false);
   });
 
-  it("takes what it's given into new slots, a gun it has already into that one's rounds: the magazine, then spares", () => {
+  it("carries kit in pockets, and what needs a backpack only with one: a folding rifle too", () => {
     const inv = createInventory();
+    expect(carry(inv, "flashlight")).toBe(true);
+    expect(carry(inv, "nods")).toBe(false);
+    expect(give(inv, "rifle", 30)).toBe(-1);
+    expect(inv.items).toEqual(["hands"]);
+    inv.pack = true;
+    expect(carry(inv, "nods")).toBe(true);
+    expect(give(inv, "rifle", 30)).toBe(1);
+    expect(has(inv, "nods") && has(inv, "flashlight")).toBe(true);
+  });
+
+  it("takes what it's given into new slots, a gun it has already into that one's rounds: the magazine, then spares", () => {
+    const inv = { ...createInventory(), pack: true };
     expect(give(inv, "pistol", 5)).toBe(1);
     expect(give(inv, "rifle", 99)).toBe(2);
     expect(inv.rounds).toEqual([0, 5, rifle.magazine]);
