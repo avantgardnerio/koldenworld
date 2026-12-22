@@ -512,6 +512,14 @@ export class TrafficView implements RoadNet {
     return [mid[0]!, mid[1]!, mid[2]!, fx / fl, fy / fl];
   }
 
+  /** Each car's middle (x, y, z) and level forward (x, y), in the view frame, for its headlights (any placed cell's). */
+  headlights(visit: (x: number, y: number, z: number, fx: number, fy: number) => void): void {
+    for (let i = 0; i < this.cars.count; i++) {
+      const p = this.pose(i);
+      if (p) visit(p[0], p[1], p[2], p[3], p[4]);
+    }
+  }
+
   /** Writes the poses of cars in visible cells into per-model instance arrays, in the view frame. */
   instances(out: CarInstances): void {
     out.count.fill(0);

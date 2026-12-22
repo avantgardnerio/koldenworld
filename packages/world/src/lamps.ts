@@ -2,8 +2,11 @@
 // towns light their streets: along the streets people live and drive on, every SPACING m by the road's class, at the
 // kerb on the right (looking from → to), staggered to both kerbs on wide roads; none where the block group's rural
 // (its people's mix says), on service roads and tracks, nor in tunnels (lit their own way). The lamp's head is HEIGHT m
-// over the ground.
+// over the ground. And the light buildings give the street: their lit windows' glow all round them, brighter at
+// shops' windows, and front doors' porch lights.
 
+import type { Buildings } from "./buildings.ts";
+import type { Doors } from "./doors.ts";
 import { edgeHalfWidth } from "./road-surface.ts";
 import { NO_MIX, ROAD_CLASSES, ROAD_STRUCTURES, type RoadClass, type RoadGraph } from "./road-graph.ts";
 
@@ -47,6 +50,60 @@ export function streetLamps(g: RoadGraph, owns: (x: number, y: number) => boolea
     }
   }
   return new Float32Array(out);
+}
+
+/** How far out from its wall a door's light falls (m): a shop's window spills across the sidewalk, a porch light's is
+ * at the step; the share of front doors with their porch light on (by door, stable). */
+const SHOP_OUT = 2.5, PORCH_OUT = 1.2, PORCH_ON = 0.65;
+
+/** Where doors light the ground outside: x, y, z (cell frame) interleaved, shops' (always lit) and front doors' lit. */
+export function doorLights(d: Doors): { shops: Float32Array; porches: Float32Array } {
+  const shops: number[] = [], porches: number[] = [];
+  for (let i = 0; i < d.count; i++) {
+    const shop = d.poi[i]! >= 0;
+    if (!shop && hash(i) >= PORCH_ON) continue;
+    const out = shop ? SHOP_OUT : PORCH_OUT;
+    (shop ? shops : porches).push(d.x[i]! + d.uy[i]! * out, d.y[i]! - d.ux[i]! * out, d.z[i]!);
+  }
+  return { shops: new Float32Array(shops), porches: new Float32Array(porches) };
+}
+
+/** A building's glow: how bright, by its height (more floors, more windows), from GLOW_LOW to 1 at GLOW_FULL m. */
+const GLOW_LOW = 0.6, GLOW_FULL = 24;
+/** Floats per building glow (buildingGlows). */
+export const GLOW_STRIDE = 7;
+
+/**
+ * The glow of a cell's buildings' lit windows on the ground round them, one per building standing on the ground: its
+ * footprint's box along its longest wall (center x, y, z at its foot; the half-length as a vector along that wall;
+ * the half-width), and how bright (by its height). The viewer fades it out from the box's edge.
+ */
+export function buildingGlows(b: Buildings, bottom: Float32Array): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < b.count; i++) {
+    if (b.minHeight[i]! > 0 || b.height[i]! < 2.5) continue;  // parts up in the air, sheds: nothing at the ground
+    const r = b.ringStart[i]!, q0 = b.pointStart[r]!, q1 = b.pointStart[r + 1]!, p = b.points;
+    // Along the longest wall, and across it: the box its points span.
+    let ux = 1, uy = 0, longest = 0;
+    for (let q = q0; q < q1; q++) {
+      const k = q + 1 < q1 ? q + 1 : q0, dx = p[2 * k]! - p[2 * q]!, dy = p[2 * k + 1]! - p[2 * q + 1]!, l = Math.hypot(dx, dy);
+      if (l > longest) [longest, ux, uy] = [l, dx / l, dy / l];
+    }
+    let lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity;
+    for (let q = q0; q < q1; q++) {
+      const s = p[2 * q]! * ux + p[2 * q + 1]! * uy, t = -p[2 * q]! * uy + p[2 * q + 1]! * ux;
+      [lo, hi, lo2, hi2] = [Math.min(lo, s), Math.max(hi, s), Math.min(lo2, t), Math.max(hi2, t)];
+    }
+    const s = (lo + hi) / 2, t = (lo2 + hi2) / 2, half = (hi - lo) / 2;
+    const glow = GLOW_LOW + (1 - GLOW_LOW) * Math.min(1, b.height[i]! / GLOW_FULL);
+    out.push(s * ux - t * uy, s * uy + t * ux, bottom[i]!, ux * half, uy * half, (hi2 - lo2) / 2, glow);
+  }
+  return new Float32Array(out);
+}
+
+/** 0..1, stable per integer. */
+function hash(i: number): number {
+  return ((Math.imul(i ^ 0x9e3779b9, 0x85ebca6b) >>> 0) % 1000) / 1000;
 }
 
 /** Whether the edge's people live in a rural block group (unknown: not). */
