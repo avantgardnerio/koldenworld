@@ -729,6 +729,7 @@ async function start(): Promise<void> {
     if (delay < 0) return;
     report(wanted, what, delay, victim);
     if (what === "hitAndRun") hitAndRun = true;
+    if (what === "copAttack") copAttacker = true;
   };
 
   /**
@@ -1088,6 +1089,7 @@ async function start(): Promise<void> {
   let lastKnown: { lat: number; lon: number } | undefined;
   let policeSeen = false, nearCount = 0, dispatchIn = 0, calledOff = 0, lastStars = 0;
   let hitAndRun = false;  // a hit-and-run of theirs has been reported (till their stars are gone)
+  let copAttacker = false;  // an attack of theirs on an officer has been reported (as long)
   let ramIn = 0;          // s till a unit running them down can hurt them again
   /** The car of the unit nearest them (view frame), for the way a ram threw them. */
   const nearestUnit = (vf: CellFrame, me: Vec3): Vec3 => {
@@ -1109,7 +1111,7 @@ async function start(): Promise<void> {
     if (wanted.stars > lastStars) lastKnown = geo(vf, me);  // a report got through: where they are
     lastStars = wanted.stars;
     if (wanted.stars === 0) {
-      hitAndRun = false;
+      hitAndRun = copAttacker = false;
       calledOff += dt;
       if (calledOff > CALL_OFF) pursuit.clear();
       return false;
@@ -1130,6 +1132,14 @@ async function start(): Promise<void> {
         }
       }
     }
+    // A patrol that sees them joins, though as many are after them as the stars call for: in place of the unit farthest
+    // off that doesn't see them.
+    const spare = pursuit.count >= UNITS[wanted.stars]! ? pursuit.spare(vf, me) : -1;
+    if (spare >= 0 && traffic.takePolice(me, SIGHT, taken, (at) => pursuit!.carSees(vf, at, me))) {
+      pursuit.letGo(spare);
+      const [x, y, z, fx, fy] = taken, g = geo(vf, [x!, y!]);
+      pursuit.add(vf, [x!, y!, z!], fx!, fy!, g.lat, g.lon);
+    }
     // Them, and what they bump into: the traffic near, the player's car.
     policeNear.set(nearCars.subarray(0, 5 * nearCount));
     let k = nearCount;
@@ -1139,7 +1149,8 @@ async function start(): Promise<void> {
     }
     const goal = lastKnown ? ecefToLocal(vf, geodeticToEcef({ ...lastKnown, h: 0 })) : me;
     const speed = drive ? Math.abs(drive.kmh / 3.6) : 0;
-    // A threat to them: a gun aimed at them, armed and on the run (three stars or more), a hit-and-run driver.
+    // A threat to them: a gun aimed at them, armed and on the run (three stars or more), a hit-and-run driver; whoever's
+    // attacked one of them, armed (a gun, or a street sign to swing) or driving.
     let aimed = false;
     if (foot?.aiming) {
       const { from, d } = foot.crosshairRay(), m = frameToFrame(foot.local.anchorFrame, vf, smashFrame);
@@ -1148,7 +1159,9 @@ async function start(): Promise<void> {
     }
     if (aimed && wanted.stars < CRIMES.menacing && !calling(wanted)) crime("menacing", me);
     const running = !!foot && Math.hypot(foot.walker.vx, foot.walker.vy) > 1;
-    const threat = aimed || (wanted.stars >= 3 && !!foot && !!heldGun(inventory) && running) || (!!drive && hitAndRun);
+    const armed = !!foot && (!!heldGun(inventory) || !!foot.carrying);
+    const threat = aimed || (wanted.stars >= 3 && !!foot && !!heldGun(inventory) && running) || (!!drive && (hitAndRun || copAttacker))
+      || (copAttacker && armed);
     const { seen, busted, rammed } = pursuit.step(dt, vf, me, [goal[0], goal[1], me[2]], !!drive, speed, threat, mapCells, policeNear, k);
     if (seen) lastKnown = geo(vf, me);
     // Run down by a unit: fast, it kills them (thrown as anyone run over is); slower, a heart (once a ram).
@@ -1167,7 +1180,7 @@ async function start(): Promise<void> {
     }
     // A threat, the officers out shoot (at them, or their car).
     if (threat) {
-      if (seen) say("Police", aimed ? "Drop the weapon!" : drive ? "Stop the car!" : "Stop! Drop the gun!");
+      if (seen) say("Police", aimed ? "Drop the weapon!" : drive ? "Stop the car!" : heldGun(inventory) ? "Stop! Drop the gun!" : "Drop it! Drop it now!");
       pursuit.shoot(dt, vf, me, performance.now() - lastShot < GUNFIGHT * 1000, (from, hit) => {
         const miss = () => (Math.random() - 0.5) * 3, to: Vec3 = hit ? [me[0], me[1], me[2] + 1.2] : [me[0] + miss(), me[1] + miss(), me[2] + 2 * Math.random()];
         effects.shot(toEcef(vf, from), toEcef(vf, to), hit, performance.now() / 1000);

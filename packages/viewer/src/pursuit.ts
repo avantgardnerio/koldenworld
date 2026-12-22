@@ -9,8 +9,9 @@
 // them. It slows for corners and as it closes in, backs out when it's stuck.
 // It sees them within SIGHT m with nothing between (walls). Against a threat
 // (deadly force), seeing them, it leaves the streets and drives straight at
-// them, flat out, to run them down (it stays in the car); it reports what
-// speed it hit them at (rammed).
+// them, flat out, to run them down (it stays in the car, unless it's blocked
+// near them: then its officer gets out to shoot); it reports what speed it hit
+// them at (rammed).
 //
 // Its officer gets out (by the driver's door) once it's stopped near them
 // (EXIT m) and sees them; the car stays put, brakes on. A threat to them
@@ -28,7 +29,8 @@
 // strike, runOver): broken apart as anyone is (world's scatterPart, kept as
 // the blow: its energy, its way, a seed, the time since), their car parked
 // where it stopped, lights on, no longer after anyone. Called off, the units
-// still after them go; the downed stay where they fell.
+// still after them go; the downed stay where they fell. A patrol that sees
+// them joins in place of a unit far off that doesn't (spare, letGo).
 
 import { placeWalker, placeVehicle, SEDAN, stepVehicle, stepWalker, Table, walkerGait, type Vehicle, type Walker } from "@game/sim";
 import { frameToFrame, LIGHTS, POLICE_MODEL, scatterPart, withLights, type Frame, type Vec3 } from "@game/world";
@@ -60,6 +62,8 @@ const STOP = 2.5;
 export const FIRE = { range: 35, first: 1.5, every: 1.1, odds: 0.3, gunfight: 0.18, near: 1.5, close: 3, far: 0.6, distant: 20 };
 /** Stuck: under 0.5 m/s this long (s), it backs out for BACK s. */
 const STUCK = 2.5, BACK = 1.5;
+/** Out to run them down, but stuck this long (s) near them: the officer gets out to shoot instead. */
+const BLOCKED = 1;
 
 const UNIT = {
   x: Float64Array, y: Float64Array, z: Float32Array, heading: Float32Array, vx: Float32Array, vy: Float32Array,
@@ -116,13 +120,46 @@ export class Pursuit {
 
   /** Called off: the units still after them go; the downed stay. */
   clear(): void {
-    const t = this.table;
-    for (let i = t.count - 1; i >= 0; i--) {
-      if (t.c.downed[i]) continue;
-      t.remove(i);
-      this.routes[i] = this.routes[t.count];
-      this.goals[i] = this.goals[t.count];
+    for (let i = this.table.count - 1; i >= 0; i--) if (!this.table.c.downed[i]) this.remove(i);
+  }
+
+  /**
+   * The unit to let go, to make way for a patrol that sees them (at `me`, view frame `vf`): the one farthest from them
+   * that's still in its car and doesn't see them; -1 if every unit sees them or is out of its car.
+   */
+  spare(vf: Frame, me: Vec3): number {
+    const t = this.table, c = t.c, local = this.local;
+    if (!local) return -1;
+    const m = frameToFrame(vf, local.anchorFrame, this.toLocal);
+    const [mx, my] = [m[0]! * me[0] + m[4]! * me[1] + m[12]!, m[1]! * me[0] + m[5]! * me[1] + m[13]!];
+    let far = -1, fd = -1;
+    for (let i = 0; i < t.count; i++) {
+      const d = Math.hypot(c.x[i]! - mx, c.y[i]! - my);
+      if (!c.downed[i] && !c.out[i] && !c.sees[i] && d > fd) [far, fd] = [i, d];
     }
+    return far;
+  }
+
+  /** Unit i goes (back on patrol, elsewhere). */
+  letGo(i: number): void {
+    this.remove(i);
+  }
+
+  /** Whether a car at `at` (view frame `vf`) sees them at `me`, as a unit does: near, nothing between, roof to middle. */
+  carSees(vf: Frame, at: Vec3, me: Vec3): boolean {
+    const local = this.local;
+    if (!local) return false;
+    const m = frameToFrame(vf, local.anchorFrame, this.toLocal);
+    const L = (p: Vec3): Vec3 => [0, 1, 2].map((k) => m[k]! * p[0] + m[4 + k]! * p[1] + m[8 + k]! * p[2] + m[12 + k]!) as Vec3;
+    const [x, y, z] = L(at), [mx, my, mz] = L(me);
+    return sight(local, x, y, z + SEDAN.height, mx, my, mz);
+  }
+
+  private remove(i: number): void {
+    const t = this.table;
+    t.remove(i);
+    this.routes[i] = this.routes[t.count];
+    this.goals[i] = this.goals[t.count];
     this.routes.length = this.goals.length = t.count;
   }
 
@@ -157,10 +194,7 @@ export class Pursuit {
     }
     local.setObstacles(near, n, vf, [SEDAN.length / 2, SEDAN.width / 2]);
     let seen = false, busted = false, rammed = 0;
-    const sight = (x: number, y: number, z: number) => {
-      const to: Vec3 = [mx - x, my - y, mz + 1 - z], tl = Math.hypot(...to);
-      return Math.hypot(to[0], to[1]) < SIGHT && local.raycast([x, y, z], [to[0] / tl, to[1] / tl, to[2] / tl], tl).t >= tl - 1;
-    };
+    const seeing = (x: number, y: number, z: number) => sight(local, x, y, z, mx, my, mz);
     for (let i = 0; i < t.count; i++) {
       const v = this.read(i), [dx, dy] = [mx - v.x, my - v.y], d = Math.hypot(dx, dy);
       if (c.downed[i]) {
@@ -175,13 +209,13 @@ export class Pursuit {
         // The car parked, brakes on; its officer on foot.
         stepVehicle(v, { throttle: 0, steer: 0, handbrake: true }, dt, local);
         this.write(i);
-        const officer = this.officer(i, dt, mx, my, sight, driving, speed, threat);
+        const officer = this.officer(i, dt, mx, my, seeing, driving, speed, threat);
         seen ||= c.sees[i] === 1;
         busted ||= officer;
         continue;
       }
       // Seeing them: near, nothing between (from its roof to their middle).
-      c.sees[i] = sight(v.x, v.y, v.z + SEDAN.height) ? 1 : 0;
+      c.sees[i] = seeing(v.x, v.y, v.z + SEDAN.height) ? 1 : 0;
       seen ||= c.sees[i] === 1;
       // Where to: straight at them, seen near (or seen at all, to run them down); else along its route to where they
       // were last known.
@@ -216,8 +250,9 @@ export class Pursuit {
       if (!driving && closing && Math.abs(along) < SEDAN.length / 2 + 0.6 && Math.abs(aside) < SEDAN.width / 2 + 0.6) {
         rammed = Math.max(rammed, Math.hypot(v.vx, v.vy));
       }
-      // Stopped near them, seeing them (and not out to run them down): the officer gets out, by the driver's door.
-      if (!ram && c.sees[i] && Math.hypot(v.vx, v.vy) < 1 && d < EXIT) {
+      // Stopped near them, seeing them (and not out to run them down, or out to but blocked): the officer gets out, by
+      // the driver's door.
+      if ((!ram || c.stuck[i]! > BLOCKED) && c.sees[i] && Math.hypot(v.vx, v.vy) < 1 && d < EXIT) {
         const [ex, ey] = door(v), w = placeWalker(ex, ey, Math.atan2(my - ey, mx - ex), local);
         [c.out[i], c.ox[i], c.oy[i], c.oz[i], c.oheading[i], c.lost[i], c.arrest[i]] = [1, w.x, w.y, w.z, w.heading, 0, 0];
         [c.ovx[i], c.ovy[i], c.ovz[i], c.oair[i], c.fireIn[i]] = [0, 0, 0, 0, FIRE.first];
@@ -230,10 +265,10 @@ export class Pursuit {
    * Unit i's officer on foot, for dt: seeing them (at mx, my) or not; standing to shoot (a threat), coming for them, or
    * (lost them) back to the car and in. Whether they've busted them.
    */
-  private officer(i: number, dt: number, mx: number, my: number, sight: (x: number, y: number, z: number) => boolean,
+  private officer(i: number, dt: number, mx: number, my: number, seeing: (x: number, y: number, z: number) => boolean,
     driving: boolean, speed: number, threat: boolean): boolean {
     const c = this.table.c, local = this.local!, w = this.readWalker(i), [dx, dy] = [mx - w.x, my - w.y], d = Math.hypot(dx, dy);
-    c.sees[i] = sight(w.x, w.y, w.z + 1.6) ? 1 : 0;
+    c.sees[i] = seeing(w.x, w.y, w.z + 1.6) ? 1 : 0;
     c.lost[i] = c.sees[i] && d < RETURN ? 0 : c.lost[i]! + dt;
     let [gx, gy, run] = [0, 0, false];
     c.aiming[i] = 0;
@@ -412,9 +447,7 @@ export class Pursuit {
     const m = frameToFrame(vf, local.anchorFrame, this.toLocal);
     const [x, y, z] = [0, 1, 2].map((k) => m[k]! * at[0] + m[4 + k]! * at[1] + m[8 + k]! * at[2] + m[12 + k]!) as [number, number, number];
     for (let i = 0; i < t.count; i++) {
-      if (c.downed[i]) continue;
-      const eye: Vec3 = [c.x[i]!, c.y[i]!, c.z[i]! + SEDAN.height], d: Vec3 = [x - eye[0], y - eye[1], z + 1 - eye[2]], l = Math.hypot(...d);
-      if (Math.hypot(d[0], d[1]) < SIGHT && local.raycast(eye, [d[0] / l, d[1] / l, d[2] / l], l).t >= l - 1) return true;
+      if (!c.downed[i] && sight(local, c.x[i]!, c.y[i]!, c.z[i]! + SEDAN.height, x, y, z)) return true;
     }
     return false;
   }
@@ -546,4 +579,13 @@ export function ahead(line: Float64Array, x: number, y: number, look: number): [
 function door(v: Vehicle): [number, number] {
   const out = SEDAN.width / 2 + 0.5;
   return [v.x - Math.sin(v.heading) * out, v.y + Math.cos(v.heading) * out];
+}
+
+/**
+ * Whether from (x, y, z) they're seen, at (mx, my, mz) (their feet; local's frame): within SIGHT, nothing between
+ * (cars, glass, aren't), to their middle.
+ */
+function sight(local: LocalWorld, x: number, y: number, z: number, mx: number, my: number, mz: number): boolean {
+  const to: Vec3 = [mx - x, my - y, mz + 1 - z], tl = Math.hypot(...to);
+  return Math.hypot(to[0], to[1]) < SIGHT && local.raycast([x, y, z], [to[0] / tl, to[1] / tl, to[2] / tl], tl, false).t >= tl - 1;
 }

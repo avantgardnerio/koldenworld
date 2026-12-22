@@ -30,7 +30,7 @@ import {
 } from "@game/sim";
 import {
   BROKEN, brokenModel, CAR_MODEL_COUNT, edgeHalfWidth, edgeLanes, isPolice, junctionReach, laneGeometry, lanePoint, ROAD_CLASSES, turnPoint,
-  type LaneGeometry, type RoadGraph, type VehiclePlacements,
+  type LaneGeometry, type RoadGraph, type VehiclePlacements, type Vec3,
 } from "@game/world";
 import type { CarInstances } from "./car-layer.ts";
 
@@ -370,15 +370,15 @@ export class TrafficView implements RoadNet {
   }
   /**
    * The police patrol nearest `me` (view frame) within `within` m, taken out of the traffic (to respond): its pose into
-   * `out` (middle x, y, z; forward x, y); false if there's none.
+   * `out` (middle x, y, z; forward x, y); false if there's none. Only one `seeing` them, if given (from its middle).
    */
-  takePolice(me: readonly number[], within: number, out: Float64Array): boolean {
+  takePolice(me: readonly number[], within: number, out: Float64Array, seeing?: (at: Vec3) => boolean): boolean {
     const { model, held } = this.cars.c;
     let best = -1, bd = within;
     for (let i = 0; i < this.cars.count; i++) {
       const pose = isPolice(model[i]!) && !held[i] ? this.pose(i) : undefined;
       const d = pose ? Math.hypot(pose[0] - me[0]!, pose[1] - me[1]!) : Infinity;
-      if (d < bd) [best, bd] = [i, d];
+      if (d < bd && (!seeing || seeing([pose![0], pose![1], pose![2]]))) [best, bd] = [i, d];
     }
     if (best < 0) return false;
     out.set(this.pose(best)!);

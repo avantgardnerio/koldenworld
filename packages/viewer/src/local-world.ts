@@ -70,10 +70,11 @@ export class LocalWorld implements VehicleWorld {
     return m;
   }
 
-  /** The walls of every loaded fine cell under a box, and the obstacles' edges in it, in this frame. */
-  walls(x0: number, y0: number, x1: number, y1: number, visit: (ax: number, ay: number, bx: number, by: number, top: number) => void): void {
+  /** The walls of every loaded fine cell under a box, and the obstacles' edges in it (unless not `obstacles`), in this frame. */
+  walls(x0: number, y0: number, x1: number, y1: number, visit: (ax: number, ay: number, bx: number, by: number, top: number) => void,
+    obstacles = true): void {
     const o = this.obstacles;
-    for (let s = 0; s < this.obstacleCount; s++) {
+    for (let s = 0; obstacles && s < this.obstacleCount; s++) {
       const [ax, ay, bx, by, top] = [o[5 * s]!, o[5 * s + 1]!, o[5 * s + 2]!, o[5 * s + 3]!, o[5 * s + 4]!];
       if (Math.max(ax, bx) >= x0 && Math.min(ax, bx) <= x1 && Math.max(ay, by) >= y0 && Math.min(ay, by) <= y1) visit(ax, ay, bx, by, top);
     }
@@ -120,9 +121,10 @@ export class LocalWorld implements VehicleWorld {
 
   /**
    * The first thing a ray hits (from o along unit d, up to `max` m): the ground, a wall below its building's top, or
-   * an obstacle; how far along it is, and whether it hit anything (if not, `max`).
+   * an obstacle (unless not `obstacles`: a look, which sees through cars' glass); how far along it is, and whether it
+   * hit anything (if not, `max`).
    */
-  raycast(o: Vec3, d: Vec3, max: number): { t: number; hit: boolean } {
+  raycast(o: Vec3, d: Vec3, max: number, obstacles = true): { t: number; hit: boolean } {
     const at = (t: number): Vec3 => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
     for (let t0 = 0; t0 < max; t0 += RAY_STEP) {
       const t1 = Math.min(max, t0 + RAY_STEP), [p, q] = [at(t0), at(t1)];
@@ -131,7 +133,7 @@ export class LocalWorld implements VehicleWorld {
       this.walls(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1]), (ax, ay, bx, by, top) => {
         const u = crossing(p[0], p[1], q[0], q[1], ax, ay, bx, by);
         if (u !== undefined && p[2] + (q[2] - p[2]) * u < top) wall = Math.min(wall, t0 + u * (t1 - t0));
-      });
+      }, obstacles);
       // The ground: under it by the end of the step, found to a few cm.
       let ground = Infinity;
       if (q[2] < this.height(q[0], q[1])) {
