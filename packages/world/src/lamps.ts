@@ -25,13 +25,19 @@ const SETBACK = 0.6;
 const STAGGER_LANES = 4;
 const TUNNEL = ROAD_STRUCTURES.indexOf("tunnel");
 
-/** The lamps' heads, x, y, z (cell frame) interleaved, of the edges the cell owns (by their first point). */
-export function streetLamps(g: RoadGraph, owns: (x: number, y: number) => boolean, groundAt: (x: number, y: number) => number): Float32Array {
+/**
+ * The lamps' heads, x, y, z (cell frame) interleaved, of the edges the cell owns (by their first point). `urban`: the
+ * cell's built up (its buildings say), so it's lit wherever few live (a highway, an industrial strip, a rail corridor:
+ * a rural block group by its people).
+ */
+export function streetLamps(
+  g: RoadGraph, owns: (x: number, y: number) => boolean, groundAt: (x: number, y: number) => number, urban = false,
+): Float32Array {
   const out: number[] = [];
   const { edges, points } = g;
   for (let e = 0; e < edges.count; e++) {
     const spacing = SPACING[ROAD_CLASSES[edges.class[e]!]!];
-    if (!spacing || edges.structure[e] === TUNNEL || rural(g, e)) continue;
+    if (!spacing || edges.structure[e] === TUNNEL || (!urban && rural(g, e))) continue;
     const p0 = edges.pointStart[e]!, p1 = edges.pointStart[e + 1]!;
     if (!owns(points[2 * p0]!, points[2 * p0 + 1]!)) continue;
     const off = edgeHalfWidth(g, e) + SETBACK, stagger = edges.lanesFwd[e]! + edges.lanesBack[e]! >= STAGGER_LANES;

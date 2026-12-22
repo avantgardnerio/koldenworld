@@ -14,6 +14,12 @@ import type { Frame } from "./flat-layer.ts";
 const SIZE = 1024, FAR_SIZE = 2048;
 export const LAMP_RADIUS = 260;
 const FAR = 3000;
+/** The coarse map fades out from this share of the way to its edge: from SKY_FADE[0] m, gone at FAR (solid-layer's
+ * ground skyglow fading in over the same). */
+const FAR_FADE = 0.8;
+export const SKY_FADE: [number, number] = [FAR_FADE * FAR, FAR];
+/** A city's skyglow at full strength, the same near (here) and far (solid-layer's ground). */
+export const SKYGLOW = [0.12, 0.1, 0.085];
 /**
  * The kinds of light, each how far (m) its light reaches past its shape (a point's: its pool's radius) and its colour
  * at full strength: a street lamp's (warm-white LED, ~3000 K; its head glows: drawHeads), a shop's window spilling
@@ -25,11 +31,11 @@ const KINDS = [
   { radius: 15, color: [1.0, 0.8, 0.55] },
   { radius: 9, color: [0.95, 0.82, 0.6] },
   { radius: 5, color: [0.75, 0.52, 0.3] },
-  { radius: 7, color: [0.5, 0.38, 0.24] },
+  { radius: 7, color: [0.34, 0.26, 0.17] },
   { radius: 4, color: [1.0, 0.95, 0.82] },
   // A city's skyglow (its lights off the sky, back down on everything): over a cell, by how built up it is; its
   // radius here how far it blends into the next cell's.
-  { radius: 150, color: [0.22, 0.18, 0.15] },
+  { radius: 150, color: SKYGLOW },
 ];
 /** Skyglow: a fine cell's half-width (m: an S2 level-13 cell, ~1.27 km²), and the share built over at full glow. */
 const CELL_HALF = 563, BUILT_FULL = 0.35;
@@ -68,7 +74,9 @@ vec3 lamplight(vec3 world) {
   float up = clamp(1.0 - (world.z - u_lampArea.w) / ${REACH_UP.toFixed(1)}, 0.0, 1.0);
   vec2 edge = abs(uv - 0.5) * 2.0;
   float near = 1.0 - smoothstep(0.8, 1.0, max(edge.x, edge.y));
-  vec3 l = texture(u_lampFar, far).rgb;
+  // The coarse map fades out toward its edge (into the ground's own skyglow there: solid-layer's a_glow).
+  vec2 farEdge = abs(far - 0.5) * 2.0;
+  vec3 l = texture(u_lampFar, far).rgb * (1.0 - smoothstep(${FAR_FADE.toFixed(2)}, 1.0, max(farEdge.x, farEdge.y)));
   if (near > 0.0) l = mix(l, texture(u_lampMap, uv).rgb, near);
   return l * up * u_lampOn;
 }`;
@@ -78,6 +86,7 @@ vec3 lamplight(vec3 world) {
 const POOL_VERTEX = `#version 300 es
 uniform vec3 u_center;    // the map's center (x, y), half its width (m)
 uniform vec4 u_kinds[${KINDS.length}];  // per kind: colour, reach
+uniform bool u_coarse;    // drawing the coarse map
 in vec2 a_corner;         // −1..1
 in vec4 i_lamp;           // x, y, z, kind
 in vec4 i_shape;          // half-length vector, half-width, brightness
@@ -88,6 +97,11 @@ out vec3 v_color;
 void main() {
   vec4 k = u_kinds[int(i_lamp.w)];
   v_mode = i_lamp.w == ${LIGHT.headlight}.0 ? 1.0 : i_lamp.w == ${LIGHT.sky}.0 ? 2.0 : 0.0;
+  // The coarse map has only street lamps and skyglow: the rest are details, near only.
+  if (u_coarse && i_lamp.w != ${LIGHT.street}.0 && i_lamp.w != ${LIGHT.sky}.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   float len = length(i_shape.xy);
   vec2 u = len > 0.0 ? i_shape.xy / len : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
   v_box = vec3(len, i_shape.z, k.w);
@@ -202,6 +216,7 @@ export function createLamplight(gl: WebGL2RenderingContext): Lamplight {
 
   const pools = program(gl, POOL_VERTEX, POOL_FRAGMENT), heads = program(gl, HEAD_VERTEX, HEAD_FRAGMENT);
   const uCenter = gl.getUniformLocation(pools, "u_center"), uKinds = gl.getUniformLocation(pools, "u_kinds");
+  const uCoarse = gl.getUniformLocation(pools, "u_coarse");
   const kinds = new Float32Array(KINDS.flatMap((k) => [...k.color, k.radius]));
   const hu = (n: string) => gl.getUniformLocation(heads, n);
   const uView = hu("u_view"), uEye = hu("u_eye"), uPx = hu("u_px"), uHeadColor = hu("u_color"), uAlpha = hu("u_alpha");
@@ -252,6 +267,7 @@ export function createLamplight(gl: WebGL2RenderingContext): Lamplight {
     gl.useProgram(pools);
     gl.uniform3f(uCenter, cx, cy, radius);
     gl.uniform4fv(uKinds, kinds);
+    gl.uniform1i(uCoarse, t === far ? 1 : 0);
     gl.bindVertexArray(poolVao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
     gl.bindVertexArray(null);

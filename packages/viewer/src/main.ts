@@ -4,7 +4,8 @@
 //   hash: the camera (without it, a default view of Denver); graph=1: the road
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
 //   horizon; planes=0: no live air traffic; time, timescale: the game's clock
-//   (default the real clock ×60 since 1970: an hour a minute, the same for everyone; a promo's at its time, real speed); sun=fixed:
+//   (default the real clock ×60 since 1970: an hour a minute, the same for everyone; a promo's at its time, real speed);
+//   collapse=grid&since=<90m|6h|2d|3w>: that long after the grid went down (collapse.ts); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
 //   showroom[=<paint>|paints]: every car body in a row ahead of the camera, or in all its paints (showroom.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; fightback=1: every driver whose car they take is armed and
@@ -62,7 +63,8 @@ import { createShadows } from "./shadow.ts";
 import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
-import { createLamplight, LIGHT } from "./lamplight.ts";
+import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
+import { collapseFrom, dayOf, gridOn } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
@@ -159,6 +161,17 @@ const LOW_LIGHT = 0.02;
 const MOON_FALLOFF = 1.5, MOON_RISE_DEG = 8, MOON_DAY_ALPHA = 0.45;
 /** A fine cell's massing triangles at which its streets glow fully at night, far off (streetGlow): a downtown's. */
 const BUILT_UP = 20_000;
+/** A coarse tile's fine cell glows at least this share of the tile's average (streetGlow). */
+const TILE_FLOOR = 0.8;
+/** A fine cell's skyglow comes from the built ground within this far of it (m): a city's, not its own. */
+const SKYGLOW_REACH = 2000;
+/** A fine cell's area (m², an S2 level-13 cell's on average), and the share of it built over that makes it a town's. */
+const FINE_CELL_AREA = 1.27e6, URBAN = 0.05;
+/** The share built over at which a fine cell's roads glow fully, far off; the distances (m) they fade in over (past the
+ * near lamps' map: lamplight.ts LAMP_RADIUS). */
+const BUILT_SHARE = 0.35, MIDDLE_GLOW: [number, number] = [200, 400], URBAN_GLOW = 0.4;
+/** The middle distance's roads glow this much of the far's at the same density (their lamps' pools light them too). */
+const MIDDLE_DIM = 0.6;
 /** Downtown Denver, ~400 m above the ground (which is ~1,575 m above the ellipsoid there). */
 const DEFAULT_CAMERA: GlobeCamera = { lat: 39.7444, lon: -104.9896, h: 1975, rot: fromYawPitch(0, -35 * Math.PI / 180) };
 /** Cars and planes drawn this far toward the camera from the ground they're on (m, plus 0.1% of distance). */
@@ -294,6 +307,8 @@ const clockStart = params.has("time") ? Date.parse(params.get("time")!) : promoS
 const timescale = Number(params.get("timescale") ?? (promoScene ? 1 : 3600 / GAME_HOUR_S)) || 1;
 const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart === undefined ? Date.now() * timescale : clockStart + (performance.now() - clockOrigin) * timescale);
+/** ?collapse=<scenario>&since=<how long ago>: that long after day 0 (collapse.ts). */
+const collapse = collapseFrom(params, gameTime().getTime());
 /** ?clouds=<0..1>: the cloud cover, whatever the weather (to look at the clouds). */
 const cloudCover = params.has("clouds") ? Number(params.get("clouds")) : undefined;
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
@@ -486,7 +501,12 @@ async function start(): Promise<void> {
     if (c && c.cell !== cell) throw new Error(`/cells/${token} holds cell ${cellToken(c.cell)}`);
     const terrain = c?.terrain ?? flatTerrain();
     const mesh = await ground;
-    const layer = createSolidLayer(gl!, mesh, GROUND, undefined, undefined, natural);
+    // Its roads glow at night past the near lamps (solid-layer's middle distance), as built up as it is.
+    const built = c ? builtArea(c.buildings) : 0, share = built / FINE_CELL_AREA;
+    // A town's at least URBAN_GLOW (a highway through it); elsewhere half as much as its buildings say.
+    const own = MIDDLE_DIM * Math.min(1, Math.sqrt(share / BUILT_SHARE)), glow = share >= URBAN ? Math.max(URBAN_GLOW, own) : own / 2;
+    const glows = new Uint8Array(mesh.positions.length / 3).fill(Math.round(255 * glow));
+    const layer = createSolidLayer(gl!, { ...mesh, glow: glows, glowFrom: MIDDLE_GLOW, skyFrom: SKY_FADE }, GROUND, undefined, undefined, natural);
     const model = new Float32Array(16);
     // Vertical extent: the ground and building tops.
     let z0 = Infinity, z1 = -Infinity;
@@ -523,7 +543,8 @@ async function start(): Promise<void> {
       return cellFromLatLon(lat, lon, CELL_LEVEL) === cell;
     };
     const signTable = streetSigns(c.graph, owns);
-    const lamps = streetLamps(c.graph, owns, groundIn);
+    // Lit where its people are few, too, if the cell's built up (URBAN: a highway through town isn't rural).
+    const lamps = streetLamps(c.graph, owns, groundIn, share >= URBAN);
     // Owned objects reach past the cell's edge; roads by up to half their width beyond their centerlines.
     const flat = Math.max(groundReach, reach(c.graph.points, 2) + 20, reach(c.buildings.points, 2));
     for (let i = 0; i < c.buildings.count; i++) z1 = Math.max(z1, c.buildings.base[i]! + c.buildings.height[i]!);
@@ -553,7 +574,7 @@ async function start(): Promise<void> {
         (x, y) => { const [lon, lat] = toLonLat(x, y); return treeStand(lat, lon); },
       )),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), built: builtArea(c.buildings), beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
+      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), built, beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
@@ -1507,6 +1528,8 @@ async function start(): Promise<void> {
       moonDir = m.direction;
       moonDisc = { color: MOON_DISC, alpha: MOON_DAY_ALPHA + (1 - MOON_DAY_ALPHA) * light.dusk, lit: m.lit, sun: direction };
     }
+    // The grid (collapse.ts): down, what runs on the mains is dark.
+    light.mains = gridOn(collapse, gameTime().getTime()) ? 1 : 0;
     nods.update(light.night);
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
@@ -1573,14 +1596,20 @@ async function start(): Promise<void> {
     // The street lamps' light near the camera (lamplight.ts), from the fine cells' lamps; on with dusk.
     lamplight.begin(local.pos[0], local.pos[1]);
     if (light.dusk > 0 && dev.on("lamps")) {
-      for (const g of fine) {
+      for (const g of light.mains > 0 ? fine : []) {
         if (g.lamps) lamplight.add(g.lamps, g.model, LIGHT.street);
         if (g.doorLights) {
           lamplight.add(g.doorLights.shops, g.model, LIGHT.shop);
           lamplight.add(g.doorLights.porches, g.model, LIGHT.porch);
         }
         if (g.glows) lamplight.addGlows(g.glows, g.model);
-        if (g.built) lamplight.addSky(g.model, g.built);
+        // Skyglow: the average built ground of the fine cells around it (its own too), a city's.
+        let sum = 0, n = 0;
+        for (const o of fine) {
+          if (o.built === undefined || Math.hypot(o.model[12]! - g.model[12]!, o.model[13]! - g.model[13]!) > SKYGLOW_REACH) continue;
+          [sum, n] = [sum + o.built, n + 1];
+        }
+        if (n > 0 && sum > 0) lamplight.addSky(g.model, sum / n);
       }
       // Headlights: the traffic's, the police's, theirs.
       const beam = ({ pos, fwd }: { pos: ArrayLike<number>; fwd: ArrayLike<number> }) => {
@@ -1949,9 +1978,10 @@ async function start(): Promise<void> {
     // The stars, then the sun's disc and the moon's, behind everything drawn (the sun's gone once it's under the horizon).
     if (!fixedSun && dev.on("sky")) starsLayer.draw(f, camera.lat, sidereal, light.night, moonlight, h);
     lamplight.drawHeads(f, h);
-    // Aviation lights on the tall buildings: the fine cells', and the coarse tiles' massing's where their own aren't.
+    // Aviation lights on the tall buildings: the fine cells', and the coarse tiles' massing's where their own aren't
+    // (on the mains).
     beacons.begin();
-    if (light.dusk > 0) {
+    if (light.dusk > 0 && light.mains > 0) {
       for (const g of visible) {
         if (g.beacons) beacons.add(g.beacons, g.model);
         const mb = g.massingBeacons, kids = g.children;
@@ -2041,7 +2071,7 @@ async function start(): Promise<void> {
         stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
         units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
       },
-      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: localTime(gameTime(), camera.lon), hearts, money: inventory.money, cells: mapCells, dest, route: line,
+      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: localTime(gameTime(), camera.lon), day: collapse && dayOf(collapse, gameTime().getTime()), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     dev.mark("phone & route");
@@ -2614,10 +2644,14 @@ function streetGlow(mesh: { positions: Float32Array; indices: Uint16Array | Uint
   massing: [number, number, number][]): Uint8Array {
   const built = new Map<number, number>();
   for (const [child, , count] of massing) built.set(child, (built.get(child) ?? 0) + count);
+  // At least TILE_FLOOR of the tile's average (a city's glow is the city's: an interchange in it isn't dark).
+  const children = new Set(mesh.ranges.map(([c]) => c)).size || 1;
+  const average = [...built.values()].reduce((a, b) => a + b, 0) / children;
   const glow = new Uint8Array(mesh.positions.length / 3);
   // Ranges count triangles.
   for (const [child, first, count] of mesh.ranges) {
-    const g = Math.round(255 * Math.sqrt(Math.min(1, (built.get(child) ?? 0) / BUILT_UP)));
+    const own = Math.max(built.get(child) ?? 0, TILE_FLOOR * average);
+    const g = Math.round(255 * Math.sqrt(Math.min(1, own / BUILT_UP)));
     for (let i = 3 * first; i < 3 * (first + count); i++) glow[mesh.indices[i]!] = g;
   }
   return glow;

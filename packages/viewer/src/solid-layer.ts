@@ -13,7 +13,7 @@ import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 import { FIELD_STYLES } from "./style.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 import { depthProgram, SHADOW_GLSL } from "./shadow.ts";
-import { LAMP_GLSL } from "./lamplight.ts";
+import { LAMP_GLSL, SKY_FADE, SKYGLOW } from "./lamplight.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -25,7 +25,9 @@ export interface TerrainStyle {
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
 const ASPHALT = 0, GRASS = 3, LOT = 5, WATER = 6;
 /** A glowing road (a_glow): its light at full glow, and the distances (m) it fades in over (where the lamps' maps end). */
-const STREET_GLOW = "vec3(0.55, 0.42, 0.26)", GLOW_FROM = 2400, GLOW_FULL = 3200;
+const STREET_GLOW = "vec3(0.3, 0.23, 0.15)", [GLOW_FROM, GLOW_FULL] = SKY_FADE;
+/** All the ground's light from a city's skyglow, at full glow (as lamplight.ts's near: on its colour). */
+const SKY_GLOW = `vec3(${SKYGLOW.map((c) => c.toFixed(3)).join(", ")})`;
 /** a_glow's attribute location (after the buildings' own; without a buffer it reads 0). */
 const GLOW_ATTRIBUTE = 8;
 /** Room for this many paints (style.ts PAINTS: the houses' colors, by region). */
@@ -208,9 +210,11 @@ out vec3 v_normal;
 out vec3 v_color;
 out float v_occluded;
 out float v_glow;
+out float v_sky;
 void main() {
   vec4 world = u_model * vec4(a_pos, 1.0);
-  v_glow = a_mat == ${ASPHALT}u ? a_glow : 0.0;
+  v_sky = a_glow;
+  v_glow = a_mat == ${ASPHALT}u ? 1.0 : 0.0;
   gl_Position = u_view * world;
   v_world = world.xyz;
   v_normal = mat3(u_model) * a_normal.xyz;
@@ -254,6 +258,8 @@ uniform bool u_terrain;
 uniform mat3 u_axes;      // the cell frame's east, north, up (ECEF)
 uniform bool u_paint;     // the watercolour look (paint.ts): grass painted as a meadow
 uniform float u_golden;   // how golden the hour is, or how far into night (light.ts): the lamps come on with it
+uniform vec2 u_glowFrom;  // the distances (m) a_glow fades in over
+uniform vec2 u_skyFrom;   // the distances (m) a_glow's skyglow on all the ground fades in over
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
 ${SHADOW_GLSL}
@@ -272,6 +278,7 @@ in vec3 v_normal;
 in vec3 v_color;
 in float v_occluded;
 in float v_glow;
+in float v_sky;
 in vec4 v_facade;
 in float v_floor;
 in float v_shop;
@@ -509,7 +516,11 @@ void main() {
   // Lamplight is its own light: over the lit surface, not lit by the sun. The street lamps' (lamplight.ts) adds.
   vec3 shaded = mix(surface * (light * tint(direct) + lamplight(v_world)), LAMP, 0.9 * clamp(lamp * u_golden, 0.0, 1.0));
   // Far streets, past the lamps' maps: lit as far as they're built up.
-  if (v_glow > 0.0) shaded += ${STREET_GLOW} * v_glow * u_lampOn * smoothstep(${GLOW_FROM}.0, ${GLOW_FULL}.0, d);
+  // And all its ground, faintly: the city's skyglow.
+  if (v_sky > 0.0) {
+    shaded += (${STREET_GLOW} * v_glow * smoothstep(u_glowFrom.x, u_glowFrom.y, d)
+      + ${SKY_GLOW} * surface * smoothstep(u_skyFrom.x, u_skyFrom.y, d)) * v_sky * u_lampOn * u_mains;
+  }
   color = vec4(mix(shaded, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
@@ -558,7 +569,9 @@ export function createSolidLayer(
   gl: WebGL2RenderingContext,
   mesh: Omit<BuildingMesh, "indices" | "facade" | "floor" | "start" | "paint"> & {
     indices: Uint16Array | Uint32Array; facade?: Float32Array; floor?: Uint8Array; start?: Float32Array; paint?: Uint8Array;
-    glow?: Uint8Array;  // per vertex, 0..255: its roads' glow at night (a coarse tile's ground)
+    glow?: Uint8Array;  // per vertex, 0..255: its roads' glow at night, lamps unseen (ground)
+    glowFrom?: [number, number];  // the distances (m) that glow fades in over: default where the lamps' maps end
+    skyFrom?: [number, number];  // the distances (m) the skyglow on all its ground fades in over: default glowFrom's
   },
   colors: Float32Array,
   windows?: Float32Array,  // vec4 per material (window style), for buildings
@@ -572,6 +585,8 @@ export function createSolidLayer(
   if ((paints?.length ?? 0) > 3 * MAX_PAINTS) throw new Error("too many paints");
   const uPaints = u("u_paints"), noPaints = new Float32Array(3 * MAX_PAINTS);
   const uView = u("u_view"), uModel = u("u_model"), uColors = u("u_colors"), uEye = u("u_eye"), uSky = u("u_sky"), uFog = u("u_fog"), uSun = u("u_sun");
+  const uGlowFrom = u("u_glowFrom"), glowFrom = mesh.glowFrom ?? [GLOW_FROM, GLOW_FULL];
+  const uSkyFrom = u("u_skyFrom"), skyFrom = mesh.skyFrom ?? glowFrom;
   const uGolden = u("u_golden"), uTerrain = u("u_terrain"), uOrigin = u("u_origin"), uAxes = u("u_axes"), uWrap = u("u_wrap"), uPaint = u("u_paint");
   const uCover = u("u_cover"), uBands = u("u_bands"), uJitter = u("u_jitter");
   const axes = terrain && new Float32Array([...terrain.frame.east, ...terrain.frame.north, ...terrain.frame.up]);
@@ -639,7 +654,9 @@ export function createSolidLayer(
       setLightUniforms(gl, p, f.light);
       f.shadows?.bind(p);
       f.lamps?.bind(p);
-      gl.uniform1f(uGolden, Math.max(f.light.golden, f.light.night));
+      gl.uniform1f(uGolden, Math.max(f.light.golden, f.light.night) * f.light.mains);
+      gl.uniform2f(uGlowFrom, glowFrom[0], glowFrom[1]);
+      gl.uniform2f(uSkyFrom, skyFrom[0], skyFrom[1]);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.uniform1i(uTerrain, terrain ? 1 : 0);

@@ -33,6 +33,7 @@ const NOTICE = 4;
 
 /** The clock, read off a local time given as UTC (main.ts localTime). */
 const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+const TIME = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 
 export class Phone {
   private el: HTMLElement;
@@ -86,12 +87,14 @@ export class Phone {
    * going, if anywhere (a pin, on the map's edge if it's off it; its name and how far, over the map).
    */
   draw(o: {
-    at: readonly [number, number]; heading: number; time: Date; hearts: number; money: number; cells: Iterable<MapCell>;
+    at: readonly [number, number]; heading: number; time: Date; day?: number; hearts: number; money: number; cells: Iterable<MapCell>;
     dest?: { at: readonly [number, number]; name: string; left: number }; route?: Float64Array;
     wanted: { stars: number; calling: boolean; cool: number; units: number; seen: boolean; jail: number };
   }): void {
     // The text only when it changes; the map only once they've moved or turned (and not too often).
-    const l = this.last, clock = CLOCK.format(o.time), bank = `$${o.money.toLocaleString()}`;
+    // After day 0 (a collapse: collapse.ts), the days since, not the weekday.
+    const clock = o.day === undefined || o.day < 0 ? CLOCK.format(o.time) : `Day ${o.day} · ${TIME.format(o.time)}`;
+    const l = this.last, bank = `$${o.money.toLocaleString()}`;
     if (clock !== l.clock) this.clock.textContent = l.clock = clock;
     if (bank !== l.bank) this.bank.textContent = l.bank = bank;
     const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));

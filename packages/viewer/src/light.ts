@@ -50,6 +50,7 @@ export interface Light {
   golden: number;
   dusk: number;   // 0 with the sun up, 1 once it's the blue hour, and on through night
   night: number;
+  mains: number;  // 1: the grid's up (lamps, windows lit); 0: down (collapse.ts). Set by the caller, not lightAt.
   sky: Float32Array;     // the horizon's colour, which fog fades to
   glow: Float32Array;    // the horizon toward the sun
   zenith: Float32Array;
@@ -63,7 +64,7 @@ export function lightAt(elevation: number, out?: Light, moonlight = 1): Light {
   const g = ramp(GOLDEN_DEG, GOLDEN_FULL_DEG, elevation), set = ramp(0, SET_DEG, elevation);
   const blue = ramp(0, BLUE_DEG, elevation), night = ramp(BLUE_DEG, NIGHT_DEG, elevation);
   const l = out ?? {
-    golden: 0, dusk: 0, night: 0, sky: new Float32Array(3), glow: new Float32Array(3), zenith: new Float32Array(3),
+    golden: 0, dusk: 0, night: 0, mains: 1, sky: new Float32Array(3), glow: new Float32Array(3), zenith: new Float32Array(3),
     sun: new Float32Array(3), shade: new Float32Array(3), disc: new Float32Array(3),
   };
   l.golden = g * (1 - night);
@@ -104,6 +105,7 @@ export const LIGHT_GLSL = `
 uniform vec3 u_sunColor;
 uniform vec3 u_shade;
 uniform float u_lamps;  // how far lamps are on (0..1): from sunset into the blue hour
+uniform float u_mains;  // 1: the grid's up; 0: down (what runs on the mains is dark)
 vec3 tint(float direct) { return mix(u_shade, u_sunColor, sqrt(clamp(direct, 0.0, 1.0))); }`;
 
 const locations = new WeakMap<WebGLProgram, (WebGLUniformLocation | null)[]>();
@@ -111,8 +113,9 @@ const locations = new WeakMap<WebGLProgram, (WebGLUniformLocation | null)[]>();
 /** Sets LIGHT_GLSL's uniforms on the program in use. */
 export function setLightUniforms(gl: WebGL2RenderingContext, p: WebGLProgram, light: Light): void {
   let l = locations.get(p);
-  if (!l) locations.set(p, l = ["u_sunColor", "u_shade", "u_lamps"].map((n) => gl.getUniformLocation(p, n)));
+  if (!l) locations.set(p, l = ["u_sunColor", "u_shade", "u_lamps", "u_mains"].map((n) => gl.getUniformLocation(p, n)));
   gl.uniform3fv(l[0]!, light.sun);
   gl.uniform3fv(l[1]!, light.shade);
   gl.uniform1f(l[2]!, light.dusk);
+  gl.uniform1f(l[3]!, light.mains);
 }
