@@ -103,8 +103,9 @@ const paintSwatch = (p: Paint) => {
 };
 
 /** A swatch's alpha, which says whether it glows: not (opaque), as a lamp (once the sun's down: headlights and
- * taillights), or always (a police light bar's lit side). Near opaque, so nothing reads it as transparency. */
-export const GLOW = { none: 255, lamp: 250, always: 251 } as const;
+ * taillights), always (a police light bar's lit side), or as a lamp on the mains (a street lamp's: dark with the grid
+ * down). Near opaque, so nothing reads it as transparency. */
+export const GLOW = { none: 255, lamp: 250, always: 251, mains: 252 } as const;
 const GLOWING: Partial<Record<number, number>> = {
   [SWATCH.headlight]: GLOW.lamp, [SWATCH.taillight]: GLOW.lamp, [SWATCH.redOn]: GLOW.always, [SWATCH.blueOn]: GLOW.always,
 };

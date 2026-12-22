@@ -18,6 +18,8 @@ const FAR = 3000;
  * ground skyglow fading in over the same). */
 const FAR_FADE = 0.8;
 export const SKY_FADE: [number, number] = [FAR_FADE * FAR, FAR];
+/** The maps hold light at 1 / HEADROOM of its strength, so it can add up past 1 (a headlight's, on a lamp's pool). */
+const HEADROOM = 3;
 /** A city's skyglow at full strength, the same near (here) and far (solid-layer's ground). */
 export const SKYGLOW = [0.12, 0.1, 0.085];
 /**
@@ -32,7 +34,7 @@ const KINDS = [
   { radius: 9, color: [0.95, 0.82, 0.6] },
   { radius: 5, color: [0.75, 0.52, 0.3] },
   { radius: 7, color: [0.34, 0.26, 0.17] },
-  { radius: 4, color: [1.0, 0.95, 0.82] },
+  { radius: 4, color: [2.4, 2.3, 2.0] },
   // A city's skyglow (its lights off the sky, back down on everything): over a cell, by how built up it is; its
   // radius here how far it blends into the next cell's.
   { radius: 150, color: SKYGLOW },
@@ -78,6 +80,7 @@ vec3 lamplight(vec3 world) {
   vec2 farEdge = abs(far - 0.5) * 2.0;
   vec3 l = texture(u_lampFar, far).rgb * (1.0 - smoothstep(${FAR_FADE.toFixed(2)}, 1.0, max(farEdge.x, farEdge.y)));
   if (near > 0.0) l = mix(l, texture(u_lampMap, uv).rgb, near);
+  l *= ${HEADROOM.toFixed(1)};  // stored at 1 / HEADROOM of its strength
   return l * up * u_lampOn;
 }`;
 
@@ -106,7 +109,7 @@ void main() {
   vec2 u = len > 0.0 ? i_shape.xy / len : vec2(1.0, 0.0), n = vec2(-u.y, u.x);
   v_box = vec3(len, i_shape.z, k.w);
   v_at = a_corner * (v_box.xy + k.w);
-  v_color = k.rgb * i_shape.w;
+  v_color = k.rgb * i_shape.w / ${HEADROOM.toFixed(1)};
   vec2 at = i_lamp.xy + u * v_at.x + n * v_at.y;
   gl_Position = vec4((at - u_center.xy) / u_center.z, 0.0, 1.0);
 }`;
@@ -192,7 +195,7 @@ export interface Lamplight {
   end(on: number, ground: number): void;
   /** Sets LAMP_GLSL's uniforms on the program in use. */
   bind(p: WebGLProgram): void;
-  /** Draws the lamps' heads, glowing (after the scene, blended, depth tested). */
+  /** Draws the lamps' heads, glowing (after the scene, before the clouds: blended, depth tested and written). */
   drawHeads(f: Frame, heightPx: number): void;
 }
 
@@ -356,11 +359,10 @@ export function createLamplight(gl: WebGL2RenderingContext): Lamplight {
       gl.uniform1f(uAlpha, lampOn);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-      gl.depthMask(false);
+      // Depth written: the clouds (drawn after, depth tested) don't cover a head in front of them.
       gl.bindVertexArray(headVao);
       gl.drawArrays(gl.POINTS, 0, count);
       gl.bindVertexArray(null);
-      gl.depthMask(true);
       gl.disable(gl.BLEND);
     },
   };

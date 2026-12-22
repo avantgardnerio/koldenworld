@@ -1,44 +1,56 @@
 // Props: small generated models placed in the world and drawn instanced (a
-// door in its doorway; shops' furniture), each facing +y, with z up, standing
+// door in its doorway; shops' furniture; street lamps' posts), each facing +y, with z up, standing
 // on z = 0, centered on x = y = 0, in meters. Colors are swatches in
 // PROPS_PALETTE, a 16 × 1 texture the uvs point at.
 
 import { Builder } from "./aircraft.ts";
+import { GLOW } from "./cars.ts";
 import { DOOR } from "./doors.ts";
+import { LAMP_HEIGHT } from "./lamps.ts";
 import type { ModelMesh } from "./model-mesh.ts";
 
 const SWATCH = {
   frame: 0, panel: 1, handle: 2, wood: 3, top: 4, metal: 5, glass: 6, red: 7, yellow: 8, blue: 9, green: 10, cream: 11,
+  pole: 12, lamp: 13,
 } as const;
 const PALETTE = [
   "#2b2d31", "#4d6570", "#b9bec4", "#7a5a3c", "#d9d4c7", "#6b6f75", "#9fc7cf", "#c4473a", "#e0b43c", "#3f6fb5",
-  "#4f9a5a", "#efe6cf",
+  "#4f9a5a", "#efe6cf", "#3a3e44", "#fff1d6",
 ];
 const PALETTE_SIZE = 16;
 
-/** RGBA, 16 × 1: the texture props' uvs point at. */
+/** RGBA, 16 × 1: the texture props' uvs point at (alpha: cars.ts GLOW: a street lamp's lamp glows on the mains). */
 export const PROPS_PALETTE: Uint8Array = (() => {
   const out = new Uint8Array(4 * PALETTE_SIZE);
   PALETTE.forEach((hex, i) => {
     for (let c = 0; c < 3; c++) out[4 * i + c] = parseInt(hex.slice(1 + 2 * c, 3 + 2 * c), 16);
-    out[4 * i + 3] = 255;
+    out[4 * i + 3] = i === SWATCH.lamp ? GLOW.mains : GLOW.none;
   });
   return out;
 })();
 
 /** The models, by index: what a prop instance names. */
-export const PROPS = ["door", "table", "chair", "counter", "case", "shelf", "register"] as const;
+export const PROPS = ["door", "table", "chair", "counter", "case", "shelf", "register", "post"] as const;
 export type Prop = (typeof PROPS)[number];
 export const PROP = Object.fromEntries(PROPS.map((p, i) => [p, i])) as Record<Prop, number>;
 
 /** Each prop's footprint, m: across (x) and front to back (y). */
 export const PROP_SIZE: Record<Prop, [number, number]> = {
   door: [DOOR.width, 0.05], table: [0.8, 0.8], chair: [0.44, 0.44], counter: [1.0, 0.6], case: [1.0, 0.6],
-  shelf: [1.0, 0.4], register: [0.4, 0.35],
+  shelf: [1.0, 0.4], register: [0.4, 0.35], post: [0.6, 0.3],
 };
 
 export function propMeshes(): ModelMesh[] {
-  return [doorMesh(), tableMesh(), chairMesh(), counterMesh(false), counterMesh(true), shelfMesh(), registerMesh()];
+  return [doorMesh(), tableMesh(), chairMesh(), counterMesh(false), counterMesh(true), shelfMesh(), registerMesh(), postMesh()];
+}
+
+/** A street lamp's post (lamps.ts): a dark pole LAMP_HEIGHT m up to its lamp, a flat head over it, lit underneath. */
+function postMesh(): ModelMesh {
+  const b = new Builder(), h = LAMP_HEIGHT;
+  b.box(-0.07, 0.07, -0.07, 0.07, 0, h + 0.1, SWATCH.pole);
+  b.box(-0.3, 0.3, -0.15, 0.15, h + 0.1, h + 0.22, SWATCH.pole);
+  b.box(-0.26, 0.26, -0.12, 0.12, h + 0.04, h + 0.1, SWATCH.lamp);
+  return b.mesh();
 }
 
 /**

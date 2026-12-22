@@ -5,7 +5,8 @@
 //   graph overlay (toggle with G); radius: fixed load radius instead of the
 //   horizon; planes=0: no live air traffic; time, timescale: the game's clock
 //   (default the real clock ×60 since 1970: an hour a minute, the same for everyone; a promo's at its time, real speed);
-//   collapse=grid&since=<90m|6h|2d|3w>: that long after the grid went down (collapse.ts); sun=fixed:
+//   collapse=grid&since=<90m|6h|2d|3w>: that long after the grid went down (collapse.ts), or &in=<…>: it goes down
+//   that far ahead (90m: a minute and a half of play); sun=fixed:
 //   the old fixed sun; promo=<scene>: a sign-in background's staged shot (promo.ts);
 //   showroom[=<paint>|paints]: every car body in a row ahead of the camera, or in all its paints (showroom.ts); pick=1: the place picker
 //   (place-picker.ts), forgetting the remembered place; fightback=1: every driver whose car they take is armed and
@@ -36,7 +37,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, LAMP_HEIGHT, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -64,7 +65,7 @@ import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
-import { collapseFrom, dayOf, gridOn } from "./collapse.ts";
+import { collapseFrom, dayOf, gridOn, OUTAGE_ALERT } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
@@ -156,6 +157,8 @@ const MAX_DT = 0.1;  // s; a stalled tab must not teleport the camera
 const GAME_HOUR_S = 60;
 /** The light's lowest height (its direction's up): under the horizon in twilight, it's held here (none direct then). */
 const LOW_LIGHT = 0.02;
+/** Street lamps' posts are drawn this near (m); past it, their glowing heads alone. */
+const POST_DISTANCE = 400;
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
  * horizon to MOON_RISE_DEG up. The moon's disc by day: this opaque. */
 const MOON_FALLOFF = 1.5, MOON_RISE_DEG = 8, MOON_DAY_ALPHA = 0.45;
@@ -309,6 +312,8 @@ const clockOrigin = performance.now();
 const gameTime = () => new Date(clockStart === undefined ? Date.now() * timescale : clockStart + (performance.now() - clockOrigin) * timescale);
 /** ?collapse=<scenario>&since=<how long ago>: that long after day 0 (collapse.ts). */
 const collapse = collapseFrom(params, gameTime().getTime());
+/** Whether its emergency alert has come (or it started too long after for one). */
+let outageAlerted = false;
 /** ?clouds=<0..1>: the cloud cover, whatever the weather (to look at the clouds). */
 const cloudCover = params.has("clouds") ? Number(params.get("clouds")) : undefined;
 /** people=0: no pedestrians; with traffic=0, they stand where they start. */
@@ -1530,6 +1535,13 @@ async function start(): Promise<void> {
     }
     // The grid (collapse.ts): down, what runs on the mains is dark.
     light.mains = gridOn(collapse, gameTime().getTime()) ? 1 : 0;
+    // As it goes down (or soon after: they've just arrived), the phone's emergency alert, once.
+    if (collapse && light.mains === 0 && !outageAlerted) {
+      outageAlerted = true;
+      if (gameTime().getTime() - collapse.start < OUTAGE_ALERT.within) {
+        window.setTimeout(() => phone.alert(OUTAGE_ALERT.title, OUTAGE_ALERT.text), OUTAGE_ALERT.delay);
+      }
+    }
     nods.update(light.night);
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
@@ -1768,6 +1780,8 @@ async function start(): Promise<void> {
         addFurniture(propInstances, inside.furniture, g.model);
       }
     }
+    // Street lamps' posts, near enough to see.
+    for (const g of visible) if (g.lamps) addPosts(propInstances, g.lamps, g.model, f.eye);
     propRenderer.draw(f, sun, 0, propInstances);
     dev.mark("shops");
     let carTriangles = 0;
@@ -2622,6 +2636,15 @@ function addDoors(out: CarInstances, d: Doors, open: Float32Array, model: Float3
     const [ux, uy] = [d.ux[k]!, d.uy[k]!], slide = open[k]! * DOOR.width;
     const [x, y, z] = [d.x[k]! - uy * DOOR.inset + ux * slide, d.y[k]! + ux * DOOR.inset + uy * slide, d.z[k]!];
     addCar(out, door, { pos: toView(m, x, y, z), fwd: [m[0]! * uy - m[4]! * ux, m[1]! * uy - m[5]! * ux, m[2]! * uy - m[6]! * ux] });
+  }
+}
+
+/** A cell's street lamps' posts (its lamps' heads, x, y, z: lamps.ts) within POST_DISTANCE of the eye. */
+function addPosts(out: CarInstances, lamps: Float32Array, m: Float32Array, eye: ArrayLike<number>): void {
+  const post = PROPS.indexOf("post"), fwd: Vec3 = [m[4]!, m[5]!, m[6]!];
+  for (let i = 0; i < lamps.length; i += 3) {
+    const at = toView(m, lamps[i]!, lamps[i + 1]!, lamps[i + 2]! - LAMP_HEIGHT);
+    if (Math.hypot(at[0] - eye[0]!, at[1] - eye[1]!, at[2] - eye[2]!) < POST_DISTANCE) addCar(out, post, { pos: at, fwd });
   }
 }
 

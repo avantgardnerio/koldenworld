@@ -10,6 +10,7 @@
 // every frame from the loaded fine cells' road graphs and building footprints.
 
 import { edgeHalfWidth, type Buildings, type RoadGraph } from "@game/world";
+import { alertTone } from "./audio.ts";
 
 /** The map: m from the arrow to the map's sides; its size (CSS px), and where the arrow is (of its height, from the top). */
 const RANGE = 160;
@@ -30,6 +31,8 @@ export const HEARTS = 3;
 
 /** s a notification shows. */
 const NOTICE = 4;
+/** Seconds an emergency alert stays over the screen. */
+const ALERT = 25;
 
 /** The clock, read off a local time given as UTC (main.ts localTime). */
 const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "UTC" });
@@ -55,7 +58,8 @@ export class Phone {
     this.el.id = "phone";
     this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div>` +
       `<div class="scanner"><div><span class="app">scanner</span><span class="stars"></span></div><div class="status"></div></div>` +
-      `<div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div></div>` +
+      `<div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div>` +
+      `<div class="alert" hidden></div></div>` +
       `<div class="watch"><span class="app"><span class="bt">ᛒ</span> flipbit</span><span class="hearts"></span></div>` +
       `<div class="bank"><span class="app">vonmo</span><span class="balance"></span></div>`;
     parent.append(this.el);
@@ -71,6 +75,17 @@ export class Phone {
     this.canvas.style.width = `${SIZE.w}px`;
     this.canvas.style.height = `${SIZE.h}px`;
     this.ctx = this.canvas.getContext("2d")!;
+  }
+
+  /** An emergency alert (a Wireless Emergency Alert): over the whole screen, its tone sounding, for ALERT s. */
+  alert(title: string, text: string): void {
+    const el = this.el.querySelector<HTMLElement>(".alert")!;
+    el.innerHTML = "<b></b>";
+    el.firstElementChild!.textContent = title;
+    el.append(text);
+    el.hidden = false;
+    alertTone();
+    window.setTimeout(() => (el.hidden = true), ALERT * 1000);
   }
 
   /** Shows a notification (app: its name, as the rows show it) for NOTICE s. */

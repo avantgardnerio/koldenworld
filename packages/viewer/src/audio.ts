@@ -5,8 +5,9 @@
 // thud, a bright crash of noise and a scatter of tinkles; a blow on someone,
 // a dull thwack. Sirens wail, one for each car: a tone sweeping up and down,
 // each at its own pace (so they drift in and out of step), louder the nearer
-// its car (sirens). The audio context starts on the first sound (after a
-// click, so the browser allows it).
+// its car (sirens). A phone's emergency alert, the attention signal's two
+// tones in pulses (alertTone). The audio context starts on the first sound
+// (after a click, so the browser allows it).
 
 let ctx: AudioContext | undefined;
 let noise: AudioBuffer | undefined;
@@ -132,6 +133,32 @@ export function thwack(): void {
   hit.connect(lp).connect(hg).connect(c.destination);
   hit.start(t);
   hit.stop(t + 0.12);
+}
+
+/** An emergency alert's attention signal: two tones at once (Hz, the EAS pair), in pulses (on, off, s), this loud. */
+const ALERT = { tones: [853, 960], pulses: [2, 0.5, 1, 0.5, 1, 0.5, 2, 0.5, 1, 0.5, 1], gain: 0.12 };
+
+/** A phone's emergency alert (a Wireless Emergency Alert): the attention signal's pulses, about 10 s. */
+export function alertTone(): void {
+  const { c } = audio(), t0 = c.currentTime, g = c.createGain();
+  g.gain.setValueAtTime(0, t0);
+  let t = t0;
+  ALERT.pulses.forEach((s, k) => {
+    if (k % 2 === 0) {
+      g.gain.setValueAtTime(ALERT.gain, t);
+      g.gain.setValueAtTime(ALERT.gain, t + s - 0.02);
+      g.gain.linearRampToValueAtTime(0, t + s);
+    }
+    t += s;
+  });
+  g.connect(c.destination);
+  for (const f of ALERT.tones) {
+    const o = c.createOscillator();
+    o.frequency.value = f;
+    o.connect(g);
+    o.start(t0);
+    o.stop(t);
+  }
 }
 
 /**

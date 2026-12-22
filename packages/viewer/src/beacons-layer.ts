@@ -1,7 +1,8 @@
 // Aviation lights (world beacons.ts) at night: red points on the tall buildings' tops, sized by distance, flashing
 // about every two seconds (an L-864's 30 a minute, on a third of the time) in real time, a building's lights together
 // (their phase by where they are, to 60 m), its neighbours' not. Gathered every frame from the cells near (view frame)
-// and drawn after the scene, blended, depth tested. Holds GPU handles only.
+// and drawn after the scene, before the clouds: blended, depth tested and written (so clouds behind don't cover them).
+// Holds GPU handles only.
 
 import type { Frame } from "./flat-layer.ts";
 
@@ -103,9 +104,8 @@ export function createBeaconsLayer(gl: WebGL2RenderingContext): BeaconsLayer {
       gl.uniform1f(uAlpha, on);
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-      gl.depthMask(false);
+      // Depth written: the clouds (drawn after, depth tested) don't cover a light in front of them.
       gl.drawArrays(gl.POINTS, 0, count);
-      gl.depthMask(true);
       gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
     },

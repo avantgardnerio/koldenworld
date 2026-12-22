@@ -21,6 +21,11 @@ describe("collapse", () => {
     expect(dayOf(c, now)).toBe(1);
     expect(dayOf(c, 971 * H)).toBe(0);
     expect(collapseFrom(new URLSearchParams(""), now)).toBeUndefined();
+    // Or it's still ahead: the grid up until then.
+    const ahead = collapseFrom(new URLSearchParams("collapse=grid&in=90m"), now)!;
+    expect(ahead.start).toBe(now + 1.5 * H);
+    expect(gridOn(ahead, now)).toBe(true);
+    expect(gridOn(ahead, now + 2 * H)).toBe(false);
     expect(gridOn(undefined, now)).toBe(true);
   });
 });
