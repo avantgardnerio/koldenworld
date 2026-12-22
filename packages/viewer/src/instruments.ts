@@ -66,11 +66,14 @@ export interface DriveData {
   bearing: number;  // degrees clockwise from north
   wheel: number;    // −1 (left) .. 1
   pedal: number;    // −1 (brake) .. 1 (throttle)
+  fuel: number;     // the tank, 0 (empty) .. 1 (full)
 }
 
 const INK = "#f4fbff", OUTLINE = "rgb(10 20 30 / 0.75)", ACCENT = "#7fe0a0", BRAKE = "#ff7a6a";
 /** The waypoint's chevron: half its width (px), how far it keeps from the edge (px), its colour. */
 const WAYPOINT = { size: 14, margin: 40, color: "#ffb02e" };
+/** The fuel gauge goes amber below this share of a tank. */
+const FUEL_LOW = 0.15;
 const FONT = "system-ui, sans-serif";
 /** The red dot sight's reticle, like a Holosun's: a dot and a ring, MOA across, drawn this many times true size. */
 const RETICLE = "#ff2a1f", RETICLE_DOT = 2, RETICLE_RING = 32, RETICLE_SCALE = 3;
@@ -321,6 +324,12 @@ export class Instruments {
     this.stroke([[cx - ww / 2, wy], [cx + ww / 2, wy]], 2);
     this.stroke([[cx, wy - 4], [cx, wy + 4]], 1);
     this.stroke([[cx + (d.wheel * ww) / 2, wy - 8], [cx + (d.wheel * ww) / 2, wy + 8]], 3, ACCENT);
+    // The fuel gauge left of the dial: E at the bottom, F at the top, filled to the level; amber when low.
+    const fx = cx - r - 30, fh = r * 1.4, low = d.fuel < FUEL_LOW;
+    this.stroke([[fx, cy - fh / 2], [fx, cy + fh / 2]], 1);
+    if (d.fuel > 0) this.stroke([[fx, cy + fh / 2], [fx, cy + fh / 2 - d.fuel * fh]], 6, low ? WAYPOINT.color : ACCENT);
+    this.text("F", fx - 12, cy - fh / 2 - 6, 11, "center");
+    this.text("E", fx - 12, cy + fh / 2 - 6, 11, "center", low ? WAYPOINT.color : INK);
     // The pedal right of the dial: throttle up from the middle, brake down.
     const px = cx + r + 30, ph = r * 1.4;
     this.stroke([[px, cy - ph / 2], [px, cy + ph / 2]], 1);

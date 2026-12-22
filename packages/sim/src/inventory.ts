@@ -13,14 +13,16 @@
 // gun starts reloading itself on the next pull of the trigger. Out of spares,
 // an empty gun stays empty: rounds are found, or bought (GUN_GOODS, buy).
 
-export type ItemKind = "hands" | "pistol" | "p365xl" | "rifle";
-export type Caliber = "9mm" | "300blk";
+export type ItemKind = "hands" | "pistol" | "p365xl" | "rifle" | "ar15";
+export type Caliber = "9mm" | "300blk" | "556";
 
 export interface Gun {
   caliber: Caliber;
   magazine: number;  // rounds
   chamber?: boolean; // one more in the chamber: a fresh magazine into a gun with a round chambered holds magazine + 1
   handgun?: boolean; // held and drawn as a pistol
+  light?: boolean;   // a weapon-mounted light: on while it's aimed (its switch held)
+  fitted?: string;   // what's on it, as it's named
   interval: number;  // s between shots, at the fastest
   reload: number;    // s
   range: number;     // m a shot carries
@@ -32,16 +34,24 @@ export const ITEMS: Record<ItemKind, { name: string; gun?: Gun }> = {
   // A full-size 9 mm duty pistol (on a belt, its 18-round magazines in pouches); a SIG P365 XL, the concealed-carry
   // 9 mm (12-round flush magazine, one more chambered); an AR-style rifle in .300 Blackout with a folding stock (it
   // fits in the bag), semi-automatic: one shot a pull (a 125 gr bullet at about 2,200 ft/s).
-  pistol: { name: "9mm pistol", gun: { caliber: "9mm", magazine: 18, handgun: true, interval: 0.15, reload: 1.2, range: 200, energy: 500 } },
+  // The full-size duty pistol: a Walther PDP (18 + 1).
+  pistol: { name: "Walther PDP", gun: { caliber: "9mm", magazine: 18, chamber: true, handgun: true, light: true, fitted: "WML", interval: 0.15, reload: 1.2, range: 200, energy: 500 } },
   p365xl: {
     name: "P365 XL",
-    gun: { caliber: "9mm", magazine: 12, chamber: true, handgun: true, interval: 0.17, reload: 1.4, range: 150, energy: 470 },
+    gun: { caliber: "9mm", magazine: 12, chamber: true, handgun: true, light: true, fitted: "WML", interval: 0.17, reload: 1.4, range: 150, energy: 470 },
   },
   rifle: { name: "300blk folder", gun: { caliber: "300blk", magazine: 30, interval: 0.1, reload: 2.2, range: 400, energy: 1800 } },
+  // A general-purpose AR-15 in 5.56 (a 62 gr round at about 3,000 ft/s from a 16" barrel): a mid-power variable optic
+  // with an offset red dot, a MAWL (IR laser and illuminator, for night vision), a weapon light.
+  ar15: {
+    name: "AR-15",
+    gun: { caliber: "556", magazine: 30, chamber: true, light: true, fitted: "MPVO + dot · MAWL · WML", interval: 0.1, reload: 2.0, range: 600, energy: 1750 },
+  },
 };
 
 /** What's carried but not in hand: where it goes (a pocket; a backpack, so only with one), and its name. */
-export type KitKind = "keys" | "wallet" | "phone" | "flashlight" | "knife" | "tourniquet" | "gauze" | "lockpicks" | "nods" | "armor";
+export type KitKind = "keys" | "wallet" | "phone" | "flashlight" | "knife" | "tourniquet" | "gauze" | "lockpicks" | "nods" | "armor"
+  | "dutyBelt" | "plates";
 /** Each kind's name, and where it goes: a pocket (default), a backpack (only with one), or worn. */
 export const KIT: Record<KitKind, { name: string; pack?: boolean; worn?: boolean }> = {
   keys: { name: "keys" },
@@ -55,6 +65,11 @@ export const KIT: Record<KitKind, { name: string; pack?: boolean; worn?: boolean
   nods: { name: "night vision", pack: true },
   // Concealable soft armor, NIJ Level IIIA: stops handgun rounds (9 mm to .44 Magnum) over the torso, not rifle rounds.
   armor: { name: "soft armor (IIIA)", worn: true },
+  // The duty pistol's: a Safariland holster on a drop-leg strap, magazine pouches.
+  dutyBelt: { name: "duty belt (Safariland, drop-leg)", worn: true },
+  // A plate carrier: NIJ Level IV plates front and back (they stop rifle rounds, as soft armor doesn't), six rifle
+  // magazines on its front (a rifleman's 210 rounds, with the one in the rifle).
+  plates: { name: "plate carrier (Level IV, 6 mags)", worn: true },
 };
 /** Hand items that only go in a backpack (the folding rifle). */
 const PACKED: readonly ItemKind[] = ["rifle"];
@@ -78,7 +93,7 @@ export interface Inventory {
 /** Nothing but empty hands (selected), no money, no kit, no backpack. */
 export function createInventory(): Inventory {
   return {
-    items: ["hands"], selected: 0, rounds: [0], ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false },
+    items: ["hands"], selected: 0, rounds: [0], ammo: { "9mm": 0, "300blk": 0, "556": 0 }, suppressors: { "9mm": false, "300blk": false, "556": false },
     cooldown: 0, reloading: 0, money: 0, kit: [], pack: false,
   };
 }
@@ -130,6 +145,9 @@ export const held = (inv: Inventory): ItemKind => inv.items[inv.selected]!;
 
 /** The gun in their hand, if it's a gun. */
 export const heldGun = (inv: Inventory): Gun | undefined => ITEMS[held(inv)].gun;
+
+/** Whether `kind` is a long gun (shouldered, slung): a gun, not a handgun. */
+export const longGun = (kind: ItemKind): boolean => !!ITEMS[kind].gun && !ITEMS[kind].gun!.handgun;
 
 /** Takes slot i in hand (if there is one); switching stops a reload. */
 export function select(inv: Inventory, i: number): void {

@@ -66,8 +66,9 @@ import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
 import { pickHome } from "./home.ts";
+import { tankOf } from "./fuel.ts";
 import { indoors } from "./indoors.ts";
-import { AT, inArms, leftInHouse, stageSupplies, SUPPLIES, type Supplies } from "./supplies.ts";
+import { AT, CAMPING_PACK, ENVELOPE, IN_SAFE, inArms, leftInHouse, stageSupplies, SUPPLIES, WATERBOB, type Supplies } from "./supplies.ts";
 import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
 import { collapseFrom, dayOf, gridOn, OUTAGE_ALERT } from "./collapse.ts";
 import { createBeaconsLayer } from "./beacons-layer.ts";
@@ -76,7 +77,7 @@ import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
 import {
   BODY, buy, calling, canDeliver, COOL, createInventory, CRIMES, createWanted, drop, give, GUN_GOODS, HEIST, heistCut, heistJob, heistTake,
-  BODY_SPECS, carry, has, heldGun, ITEMS, KIT, type KitKind, lootCar, meetLine, nextBig, offerJob, OWNER, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
+  BODY_SPECS, carry, has, heldGun, ITEMS, KIT, type KitKind, longGun, lootCar, meetLine, nextBig, offerJob, OWNER, owned, payout, PICKUP_TRUCK, pickupJob, report, unloadJob, Rng, stepWanted, suppressed,
   drawStation, RADIO_OFF,
   type Crime, type Good, type Have, type Job, type JobKind,
 } from "@game/sim";
@@ -167,10 +168,26 @@ const POST_DISTANCE = 400;
 const WAYPOINT_ABOVE = 2;
 /** Within this far of the spot in front of their door (m), on foot, they've found it. */
 const AT_DOOR = 2;
+/** A rifleman's load: this many magazines, one in the rifle and the rest on his plate carrier (7 × 30 = 210 rounds). */
+const RIFLEMAN_MAGS = 7;
+/** A weapon light's beam, as a share of the handheld's on high (lamplight.ts BEAMS): a little shorter. */
+const WML_BEAM = 0.8;
+/** The kit line lists this many of the pack's things, then how many more. */
+const PACK_SHOWN = 3;
+/** Hours after day 0 the law still stands (people call 911 on a man with a gun); s between such calls at most. */
+const LAW_HOURS = 24, GUN_CALL_EVERY = 30;
+/** Hours after the grid goes down that the water tower keeps the pressure up (a placeholder for its own clock). */
+const PRESSURE_HOURS = 12;
+/** The prepper's truck: this share of a tank to start. */
+const TRUCK_FUEL = 0.5;
 /** A supply carried in their arms: its foot this high (m), held in front. */
 const CARRIED_UP = 0.6;
 /** What each supply's called, picking it up. */
-const SUPPLY_NAMES: Partial<Record<Prop, string>> = { bucket: "bucket of dry goods", radios: "radios", batteries: "batteries", jug: "water jug" };
+const SUPPLY_NAMES: Partial<Record<Prop, string>> = {
+  bucket: "bucket of dry goods", radios: "radios", batteries: "batteries", jug: "water jug", latrine: "latrine kit", jerry: "gas can",
+  pack: "camping pack", ecoflow: "EcoFlow", panels: "solar panels", rifleCase: "rifle case (the AR)", carrier: "plate carrier",
+  belt: "duty belt",
+};
 /** Soft armor (NIJ IIIA): the share of handgun hits it stops (those on the torso it covers; head and limbs it doesn't). */
 const ARMOR = { stops: 0.7 };
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
@@ -689,7 +706,7 @@ async function start(): Promise<void> {
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
   let within: {
     g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean;
-    cargo?: "open" | "crate" | "load"; supply?: number;
+    cargo?: "open" | "crate" | "load"; supply?: number; tub?: boolean; safe?: boolean; gearUp?: boolean;
   } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
@@ -751,8 +768,17 @@ async function start(): Promise<void> {
   } = { started: false, next: 0 };
   /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
   const flashlight = createFlashlight();
-  /** The last frame's time (performance.now() ms), for what runs down in real time. */
-  let lastReal: number | undefined;
+  /** The last frame's time (performance.now() ms), for what runs down in real time; the game's clock then (ms). */
+  let lastReal: number | undefined, lastGame: number | undefined;
+  /** Whether there's water pressure: always with the grid up; down, for as long as the tower holds (PRESSURE_HOURS). */
+  const waterPressure = () => !collapse || gameTime().getTime() - collapse.start < PRESSURE_HOURS * 3_600_000;
+  /**
+   * Whether the law still stands, in a collapse (the prepper's): before day 0, and for LAW_HOURS after (a placeholder
+   * for its own clock, by place). Outside a collapse the sandbox's own rules (crime) hold.
+   */
+  const lawStands = () => !!collapse && gameTime().getTime() - collapse.start < LAW_HOURS * 3_600_000;
+  /** When the next "man with a gun" call can come (performance.now() ms). */
+  let gunCallNext = 0;
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
   let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
   const dev = new DevPanel(gl);
@@ -1281,7 +1307,7 @@ async function start(): Promise<void> {
         const miss = () => (Math.random() - 0.5) * 3, to: Vec3 = hit ? [me[0], me[1], me[2] + 1.2] : [me[0] + miss(), me[1] + miss(), me[2] + 2 * Math.random()];
         effects.shot(toEcef(vf, from), toEcef(vf, to), hit, performance.now() / 1000);
         gunshot("pistol");
-        if (hit) hurt(vf, me, from, true);
+        if (hit) hurt(vf, me, from, "handgun");
       });
     }
     return seen;
@@ -1312,7 +1338,7 @@ async function start(): Promise<void> {
       effects.shot(toEcef(vf, from), toEcef(vf, aim), hit, performance.now() / 1000);
       gunshot("pistol");
       peopleView.scare(at, SCARED.shot, SCARED.seconds);
-      if (hit) hurt(vf, me, from, true);
+      if (hit) hurt(vf, me, from, "handgun");
     });
   };
   const fightFrame = new Float64Array(16);
@@ -1321,17 +1347,19 @@ async function start(): Promise<void> {
     [0, 1, 2].map((k) => vf.origin[k]! + vf.east[k]! * p[0] + vf.north[k]! * p[1] + vf.up[k]! * p[2]) as Vec3;
   /** Their guns, ammo and suppressors taken (busted, or dead). */
   const disarm = () => Object.assign(inventory, {
-    items: ["hands"], rounds: [0], selected: 0, reloading: 0, ammo: { "9mm": 0, "300blk": 0 }, suppressors: { "9mm": false, "300blk": false },
+    items: ["hands"], rounds: [0], selected: 0, reloading: 0, ammo: { "9mm": 0, "300blk": 0, "556": 0 }, suppressors: { "9mm": false, "300blk": false, "556": false },
   });
   // Their health, in hearts (the Flipbit's), healing a heart every HEAL s while no one's after them.
   let hearts = HEARTS, healIn = HEAL, lastShot = -Infinity;  // performance.now() ms of their last shot
   /** Hit by a shot from `from` (view frame): a heart gone (the screen flashes red); none left, they fall. */
-  const hurt = (vf: CellFrame, me: Vec3, from: Vec3, handgun = false) => {
-    // Soft armor (IIIA) stops a handgun round where it covers them (ARMOR: the torso's share of hits); it still hurts.
-    if (handgun && has(inventory, "armor") && Math.random() < ARMOR.stops) {
+  const hurt = (vf: CellFrame, me: Vec3, from: Vec3, round?: "handgun" | "rifle") => {
+    // Armor stops a round (not a car) where it covers them (ARMOR: the torso's share of hits); it still hurts. Soft
+    // armor (IIIA) a handgun's; plates (Level IV) a rifle's too.
+    const covered = !!round && (has(inventory, "plates") || (round === "handgun" && has(inventory, "armor")));
+    if (covered && Math.random() < ARMOR.stops) {
       hurtFlash.classList.add("hit");
       requestAnimationFrame(() => requestAnimationFrame(() => hurtFlash.classList.remove("hit")));
-      phone.notify("flipbit", "hit in the vest: it held");
+      phone.notify("flipbit", has(inventory, "plates") ? "hit in the plate: it held" : "hit in the vest: it held");
       return;
     }
     hearts--;
@@ -1563,6 +1591,20 @@ async function start(): Promise<void> {
     const realNow = performance.now(), realHours = Math.max(0, realNow - (lastReal ?? realNow)) / 3_600_000;
     lastReal = realNow;
     if (drain(flashlight, realHours)) phone.notify("flashlight", "batteries dead");
+    if (nods.drain(realHours)) phone.notify("night vision", "its AA is dead");
+    // The WaterBOB filling, in game time (a tap's gallons a minute), while the pressure holds.
+    const gameNow = gameTime().getTime(), gameMinutes = Math.max(0, gameNow - (lastGame ?? gameNow)) / 60_000;
+    lastGame = gameNow;
+    const bob = prepper.supplies;
+    if (bob?.filling) {
+      if (!waterPressure()) {
+        bob.filling = false;
+        phone.notify("water", `the pressure's gone: ${Math.floor(bob.water)} gal in the tub`);
+      } else if ((bob.water = Math.min(WATERBOB.gallons, bob.water + WATERBOB.perMinute * gameMinutes)) >= WATERBOB.gallons) {
+        bob.filling = false;
+        phone.notify("water", `WaterBOB full: ${WATERBOB.gallons} gal`);
+      }
+    }
     // Toward the light (shaders take n · sun) and its colours by the sun's height (light.ts): the sun by day, as long as
     // its direct light is strong, golden low down; through twilight still the sun's way, just under the horizon (no direct
     // light then: the sky glows where it went); at night the moon's, as strong as its phase, none with it down. The
@@ -1682,10 +1724,11 @@ async function start(): Promise<void> {
       if (showCars) traffic.headlights((x, y, z, fx, fy) => lamplight.addBeam(x, y, z, fx, fy));
       pursuit?.instances(vf, LIGHTS.red, (_, pose) => beam(pose));
       if (drive) beam(drive.pose(vf));
-      // Their flashlight, on (L), where they look.
-      if (foot && beamOf(flashlight) > 0) {
+      // Their flashlight, on (L), where they look; a weapon light while they aim a gun with one (its switch held).
+      const wml = !!foot?.aiming && !!heldGun(inventory)?.light;
+      if (foot && (beamOf(flashlight) > 0 || wml)) {
         const { pos, fwd } = foot.lookPose(vf), l = Math.hypot(fwd[0], fwd[1]) || 1;
-        lamplight.addBeam(pos[0], pos[1], pos[2], fwd[0] / l, fwd[1] / l, "flashlight", beamOf(flashlight));
+        lamplight.addBeam(pos[0], pos[1], pos[2], fwd[0] / l, fwd[1] / l, "flashlight", Math.max(beamOf(flashlight), wml ? WML_BEAM : 0));
       }
     }
     lamplight.end(dev.on("lamps") ? light.dusk : 0, ground);
@@ -1716,7 +1759,8 @@ async function start(): Promise<void> {
             const front = geo(vf, home.front);
             foot = onFoot(new OnFoot(front.lat, front.lon, Math.atan2(home.door[1] - home.front[1], home.door[0] - home.front[0]), loaded));
           }
-          foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation });
+          // His truck at half a tank: topping up's on his list.
+          foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation, fuel: TRUCK_FUEL * tankOf(PICKUP_TRUCK).tank });
           playerModel = pickupModel(Math.floor(Math.random() * CAR_PAINTS.length));
           // His front door opens onto the house's ground floor: a unit of its own, its walls cut for the doorway.
           const g = home.cell;
@@ -1726,7 +1770,7 @@ async function start(): Promise<void> {
             g.unitLayouts.push({ layout: "home", kind: "home", name: "home" });
             g.homeDoor = home.doorRow;
             // His supplies for the rally point, staged inside the door (supplies.ts).
-            prepper.supplies = stageSupplies(g.doors, home.doorRow);
+            prepper.supplies = stageSupplies(g.doors, home.doorRow, g.footprints);
             prepper.homeCell = g;
           }
         }
@@ -1742,6 +1786,15 @@ async function start(): Promise<void> {
     if (foot) {
       const [x, y] = foot.pose(vf).pos;
       foot.indoors = indoors(mapCells, x, y);
+    }
+    // Out in public with a gun in hand, or the plate carrier or duty belt on, while the law still stands (a collapse's
+    // first day): whoever sees it calls 911, a "man with a gun" call (crime: witnessed only), at most every so often.
+    if (foot && !foot.indoors && lawStands() && performance.now() >= gunCallNext) {
+      const shows = inventory.items[inventory.selected] !== "hands" || has(inventory, "plates") || has(inventory, "dutyBelt");
+      if (shows) {
+        gunCallNext = performance.now() + GUN_CALL_EVERY * 1000;
+        crime("gunCall", foot.pose(vf).pos);
+      }
     }
     // The sun's shadows near the camera (shadow.ts): the fine cells' ground, buildings and trees in its map's reach,
     // seen from the sun, in camera view or not (what's behind the camera casts shadows in front of it).
@@ -1854,9 +1907,25 @@ async function start(): Promise<void> {
         for (let i = 0; i < SUPPLIES.length; i++) {
           if (sup.at[i] !== AT.house) continue;
           const p = toView(hc.model, sup.x[i]!, sup.y[i]!, sup.z[i]!), d = Math.hypot(p[0] - walker[0], p[1] - walker[1]);
-          if (d < near) [near, within] = [d, { sign: -1, action: `pick up the ${SUPPLY_NAMES[SUPPLIES[i]!]}`, supply: i }];
+          const kind = SUPPLIES[i]!, action = kind === "cash" ? "take the cash" : `pick up the ${SUPPLY_NAMES[kind]}`;
+          if (d < near) [near, within] = [d, { sign: -1, action, supply: i }];
         }
       } else if (held >= 0 && foot.car && foot.nearCar) within = { sign: -1, action: "load it in the truck", supply: held };
+      // At the truck, empty-handed, with the safe's gear in its bed: gear up.
+      if (!within && held < 0 && foot.car && foot.nearCar && SUPPLIES.some((k, i) => sup.at[i] === AT.truck && IN_SAFE.includes(k))) {
+        within = { sign: -1, action: "gear up from the truck", gearUp: true };
+      }
+      // The gun safe, opened (empty-handed).
+      const safe = toView(hc.model, ...sup.safe);
+      if (!within && held < 0 && !sup.safeOpen && Math.hypot(safe[0] - walker[0], safe[1] - walker[1]) < JOB.reach + 0.5) {
+        within = { sign: -1, action: "open the gun safe", safe: true };
+      }
+      // The tub: his WaterBOB put in and filled (empty-handed), or how it's coming along.
+      const tub = toView(hc.model, ...sup.tub);
+      if (!within && held < 0 && Math.hypot(tub[0] - walker[0], tub[1] - walker[1]) < JOB.reach + 0.6 && sup.water < WATERBOB.gallons) {
+        within = sup.filling ? { sign: -1, action: `filling the WaterBOB: ${Math.floor(sup.water)} gal` }
+          : { sign: -1, action: "put in the WaterBOB and fill it", tub: true };
+      }
     }
     // The pilot, at a pickup.
     const scene = walker && foot && !foot.aiming && !within ? pickupScene(vf) : undefined;
@@ -1912,6 +1981,11 @@ async function start(): Promise<void> {
         const fl = Math.hypot(p.fwd[0]!, p.fwd[1]!) || 1, [fx, fy] = [p.fwd[0]! / fl, p.fwd[1]! / fl], [rx, ry] = [fy, -fx];
         return { pos: [p.pos[0]! + rx * x + fx * ahead, p.pos[1]! + ry * x + fy * ahead, p.pos[2]! + up] as Vec3, fwd: [fx, fy, 0] as Vec3 };
       };
+      // The tub, and the WaterBOB in it once there's water in it.
+      const tub = { pos: toView(m, ...s.tub), fwd };
+      addCar(propInstances, PROPS.indexOf("tub"), tub);
+      if (s.water > 0) addCar(propInstances, PROPS.indexOf("waterbob"), tub);
+      addCar(propInstances, PROPS.indexOf("safe"), { pos: toView(m, ...s.safe), fwd });
       let bed = 0;
       for (let i = 0; i < SUPPLIES.length; i++) {
         const prop = PROPS.indexOf(SUPPLIES[i]!);
@@ -2059,7 +2133,7 @@ async function start(): Promise<void> {
       // The gun in hand, its suppressor on if they've one for it (not seen from their eyes: their figure isn't drawn).
       const can = suppressed(inventory) ? 1 : 0;
       if (ITEMS[foot.holding].gun?.handgun && !foot.firstPerson) pistolRenderers[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
-      if (foot.holding === "rifle" && !foot.firstPerson) {
+      if (longGun(foot.holding) && !foot.firstPerson) {
         // Slung; shouldered aiming, patrol ready otherwise.
         slingRenderer.draw(f, sun, ROAD_BIAS, playerInstances);
         (foot.aiming ? rifleRenderers : rifleCarryRenderers)[can]!.draw(f, sun, ROAD_BIAS, playerInstances);
@@ -2205,7 +2279,7 @@ async function start(): Promise<void> {
     if (dev.on("instruments")) instruments.draw(
       foot ? undefined
         : { bearing: (-yaw * 180) / Math.PI, pitch, speed: groundSpeed, climb, altitude: camera.h, agl, ground: below, lat: camera.lat, lon: camera.lon },
-      drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal },
+      drive && { kmh: drive.kmh, bearing: 90 - (drive.car.heading * 180) / Math.PI, wheel, pedal, fuel: drive.tankShare },
       foot && (within ? `Click: ${within.action}` : traffic.gunpoint > 0 ? "Holding them…" : foot.nearCar || traffic.held(foot.pose(vf).pos, ENTER) ? "F: get in" : foot.car ? undefined : "V: fly"),
       foot && handData(foot, flashlight),
       waypoint,
@@ -2339,14 +2413,54 @@ async function start(): Promise<void> {
         within = undefined;
         input.fire = 0;
       }
+      // The gun safe opened: what's in it out in front of it, to carry to the truck (none of it hides under a shirt).
+      if (input.fire && within?.safe && prepper.supplies) {
+        const s = prepper.supplies;
+        s.safeOpen = true;
+        SUPPLIES.forEach((k, i) => { if (s.at[i] === AT.safe) s.at[i] = AT.house; });
+        phone.notify("gun safe", "the AR in its case, the plate carrier, the duty belt: they don't hide, so into the truck");
+        within = undefined;
+        input.fire = 0;
+      }
+      // Gearing up from the truck: the plate carrier on (six magazines on it: a rifleman's 210 rounds with the one in
+      // the AR), the duty belt on (the PDP in its holster, two spares), the AR out of its case.
+      if (input.fire && within?.gearUp && prepper.supplies) {
+        const s = prepper.supplies, gear: string[] = [];
+        SUPPLIES.forEach((k, i) => {
+          if (s.at[i] !== AT.truck || !IN_SAFE.includes(k)) return;
+          s.at[i] = AT.gone;
+          if (k === "rifleCase") give(inventory, "ar15", RIFLEMAN_MAGS * ITEMS.ar15.gun!.magazine + 1);
+          if (k === "carrier") carry(inventory, "plates");
+          if (k === "belt") {
+            give(inventory, "pistol", 3 * ITEMS.pistol.gun!.magazine + 1);
+            carry(inventory, "dutyBelt");
+          }
+          gear.push(SUPPLY_NAMES[k]!);
+        });
+        phone.notify("geared up", gear.join(" · "));
+        within = undefined;
+        input.fire = 0;
+      }
+      // The WaterBOB in the tub, filling, if there's pressure.
+      if (input.fire && within?.tub && prepper.supplies) {
+        if (waterPressure()) prepper.supplies.filling = true;
+        else phone.notify("water", "no pressure: the tower's drained");
+        within = undefined;
+        input.fire = 0;
+      }
       // A supply picked up, or the one in their arms loaded into the truck (the phone counting what's left).
       if (input.fire && within?.supply !== undefined && prepper.supplies) {
-        const s = prepper.supplies, i = within.supply;
-        if (s.at[i] === AT.house) s.at[i] = AT.arms;
-        else {
+        const s = prepper.supplies, i = within.supply, kind = SUPPLIES[i]!;
+        if (s.at[i] === AT.house && kind === "cash") {
+          s.at[i] = AT.gone;
+          inventory.money += ENVELOPE;
+          phone.notify("wallet", `+$${ENVELOPE.toLocaleString()} cash, small bills`);
+        } else if (s.at[i] === AT.house) {
+          s.at[i] = AT.arms;
+          if (kind === "pack") phone.notify("camping pack", CAMPING_PACK.join(" · "));
+        } else {
           s.at[i] = AT.truck;
-          const left = leftInHouse(s);
-          phone.notify("supplies", left > 0 ? `${left} more to load` : "all loaded: text the parish, then the rally point");
+          phone.notify("supplies", `the ${SUPPLY_NAMES[kind]} in the truck; ${leftInHouse(s)} still at home`);
         }
         within = undefined;
         input.fire = 0;
@@ -2507,6 +2621,7 @@ async function start(): Promise<void> {
       dropSign(foot);
       const vf = viewFrame(camera), [x, y, , fx, fy, model] = smashed, [lon, lat] = enuUnprojection(vf)(x!, y!);
       drive = new Drive(lat, lon, Math.atan2(fy!, fx!), loaded, BODY_SPECS[bodyOf(model!)]);
+      drive.fuel *= 0.1 + 0.85 * Math.random();  // however much its driver had in it
       drive.station = smashed[6 + OWNER - 1]!;  // on the owner's station
       playerModel = model!;
       stolen = true;
@@ -2550,7 +2665,7 @@ async function start(): Promise<void> {
       effects.shot(muzzle, end, hit, performance.now() / 1000);
       peopleView.scare(a, heard, SCARED.seconds);
       if (t >= 0) peopleView.scare(ecefToLocal(vf, end), SCARED.near, SCARED.seconds);
-      gunshot(whoosh ? "whoosh" : can ? "suppressed" : gun === "rifle" ? "rifle" : "pistol");
+      gunshot(whoosh ? "whoosh" : can ? "suppressed" : longGun(gun) ? "rifle" : "pistol");
     };
     return o;
   };
@@ -2703,12 +2818,14 @@ function handData(foot: OnFoot, light: Flashlight): HandData {
     : `${KIT[k].name} (${light.mode < 0 ? "off" : HL_X.modes[light.mode]!.name} · ${Math.round(100 * light.battery)}%)`;
   const where = (pack: boolean, worn: boolean) => inv.kit.filter((k) => !!KIT[k].pack === pack && !!KIT[k].worn === worn).map(name);
   const [pockets, packed, worn] = [where(false, false), where(true, false), where(false, true)];
+  // A full pack's too long to list: its first few, and how many more.
+  const pack = packed.length > PACK_SHOWN ? `${packed.slice(0, PACK_SHOWN).join(" · ")} (+${packed.length - PACK_SHOWN})` : packed.join(" · ");
   const kit = inv.kit.length === 0 ? "" : (worn.length ? `wearing: ${worn.join(" · ")}   ` : "") + `pockets: ${pockets.join(" · ")}`
-    + (inv.pack ? `   pack: ${packed.join(" · ") || "—"}` : "");
+    + (inv.pack ? `   pack: ${pack || "—"}` : "");
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
   const mags = inv.items.flatMap((k, i) => {
     const g = ITEMS[k].gun;
-    return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.ammo[g.caliber], rifle: k === "rifle", inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
+    return g ? [{ rounds: inv.rounds[i]!, magazine: g.magazine, spare: inv.ammo[g.caliber], rifle: longGun(k), inHand: i === inv.selected, reloading: i === inv.selected && inv.reloading > 0 }] : [];
   });
   return { slots: inv.items.map((k) => ITEMS[k].name), selected: inv.selected, rounds, mags, kit, crosshair: !!gun, aiming: foot.aiming, sway: foot.sway };
 }

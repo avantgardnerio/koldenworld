@@ -8,6 +8,7 @@
 import { forwardSpeed, placeVehicle, RADIO_OFF, SEDAN, stepVehicle, type CarSpec, type DriveInput, type Vehicle } from "@game/sim";
 import { enuFrame, frameToFrame, type Frame, type Vec3 } from "@game/world";
 import { fromYawPitch } from "./camera.ts";
+import { burn, tankOf } from "./fuel.ts";
 import type { GlobeCamera } from "./globe-camera.ts";
 import { LocalWorld, type LoadedWorld } from "./local-world.ts";
 
@@ -24,6 +25,7 @@ export interface Parked {
   heading: number;
   spec: CarSpec;  // what kind of car
   station: number;  // the radio's (sim's STATIONS; RADIO_OFF: off), as it was left
+  fuel?: number;  // L in its tank (fuel.ts); unknown: full
 }
 
 export class Drive {
@@ -31,6 +33,8 @@ export class Drive {
   readonly local: LocalWorld;
   /** The radio's station (sim's STATIONS; RADIO_OFF: off): set by whoever gets in, kept when it's parked. */
   station: number = RADIO_OFF;
+  /** L in its tank (fuel.ts): full to start; empty, no throttle. */
+  fuel: number;
   private yaw: number;  // the camera's heading, radians counterclockwise from east
   private tilt = 0;     // the camera's share of the car's pitch, radians (lagging it)
   private w: LoadedWorld;
@@ -41,17 +45,27 @@ export class Drive {
     this.local = new LocalWorld(lat, lon, w);
     this.car = placeVehicle(0, 0, heading, this.local, spec);
     this.yaw = heading;
+    this.fuel = tankOf(spec).tank;
   }
 
   /** Back in a parked car. */
   static from(p: Parked, w: LoadedWorld): Drive {
     const d = new Drive(p.lat, p.lon, p.heading, w, p.spec);
     d.station = p.station;
+    if (p.fuel !== undefined) d.fuel = p.fuel;
     return d;
   }
 
+  /** How full its tank is, 0..1. */
+  get tankShare(): number {
+    return this.fuel / tankOf(this.car.spec).tank;
+  }
+
   step(input: DriveInput, dt: number): void {
-    stepVehicle(this.car, input, dt, this.local);
+    // Out of fuel, the engine's dead: no throttle (braking still works).
+    const [x0, y0] = [this.car.x, this.car.y];
+    stepVehicle(this.car, this.fuel > 0 ? input : { ...input, throttle: Math.min(0, input.throttle) }, dt, this.local);
+    if (this.fuel > 0) this.fuel = burn(this.car.spec, this.fuel, Math.hypot(this.car.x - x0, this.car.y - y0), dt);
     // The camera turns toward the car's heading (the short way round).
     const d = Math.atan2(Math.sin(this.car.heading - this.yaw), Math.cos(this.car.heading - this.yaw));
     this.yaw += d * Math.min(1, CHASE.lag * dt);
@@ -81,7 +95,7 @@ export class Drive {
     // Its heading carried from the anchor's ENU frame into the one where it stands.
     const there = enuFrame({ lat, lon, h: 0 }), m = frameToFrame(this.local.anchorFrame, there);
     const [dx, dy] = [m[0]! * Math.cos(c.heading) + m[4]! * Math.sin(c.heading), m[1]! * Math.cos(c.heading) + m[5]! * Math.sin(c.heading)];
-    return { lat, lon, heading: Math.atan2(dy, dx), spec: c.spec, station: this.station };
+    return { lat, lon, heading: Math.atan2(dy, dx), spec: c.spec, station: this.station, fuel: this.fuel };
   }
 
   /**

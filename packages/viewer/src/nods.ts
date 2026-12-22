@@ -20,11 +20,18 @@ const GRAIN = `url("data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>`,
 )}")`;
 
+/** Hours a PVS-14 runs on its one AA. */
+const BATTERY_HOURS = 50;
+
 export interface Nods {
   readonly on: boolean;
+  /** Its AA's charge, 0..1. */
+  readonly battery: number;
   toggle(): void;
   /** Every frame: how far into night it is (light.ts), for the gain. */
   update(night: number): void;
+  /** Runs it `hours` (real time; on, it drains); whether it just went flat (and so off). */
+  drain(hours: number): boolean;
 }
 
 export function createNods(canvas: HTMLCanvasElement): Nods {
@@ -39,15 +46,31 @@ export function createNods(canvas: HTMLCanvasElement): Nods {
   lens.style.setProperty("mask-image", `${circle(`${r}vh`)}, ${circle(`${r + apart}vh`)}`);
   const grain = document.createElement("div");
   Object.assign(grain.style, { position: "absolute", inset: "0", backgroundImage: GRAIN, opacity: "0.14" });
-  lens.append(grain);
+  // Its battery, low in the view, as a tube's readout.
+  const readout = document.createElement("div");
+  Object.assign(readout.style, {
+    position: "absolute", left: "0", right: "0", bottom: "12%", textAlign: "center", font: "600 12px system-ui, sans-serif",
+    color: "rgb(230 240 255 / 0.7)", letterSpacing: "0.05em",
+  });
+  lens.append(grain, readout);
   canvas.parentElement!.append(lens);
-  let on = false, gain = -1;
+  let on = false, gain = -1, battery = 1;
   return {
     get on() { return on; },
+    get battery() { return battery; },
     toggle() {
-      on = !on;
+      on = !on && battery > 0;
       lens.style.display = on ? "block" : "none";
       gain = -1;
+    },
+    drain(hours) {
+      if (!on) return false;
+      battery = Math.max(0, battery - hours / BATTERY_HOURS);
+      readout.textContent = `▮ ${Math.ceil(100 * battery)}%`;
+      if (battery > 0) return false;
+      on = false;
+      lens.style.display = "none";
+      return true;
     },
     update(night) {
       if (!on) return;

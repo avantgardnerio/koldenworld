@@ -27,7 +27,7 @@
 // sizes. Shots go where it is.
 
 import {
-  createInventory, fire, held, heldGun, placeWalker, reload, select, stepInventory, stepWalker, WALKER, walkerGait,
+  createInventory, fire, held, heldGun, longGun, placeWalker, reload, select, stepInventory, stepWalker, WALKER, walkerGait,
   type Inventory, type ItemKind, type Walker,
 } from "@game/sim";
 import { enuProjection, geodeticToEcef, MUZZLE, SHOULDER, type Frame, type Vec3 } from "@game/world";
@@ -209,7 +209,7 @@ export class OnFoot {
     const [fx, fy] = [Math.cos(this.yaw), Math.sin(this.yaw)];
     const s: Vec3 = [w.x + fy * MUZZLE.x, w.y - fx * MUZZLE.x, w.z + SHOULDER];
     this.aimPitch = Math.atan2(end[2] - s[2], Math.hypot(end[0] - s[0], end[1] - s[1]));
-    const arm = SHOULDER - (this.holding === "rifle" ? MUZZLE.rifleZ : MUZZLE.z), ca = Math.cos(this.aimPitch);
+    const arm = SHOULDER - (longGun(this.holding) ? MUZZLE.rifleZ : MUZZLE.z), ca = Math.cos(this.aimPitch);
     const muzzle: Vec3 = [s[0] + fx * arm * ca, s[1] + fy * arm * ca, s[2] + arm * Math.sin(this.aimPitch)];
     this.sinceShot = 0;
     const ecef = (p: Vec3) => geodeticToEcef({ ...this.local.geodetic(p[0], p[1]), h: p[2] });
@@ -325,7 +325,7 @@ export class OnFoot {
   instance(view: Frame, out: PersonInstances): void {
     const { pos, fwd } = this.pose(view), w = this.walker;
     // A gun not aimed: a pistol carried at the side, a rifle in patrol ready; aimed, raised. A sign: both hands on it.
-    const rifle = this.holding === "rifle";
+    const rifle = longGun(this.holding);
     const pose = this.aiming ? (rifle ? POSE.aimRifle : POSE.aim) : rifle || this.carrying ? POSE.patrol
       : heldGun(this.inventory) ? POSE.carry : POSE.upright;
     out.data.set([...pos, ...fwd, w.phase, walkerGait(w), pose, this.aimPitch, PLAYER_LOOK], 0);

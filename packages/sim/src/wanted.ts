@@ -10,6 +10,7 @@
 
 /** Each crime's stars. */
 export const CRIMES = {
+  gunCall: 1,       // seen in public with a gun out, or armor on: a "man with a gun" call
   vandalism: 1,     // a window smashed with no one in the car
   carjack: 2,       // a car taken with a sign
   gunfire: 2,       // a gun fired in public
