@@ -35,7 +35,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -63,6 +63,7 @@ import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight } from "./lamplight.ts";
+import { createBeaconsLayer } from "./beacons-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
@@ -393,6 +394,8 @@ interface CellGpu {
   farTrees?: boolean;   // this frame: drawn as their far meshes
   streetSigns?: StreetSigns;  // the street name signs, gone or not
   lamps?: Float32Array;       // its street lamps' heads, x, y, z (world lamps.ts)
+  beacons?: Float32Array;     // aviation lights on its tall buildings, x, y, z (world beacons.ts)
+  massingBeacons?: { lights: Float32Array; child: Uint8Array };  // a coarse tile's, on its massing, and their fine cells
   shopSigns?: TextBox[];      // the business signs, as boxes (to redraw the signs when one's yanked)
   roads?: RoadGraph;          // a fine cell's roads and building footprints, for the phone's map
   footprints?: Buildings;
@@ -459,9 +462,11 @@ async function start(): Promise<void> {
       const mesh = await ground, massing = v && t ? groundFromArrow(v, t) : undefined;
       // The ground's reach, up to the tallest roof.
       const sphere = bounds(mesh.positions, reach(mesh.positions, 3), massing?.positions);
+      const drawn = surface(mesh.positions, mesh.indices);
       return {
         frame, coarse: true, far: !coarseTile, missing: false, model: new Float32Array(16), terrain: flatTerrain(),
-        surface: surface(mesh.positions, mesh.indices),
+        surface: drawn,
+        massingBeacons: massing && massingBeacons(massing),
         ground: createSolidLayer(gl!, coarseTile ? { ...mesh, glow: streetGlow(mesh, massing?.ranges ?? []) } : mesh,
           GROUND, undefined, undefined, natural), ...sphere,
         massing: massing && createSolidLayer(gl!, massing, MASSING),
@@ -545,7 +550,7 @@ async function start(): Promise<void> {
         (x, y) => { const [lon, lat] = toLonLat(x, y); return treeStand(lat, lon); },
       )),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, lamps, shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
+      streetSigns: signTable, lamps, beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
@@ -1378,6 +1383,7 @@ async function start(): Promise<void> {
   const starsLayer = createStarsLayer(gl, brightStars());
   const nods = createNods(canvas);
   const lamplight = createLamplight(gl);
+  const beacons = createBeaconsLayer(gl);
   const skyLayer = createSkyLayer(gl, [GROUND[3 * 3]!, GROUND[3 * 3 + 1]!, GROUND[3 * 3 + 2]!]);  // grass: KINDS' 4th
   // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
   const weather = fixedSun ? undefined : new Weather(cloudCover);
@@ -1922,6 +1928,16 @@ async function start(): Promise<void> {
     // The stars, then the sun's disc and the moon's, behind everything drawn (the sun's gone once it's under the horizon).
     if (!fixedSun && dev.on("sky")) starsLayer.draw(f, camera.lat, sidereal, light.night, moonlight, h);
     lamplight.drawHeads(f, h);
+    // Aviation lights on the tall buildings: the fine cells', and the coarse tiles' massing's where their own aren't.
+    beacons.begin();
+    if (light.dusk > 0) {
+      for (const g of visible) {
+        if (g.beacons) beacons.add(g.beacons, g.model);
+        const mb = g.massingBeacons, kids = g.children;
+        if (mb && kids) beacons.add(mb.lights, g.model, (k) => { const c = streamer.get(kids[mb.child[k]!]!); return !!c && !c.missing; });
+      }
+    }
+    beacons.draw(f, light.dusk, h);
     sunLayer.draw(f, disc, h);
     if (moonDisc) sunLayer.draw(f, moonDir, h, moonDisc);
     // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.
@@ -2187,8 +2203,18 @@ async function start(): Promise<void> {
   const keys = attachInput(canvas, wake);
   document.addEventListener("pointerlockchange", () => { if (!menu.isOpen) wake(); });  // back from the menu
   if (moving) wake();  // the traffic drives off from the start
-  // The sun moves: an idle view is redrawn every so often (about each quarter degree of sun, at most every 10 s).
-  if (!fixedSun) setInterval(() => { if (!running) render(); }, Math.max(100, Math.min(10_000, 60_000 / timescale)));
+  // The sun moves: an idle view is redrawn every so often (about each quarter degree of sun, at most every 10 s); at
+  // night, ten times a second, for the aviation lights' flashing.
+  const idleEvery = Math.max(100, Math.min(10_000, 60_000 / timescale));
+  let idleDrawn = 0;
+  if (!fixedSun) {
+    setInterval(() => {
+      const now = performance.now();
+      if (running || (light.dusk <= 0 && now - idleDrawn < idleEvery)) return;
+      idleDrawn = now;
+      render();
+    }, 100);
+  }
 
   // V: drive a car from the ground under the camera, facing its way; V again (driving or on foot): fly on from the
   // camera. F: out of the car, on foot beside it; back in, near it; flying, on foot on the ground under the camera.

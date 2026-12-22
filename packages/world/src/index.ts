@@ -6,6 +6,7 @@ export {
 export { solarAngles, SUN_FADE_DEG, sunAt, type SunState } from "./sun.ts";
 export { moonAt, type MoonState } from "./moon.ts";
 export { LAMP_HEIGHT, streetLamps } from "./lamps.ts";
+export { buildingBeacons, massingBeacons, TALL } from "./beacons.ts";
 export { brightStars, siderealAngle, type Stars } from "./stars.ts";
 export {
   cellCenter, cellChildren, cellContains, cellCorners, cellEdgeNeighbors, cellFace, cellFrame, cellFromInt64,
