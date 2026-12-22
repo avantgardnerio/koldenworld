@@ -11,6 +11,7 @@ import type { ModelMesh } from "@game/world";
 import type { Frame } from "./flat-layer.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 import { castLastFrame, depthProgram, keep, kept, SHADOW_GLSL } from "./shadow.ts";
+import { LAMP_GLSL } from "./lamplight.ts";
 
 const VERTEX = `#version 300 es
 uniform mat4 u_view;
@@ -51,6 +52,7 @@ uniform vec2 u_fog;
 uniform vec3 u_sun;
 ${LIGHT_GLSL}
 ${SHADOW_GLSL}
+${LAMP_GLSL}
 in vec3 v_world;
 in vec3 v_normal;
 in vec2 v_uv;
@@ -64,7 +66,7 @@ void main() {
   float direct = facing * sunlight;
   float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.25 * (1.0 - sunlight));
   vec4 t = texture(u_tex, v_uv);
-  vec3 c = t.rgb * light * tint(direct);
+  vec3 c = t.rgb * (light * tint(direct) + lamplight(v_world));
   // Swatches that glow (their alpha: world cars.ts GLOW): lamps once the sun's down, a lit light bar always.
   float a = t.a * 255.0;
   c = mix(c, t.rgb * 1.3, a < 250.5 ? u_lamps : a < 251.5 ? 1.0 : 0.0);
@@ -261,6 +263,7 @@ export function createCarRenderer(gl: WebGL2RenderingContext, models: CarModels,
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
       f.shadows?.bind(p);
+      f.lamps?.bind(p);
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);
       gl.activeTexture(gl.TEXTURE0);

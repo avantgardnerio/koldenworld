@@ -13,6 +13,7 @@ import { CLOUD_GLSL, NO_CLOUDS, setCloudUniforms } from "./weather.ts";
 import { FIELD_STYLES } from "./style.ts";
 import { LIGHT_GLSL, setLightUniforms } from "./light.ts";
 import { depthProgram, SHADOW_GLSL } from "./shadow.ts";
+import { LAMP_GLSL } from "./lamplight.ts";
 
 /** Natural ground's colors above the plains (forest, tundra, rock, snow) and its bands (style.ts terrainStyle). */
 export interface TerrainStyle {
@@ -249,6 +250,7 @@ uniform float u_golden;   // how golden the hour is, or how far into night (ligh
 ${CLOUD_GLSL}
 ${LIGHT_GLSL}
 ${SHADOW_GLSL}
+${LAMP_GLSL}
 in vec3 v_world;
 in float v_height;
 in vec3 v_ecef;
@@ -496,8 +498,8 @@ void main() {
     }
   }
   float d = distance(v_world, u_eye);
-  // Lamplight is its own light: over the lit surface, not lit by the sun.
-  vec3 shaded = mix(surface * light * tint(direct), LAMP, 0.9 * clamp(lamp * u_golden, 0.0, 1.0));
+  // Lamplight is its own light: over the lit surface, not lit by the sun. The street lamps' (lamplight.ts) adds.
+  vec3 shaded = mix(surface * (light * tint(direct) + lamplight(v_world)), LAMP, 0.9 * clamp(lamp * u_golden, 0.0, 1.0));
   color = vec4(mix(shaded, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
@@ -617,6 +619,7 @@ export function createSolidLayer(
       gl.uniform3fv(uSky, f.sky);
       setLightUniforms(gl, p, f.light);
       f.shadows?.bind(p);
+      f.lamps?.bind(p);
       gl.uniform1f(uGolden, Math.max(f.light.golden, f.light.night));
       gl.uniform2f(uFog, f.fog[0], f.fog[1]);
       gl.uniform3f(uSun, sun[0], sun[1], sun[2]);

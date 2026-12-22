@@ -14,6 +14,7 @@
 import type { Light } from "./light.ts";
 import type { Clouds } from "./weather.ts";
 import type { Shadows } from "./shadow.ts";
+import type { Lamplight } from "./lamplight.ts";
 
 export const MAX_MATERIALS = 16;
 
@@ -68,6 +69,7 @@ export interface Frame {
   clouds?: Clouds;     // the cloud layer, for the ground's shadows (weather.ts)
   paint?: boolean;     // the watercolour look (paint.ts): the ground paints its grass as a meadow
   shadows?: Shadows;   // the sun's shadow map near the camera (shadow.ts)
+  lamps?: Lamplight;   // the lamps' light near the camera (lamplight.ts)
 }
 
 export interface FlatLayer {
