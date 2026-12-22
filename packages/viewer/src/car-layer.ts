@@ -63,7 +63,11 @@ void main() {
   float sunlight = facing > 0.0 ? sunlit(v_world, n) : 1.0;
   float direct = facing * sunlight;
   float light = (0.55 + 0.45 * direct + 0.08 * n.z) * (1.0 - 0.25 * (1.0 - sunlight));
-  vec3 c = texture(u_tex, v_uv).rgb * light * tint(direct);
+  vec4 t = texture(u_tex, v_uv);
+  vec3 c = t.rgb * light * tint(direct);
+  // Swatches that glow (their alpha: world cars.ts GLOW): lamps once the sun's down, a lit light bar always.
+  float a = t.a * 255.0;
+  c = mix(c, t.rgb * 1.3, a < 250.5 ? u_lamps : a < 251.5 ? 1.0 : 0.0);
   float d = distance(v_world, u_eye);
   color = vec4(mix(c, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;

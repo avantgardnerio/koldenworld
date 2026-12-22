@@ -61,6 +61,7 @@ import { lightAt, MOON_DEG, MOON_DISC, type Light } from "./light.ts";
 import { createShadows } from "./shadow.ts";
 import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
+import { createNods } from "./nods.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
@@ -1368,6 +1369,7 @@ async function start(): Promise<void> {
   const contrailLayer = showPlanes ? createContrailLayer(gl) : undefined;
   const sunLayer = createSunLayer(gl);
   const starsLayer = createStarsLayer(gl, brightStars());
+  const nods = createNods(canvas);
   const skyLayer = createSkyLayer(gl, [GROUND[3 * 3]!, GROUND[3 * 3 + 1]!, GROUND[3 * 3 + 2]!]);  // grass: KINDS' 4th
   // Fair-weather clouds from the real weather; none with the fixed sun (the tests' still, cloudless world).
   const weather = fixedSun ? undefined : new Weather(cloudCover);
@@ -1488,6 +1490,7 @@ async function start(): Promise<void> {
       moonDir = m.direction;
       moonDisc = { color: MOON_DISC, alpha: MOON_DAY_ALPHA + (1 - MOON_DAY_ALPHA) * light.dusk, lit: m.lit, sun: direction };
     }
+    nods.update(light.night);
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
     if (promoCamera) camera = promo.cameraAt(ground);
@@ -2288,6 +2291,12 @@ async function start(): Promise<void> {
     if (status.graphOverlay) url.searchParams.set("graph", "1");
     else url.searchParams.delete("graph");
     history.replaceState(null, "", url);
+    render();
+  });
+  // N: night vision (nods.ts).
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyN" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).tagName === "INPUT") return;
+    nods.toggle();
     render();
   });
   // P: the watercolour look (paint.ts), on by default; off kept in the URL (?paint=0).

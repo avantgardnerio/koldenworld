@@ -103,6 +103,7 @@ function ramp(from: number, to: number, x: number): number {
 export const LIGHT_GLSL = `
 uniform vec3 u_sunColor;
 uniform vec3 u_shade;
+uniform float u_lamps;  // how far lamps are on (0..1): from sunset into the blue hour
 vec3 tint(float direct) { return mix(u_shade, u_sunColor, sqrt(clamp(direct, 0.0, 1.0))); }`;
 
 const locations = new WeakMap<WebGLProgram, (WebGLUniformLocation | null)[]>();
@@ -110,7 +111,8 @@ const locations = new WeakMap<WebGLProgram, (WebGLUniformLocation | null)[]>();
 /** Sets LIGHT_GLSL's uniforms on the program in use. */
 export function setLightUniforms(gl: WebGL2RenderingContext, p: WebGLProgram, light: Light): void {
   let l = locations.get(p);
-  if (!l) locations.set(p, l = ["u_sunColor", "u_shade"].map((n) => gl.getUniformLocation(p, n)));
+  if (!l) locations.set(p, l = ["u_sunColor", "u_shade", "u_lamps"].map((n) => gl.getUniformLocation(p, n)));
   gl.uniform3fv(l[0]!, light.sun);
   gl.uniform3fv(l[1]!, light.shade);
+  gl.uniform1f(l[2]!, light.dusk);
 }

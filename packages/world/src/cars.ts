@@ -102,12 +102,19 @@ const paintSwatch = (p: Paint) => {
   return common >= 0 ? common : MODEL_COLOR_SWATCH + Object.keys(MODEL_COLORS).indexOf(p);
 };
 
-/** RGBA, CAR_PALETTE_SIZE × 1: the texture cars' uvs point at. */
+/** A swatch's alpha, which says whether it glows: not (opaque), as a lamp (once the sun's down: headlights and
+ * taillights), or always (a police light bar's lit side). Near opaque, so nothing reads it as transparency. */
+export const GLOW = { none: 255, lamp: 250, always: 251 } as const;
+const GLOWING: Partial<Record<number, number>> = {
+  [SWATCH.headlight]: GLOW.lamp, [SWATCH.taillight]: GLOW.lamp, [SWATCH.redOn]: GLOW.always, [SWATCH.blueOn]: GLOW.always,
+};
+
+/** RGBA, CAR_PALETTE_SIZE × 1: the texture cars' uvs point at (alpha: GLOW). */
 export const CAR_PALETTE: Uint8Array = (() => {
   const out = new Uint8Array(4 * PALETTE_SIZE);
   PALETTE.forEach((hex, i) => {
     for (let c = 0; c < 3; c++) out[4 * i + c] = parseInt(hex.slice(1 + 2 * c, 3 + 2 * c), 16);
-    out[4 * i + 3] = 255;
+    out[4 * i + 3] = GLOWING[i] ?? GLOW.none;
   });
   return out;
 })();
