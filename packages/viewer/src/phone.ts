@@ -31,7 +31,8 @@ export const HEARTS = 3;
 /** s a notification shows. */
 const NOTICE = 4;
 
-const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+/** The clock, read off a local time given as UTC (main.ts localTime). */
+const CLOCK = new Intl.DateTimeFormat([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: "UTC" });
 
 export class Phone {
   private el: HTMLElement;

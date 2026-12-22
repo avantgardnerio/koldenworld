@@ -3,7 +3,7 @@
 // sky overhead lavender-blue, and the clouds pink (sky-layer.ts). Once the sun's down, its direct light goes and the
 // blue hour comes: mauve at the horizon, glowing where the sun went, deep blue overhead, everything lit only by the
 // sky. Then night, anime-blue, never black: moonlight (the light's direction is the moon's then, main.ts) cool and
-// soft, shadow a dim blue, the sky navy.
+// soft, as strong as its phase (none with it down: lit by the night sky alone), shadow a dim blue, the sky navy.
 
 import { SKY } from "./style.ts";
 
@@ -40,8 +40,10 @@ const NIGHT = {
   zenith: [0.03, 0.05, 0.14],
   sun: [0.40, 0.48, 0.74],      // moonlight
   shade: [0.15, 0.18, 0.31],
-  disc: [0.92, 0.94, 1.0],      // the moon
+  disc: [0.92, 0.94, 1.0],
 };
+/** The moon's disc, the same by day as by night (by day, faint: main.ts). */
+export const MOON_DISC = new Float32Array([0.94, 0.95, 1.0]);
 
 /** What the shaders need: colours (rgb), how golden the hour is, how far past sunset, and how far into night (0..1). */
 export interface Light {
@@ -56,8 +58,8 @@ export interface Light {
   disc: Float32Array;    // the sun's disc
 }
 
-/** The light with the sun `elevation` degrees up. */
-export function lightAt(elevation: number, out?: Light): Light {
+/** The light with the sun `elevation` degrees up, and the moon's light (0..1: its phase, and whether it's up) at night. */
+export function lightAt(elevation: number, out?: Light, moonlight = 1): Light {
   const g = ramp(GOLDEN_DEG, GOLDEN_FULL_DEG, elevation), set = ramp(0, SET_DEG, elevation);
   const blue = ramp(0, BLUE_DEG, elevation), night = ramp(BLUE_DEG, NIGHT_DEG, elevation);
   const l = out ?? {
@@ -85,7 +87,8 @@ export function lightAt(elevation: number, out?: Light): Light {
     return x + (c - x) * blue;
   });
   mix(l.shade, shade, shade, shade, NIGHT.shade);
-  mix(l.sun, WHITE, GOLD.sun, shade, NIGHT.sun, set);
+  const moon = NIGHT.sun.map((c, i) => NIGHT.shade[i]! + (c - NIGHT.shade[i]!) * moonlight);
+  mix(l.sun, WHITE, GOLD.sun, shade, moon, set);
   return l;
 }
 

@@ -36,7 +36,7 @@
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
   type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
-  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, sunAt, roadLineMesh, terrainHeightAt,
+  frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
 } from "@game/world";
@@ -57,9 +57,9 @@ import { Shop } from "./shop.ts";
 import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
-import { lightAt, MOON_DEG, type Light } from "./light.ts";
+import { lightAt, MOON_DEG, MOON_DISC, type Light } from "./light.ts";
 import { createShadows } from "./shadow.ts";
-import { createSunLayer } from "./sun-layer.ts";
+import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createSkyLayer } from "./sky-layer.ts";
 import { NO_CLOUDS, Weather } from "./weather.ts";
 import { createCarModels, createCarRenderer, type CarInstances, type CarRenderer } from "./car-layer.ts";
@@ -150,6 +150,9 @@ const MAX_DT = 0.1;  // s; a stalled tab must not teleport the camera
 const GAME_HOUR_S = 60;
 /** The light's lowest height (its direction's up): under the horizon in twilight, it's held here (none direct then). */
 const LOW_LIGHT = 0.02;
+/** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
+ * horizon to MOON_RISE_DEG up. The moon's disc by day: this opaque. */
+const MOON_FALLOFF = 1.5, MOON_RISE_DEG = 8, MOON_DAY_ALPHA = 0.45;
 /** Downtown Denver, ~400 m above the ground (which is ~1,575 m above the ellipsoid there). */
 const DEFAULT_CAMERA: GlobeCamera = { lat: 39.7444, lon: -104.9896, h: 1975, rot: fromYawPitch(0, -35 * Math.PI / 180) };
 /** Cars and planes drawn this far toward the camera from the ground they're on (m, plus 0.1% of distance). */
@@ -1464,17 +1467,23 @@ async function start(): Promise<void> {
     dev.mark("player");
     // Toward the light (shaders take n · sun) and its colours by the sun's height (light.ts): the sun by day, as long as
     // its direct light is strong, golden low down; through twilight still the sun's way, just under the horizon (no direct
-    // light then: the sky glows where it went); at night the moon's, for now always full, so opposite the sun.
+    // light then: the sky glows where it went); at night the moon's, as strong as its phase, none with it down. The
+    // moon's disc wherever it's up, faint by day.
     let sun: [number, number, number] = SUN, disc = sun;
+    let moonDisc: Body | undefined, moonDir: [number, number, number] = [0, 0, 0];
     raysFade = 1;
     if (!fixedSun) {
-      const { direction, strength, elevation } = sunAt(gameTime(), camera.lat, camera.lon);
-      const moon = elevation <= MOON_DEG, k = elevation > 0 ? strength : 1;
-      const [e, n, u] = moon ? direction.map((c) => -c) : direction;
+      const time = gameTime(), { direction, strength, elevation } = sunAt(time, camera.lat, camera.lon);
+      const m = moonAt(time, camera.lat, camera.lon), night = elevation <= MOON_DEG;
+      const moonlight = m.lit ** MOON_FALLOFF * Math.min(1, Math.max(0, m.elevation / MOON_RISE_DEG));
+      const k = elevation > 0 ? strength : 1;
+      const [e, n, u] = night ? m.direction : direction;
       sun = [e * k, n * k, Math.max(u, LOW_LIGHT) * k];
-      disc = moon || elevation > 0 ? sun : [0, 0, 0];
-      lightAt(elevation, light);
-      raysFade = elevation > 0 ? 1 : light.night;
+      disc = elevation > 0 ? sun : [0, 0, 0];
+      lightAt(elevation, light, moonlight);
+      raysFade = elevation > 0 ? 1 : light.night * moonlight;
+      moonDir = m.direction;
+      moonDisc = { color: MOON_DISC, alpha: MOON_DAY_ALPHA + (1 - MOON_DAY_ALPHA) * light.dusk, lit: m.lit, sun: direction };
     }
     // Terrain may have arrived under the camera since it last moved.
     const ground = groundAt(camera.lat, camera.lon);
@@ -1890,8 +1899,9 @@ async function start(): Promise<void> {
     drawn.cars = carTriangles;
     const people = peopleView.people.count;
     Object.assign(status, { cars, carTriangles, simTime: traffic.simTime, aircraft: air.count, people });
-    // The sun's disc (or the moon's), behind everything drawn; neither in twilight, the sun gone under the horizon.
+    // The sun's disc and the moon's, behind everything drawn (the sun's gone once it's under the horizon).
     sunLayer.draw(f, disc, h);
+    if (moonDisc) sunLayer.draw(f, moonDir, h, moonDisc);
     // The clouds: in front of the sun, behind (or, from above, over) what's drawn, under contrails.
     if (clouds.cover > 0 && dev.on("clouds")) skyLayer.drawClouds(f, vf, sun, clouds);
     dev.mark("clouds");
@@ -1972,7 +1982,7 @@ async function start(): Promise<void> {
         stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
         units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
       },
-      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: gameTime(), hearts, money: inventory.money, cells: mapCells, dest, route: line,
+      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: localTime(gameTime(), camera.lon), hearts, money: inventory.money, cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     dev.mark("phone & route");
@@ -2519,4 +2529,10 @@ function addCar(out: CarInstances, model: number, { pos, fwd }: { pos: Vec3; fwd
     out.data[model] = data = grown;
   }
   data.set([pos[0], pos[1], pos[2], fwd[0], fwd[1], fwd[2]], o);
+}
+
+/** The time where they are, given as UTC (to read with timeZone "UTC"): the nominal zone of their longitude, an hour
+ * per 15° (not the real zones' borders, nor summer time). */
+function localTime(time: Date, lon: number): Date {
+  return new Date(time.getTime() + Math.round(lon / 15) * 3_600_000);
 }
