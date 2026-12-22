@@ -156,6 +156,8 @@ const LOW_LIGHT = 0.02;
 /** Moonlight: as the lit share to this power (a half moon is far dimmer than half a full one); up to full from the
  * horizon to MOON_RISE_DEG up. The moon's disc by day: this opaque. */
 const MOON_FALLOFF = 1.5, MOON_RISE_DEG = 8, MOON_DAY_ALPHA = 0.45;
+/** A fine cell's massing triangles at which its streets glow fully at night, far off (streetGlow): a downtown's. */
+const BUILT_UP = 20_000;
 /** Downtown Denver, ~400 m above the ground (which is ~1,575 m above the ellipsoid there). */
 const DEFAULT_CAMERA: GlobeCamera = { lat: 39.7444, lon: -104.9896, h: 1975, rot: fromYawPitch(0, -35 * Math.PI / 180) };
 /** Cars and planes drawn this far toward the camera from the ground they're on (m, plus 0.1% of distance). */
@@ -460,7 +462,8 @@ async function start(): Promise<void> {
       return {
         frame, coarse: true, far: !coarseTile, missing: false, model: new Float32Array(16), terrain: flatTerrain(),
         surface: surface(mesh.positions, mesh.indices),
-        ground: createSolidLayer(gl!, mesh, GROUND, undefined, undefined, natural), ...sphere,
+        ground: createSolidLayer(gl!, coarseTile ? { ...mesh, glow: streetGlow(mesh, massing?.ranges ?? []) } : mesh,
+          GROUND, undefined, undefined, natural), ...sphere,
         massing: massing && createSolidLayer(gl!, massing, MASSING),
         groundRanges: mesh.ranges, massingRanges: massing?.ranges,
         runs: new Uint32Array(2 * Math.max(mesh.ranges.length, massing?.ranges.length ?? 0)),
@@ -2554,6 +2557,23 @@ function addCar(out: CarInstances, model: number, { pos, fwd }: { pos: Vec3; fwd
     out.data[model] = data = grown;
   }
   data.set([pos[0], pos[1], pos[2], fwd[0], fwd[1], fwd[2]], o);
+}
+
+/**
+ * A coarse tile's ground's glow at night per vertex (0..255, for its streets: solid-layer's a_glow): by how built up
+ * each of its fine cells is, its massing's triangles there against a downtown's (BUILT_UP), eased so suburbs show too.
+ */
+function streetGlow(mesh: { positions: Float32Array; indices: Uint16Array | Uint32Array; ranges: [number, number, number][] },
+  massing: [number, number, number][]): Uint8Array {
+  const built = new Map<number, number>();
+  for (const [child, , count] of massing) built.set(child, (built.get(child) ?? 0) + count);
+  const glow = new Uint8Array(mesh.positions.length / 3);
+  // Ranges count triangles.
+  for (const [child, first, count] of mesh.ranges) {
+    const g = Math.round(255 * Math.sqrt(Math.min(1, (built.get(child) ?? 0) / BUILT_UP)));
+    for (let i = 3 * first; i < 3 * (first + count); i++) glow[mesh.indices[i]!] = g;
+  }
+  return glow;
 }
 
 /** The time where they are, given as UTC (to read with timeZone "UTC"): the nominal zone of their longitude, an hour

@@ -23,7 +23,11 @@ export interface TerrainStyle {
 }
 
 /** Ground materials (style.ts GROUND) that are natural ground: grass, lot, and the land cover's forest, rock, snow. */
-const GRASS = 3, LOT = 5, WATER = 6;
+const ASPHALT = 0, GRASS = 3, LOT = 5, WATER = 6;
+/** A glowing road (a_glow): its light at full glow, and the distances (m) it fades in over (where the lamps' maps end). */
+const STREET_GLOW = "vec3(0.55, 0.42, 0.26)", GLOW_FROM = 2400, GLOW_FULL = 3200;
+/** a_glow's attribute location (after the buildings' own; without a buffer it reads 0). */
+const GLOW_ATTRIBUTE = 8;
 /** Room for this many paints (style.ts PAINTS: the houses' colors, by region). */
 const MAX_PAINTS = 32;
 const NATURAL = [GRASS, LOT, 10, 11, 12];
@@ -178,6 +182,7 @@ in vec4 a_facade;     // m along the wall from its first bay, m above the floor 
 in float a_floor;     // floor height, dm (0: no windows), + 128 for a shop's ground floor
 in uint a_paint;      // index into u_paints; 0: the material's color
 in float a_start;     // where its windows (a shop's: its shopfront) start, m above the floor level
+in float a_glow;      // 0..1: how much its roads glow at night, lamps unseen (a coarse tile's streets: by how built up)
 uniform vec3 u_paints[${MAX_PAINTS}];
 uniform vec4 u_windows[${MAX_MATERIALS}];  // per material: bay width, window width, sill, window height (m); 0: none
 uniform bool u_terrain;    // ground: natural kinds colored per pixel by height and slope
@@ -202,8 +207,10 @@ out vec4 v_window;
 out vec3 v_normal;
 out vec3 v_color;
 out float v_occluded;
+out float v_glow;
 void main() {
   vec4 world = u_model * vec4(a_pos, 1.0);
+  v_glow = a_mat == ${ASPHALT}u ? a_glow : 0.0;
   gl_Position = u_view * world;
   v_world = world.xyz;
   v_normal = mat3(u_model) * a_normal.xyz;
@@ -264,6 +271,7 @@ in vec3 v_wrapped;
 in vec3 v_normal;
 in vec3 v_color;
 in float v_occluded;
+in float v_glow;
 in vec4 v_facade;
 in float v_floor;
 in float v_shop;
@@ -500,6 +508,8 @@ void main() {
   float d = distance(v_world, u_eye);
   // Lamplight is its own light: over the lit surface, not lit by the sun. The street lamps' (lamplight.ts) adds.
   vec3 shaded = mix(surface * (light * tint(direct) + lamplight(v_world)), LAMP, 0.9 * clamp(lamp * u_golden, 0.0, 1.0));
+  // Far streets, past the lamps' maps: lit as far as they're built up.
+  if (v_glow > 0.0) shaded += ${STREET_GLOW} * v_glow * u_lampOn * smoothstep(${GLOW_FROM}.0, ${GLOW_FULL}.0, d);
   color = vec4(mix(shaded, u_sky, smoothstep(u_fog.x, u_fog.y, d)), 1.0);
 }`;
 
@@ -537,7 +547,7 @@ function program(gl: WebGL2RenderingContext): WebGLProgram {
   p = gl.createProgram();
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, VERTEX));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT));
-  ["a_pos", "a_normal", "a_mat", "a_shade", "a_facade", "a_floor", "a_paint", "a_start"].forEach((name, i) => gl.bindAttribLocation(p!, i, name));
+  ["a_pos", "a_normal", "a_mat", "a_shade", "a_facade", "a_floor", "a_paint", "a_start", "a_glow"].forEach((name, i) => gl.bindAttribLocation(p!, i, name));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
   programs.set(gl, p);
@@ -548,6 +558,7 @@ export function createSolidLayer(
   gl: WebGL2RenderingContext,
   mesh: Omit<BuildingMesh, "indices" | "facade" | "floor" | "start" | "paint"> & {
     indices: Uint16Array | Uint32Array; facade?: Float32Array; floor?: Uint8Array; start?: Float32Array; paint?: Uint8Array;
+    glow?: Uint8Array;  // per vertex, 0..255: its roads' glow at night (a coarse tile's ground)
   },
   colors: Float32Array,
   windows?: Float32Array,  // vec4 per material (window style), for buildings
@@ -590,6 +601,14 @@ export function createSolidLayer(
     else gl.vertexAttribPointer(i, a.size, a.type, a.normalized, a.stride, 0);
     return buf;
   });
+  if (mesh.glow) {
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.glow, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(GLOW_ATTRIBUTE);
+    gl.vertexAttribPointer(GLOW_ATTRIBUTE, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+    buffers.push(buf);
+  }
   const idx = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idx);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
