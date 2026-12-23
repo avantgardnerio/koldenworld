@@ -1,5 +1,6 @@
-// The voices' worker: Kokoro-82M (kokoro-js, on ONNX Runtime Web's wasm), off
-// the main thread so speaking never stalls a frame. Everything it loads comes
+// The voices' worker: Kokoro-82M (kokoro-js, on ONNX Runtime Web: on the GPU,
+// WebGPU, its full model, where the browser has it; else wasm, its 8-bit one),
+// off the main thread so speaking never stalls a frame. Everything it loads comes
 // from /world/kokoro/ (deploy/voices.sh put it on S3): the model, its
 // tokenizer, the runtime's wasm, and each voice. kokoro-js fetches a voice
 // from Hugging Face by a fixed URL, unless its "kokoro-voices" cache already
@@ -26,8 +27,26 @@ env.remoteHost = ROOT;
 env.remotePathTemplate = "{model}/";
 env.backends.onnx.wasm!.wasmPaths = `${ROOT}${MODEL}/ort/`;
 
-// The model loads as the worker starts (voice.ts' warm).
-const tts = KokoroTTS.from_pretrained(MODEL, { dtype: "q8", device: "wasm" });
+// The model loads as the worker starts (voice.ts' warm): on the GPU if it can (a line in a fraction of a second, not
+// a second or two), else (no WebGPU, no adapter, or the full model not there) on the CPU.
+const tts = gpu().then((on) => on
+  ? KokoroTTS.from_pretrained(MODEL, { dtype: "fp32", device: "webgpu" }).catch((err) => {
+    console.warn(`voice: on the GPU, it didn't load (${String(err)}); on the CPU`);
+    return cpu();
+  })
+  : cpu());
+function cpu() {
+  return KokoroTTS.from_pretrained(MODEL, { dtype: "q8", device: "wasm" });
+}
+/** Whether there's a WebGPU adapter here (a worker has navigator.gpu where the page does). */
+async function gpu(): Promise<boolean> {
+  const nav = self.navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } };
+  try {
+    return !!(await nav.gpu?.requestAdapter());
+  } catch {
+    return false;
+  }
+}
 tts.then(() => post({ ready: true }), (err) => post({ ready: false, error: String(err) }));
 let queue = Promise.resolve();
 

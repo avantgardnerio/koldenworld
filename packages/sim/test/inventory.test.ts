@@ -208,4 +208,14 @@ describe("inventory", () => {
     expect(buy(inv, can)).toBe(false);
     expect(inv.money).toBe(5000 - pistolGood.price - can.price);
   });
+
+  it("pays from Vonmo, or from the wallet's cash, and not one for the other", () => {
+    const inv = createInventory(), rice = { name: "rice", price: 14, food: true };
+    [inv.money, inv.cash] = [100, 10];
+    expect(buy(inv, rice, true)).toBe(false);
+    expect(buy(inv, rice)).toBe(true);
+    inv.cash = 20;
+    expect(buy(inv, rice, true)).toBe(true);
+    expect([inv.money, inv.cash]).toEqual([86, 6]);
+  });
 });

@@ -5,9 +5,20 @@
 // goes either way. From the node nearest the start to the node nearest the
 // goal: a route is the edges between, each with its direction, by cell; its
 // line is drawn afresh in the view frame each time (routeLine), so it keeps
-// up as the frame moves.
+// up as the frame moves. Driving, a road costs its length by its class
+// (DRIVE_COST: the big streets, not the alleys). Its turns (turns): where
+// it changes streets or bends sharply, which way, onto what.
 
-import type { RoadGraph } from "@game/world";
+import { ROAD_CLASSES, type RoadGraph } from "@game/world";
+
+/**
+ * Driving: a road's cost per metre by its class, at least 1 (so the straight line to the goal still never overestimates):
+ * the arterials at their length, side streets dearer, service roads (alleys, driveways, parking aisles) dearest.
+ */
+const DRIVE_COST: Partial<Record<(typeof ROAD_CLASSES)[number], number>> = {
+  tertiary: 1.1, tertiary_link: 1.1, unclassified: 1.3, residential: 1.3, road: 1.3, living_street: 2, service: 5,
+};
+const COST = ROAD_CLASSES.map((c) => DRIVE_COST[c] ?? 1);
 
 /** A loaded fine cell's roads, and its frame → the view frame. */
 export interface RouteCell {
@@ -45,7 +56,8 @@ export function findRoute(cells: readonly RouteCell[], from: readonly [number, n
     for (let e = 0; e < g.edges.count; e++) {
       const [a, b] = [node(c, g, g.edges.from[e]!), node(c, g, g.edges.to[e]!)];
       const arc = (u: number, v: number, dir: number) => {
-        arcFrom.push(u); arcTo.push(v); arcCell.push(c); arcEdge.push(e); arcDir.push(dir); arcLen.push(g.edges.length[e]!);
+        arcFrom.push(u); arcTo.push(v); arcCell.push(c); arcEdge.push(e); arcDir.push(dir);
+        arcLen.push(g.edges.length[e]! * (driving ? COST[g.edges.class[e]!]! : 1));
       };
       if (!driving || g.edges.lanesFwd[e]! > 0) arc(a, b, 1);
       if (!driving || g.edges.lanesBack[e]! > 0) arc(b, a, -1);
@@ -110,6 +122,52 @@ export function routeLine(r: Route): Float64Array {
     }
   }
   return Float64Array.from(out);
+}
+
+/** A turn along a route: how far along it (m), which way ("left", "slight right", …; "" straight on), onto what street. */
+export interface Turn {
+  at: number;
+  way: string;
+  onto: string;
+}
+
+/** Degrees off straight a bend must be to count as a turn (on the same street), and a slight one up to. */
+const TURN = { bend: 40, slight: 50, back: 150 };
+
+/**
+ * The route's turns, in order: wherever it goes onto a street of another name, or bends sharply; and its streets'
+ * names, a route edge's each ("" unnamed), and how far along each edge starts (m; the last: its whole length).
+ */
+export function turns(r: Route): { turns: Turn[]; streets: string[]; starts: Float64Array } {
+  const n = r.edge.length, streets: string[] = [], starts = new Float64Array(n + 1), out: Turn[] = [];
+  // Each edge's way out of its start and into its end (the view frame's directions: unit x, y).
+  const ends: [number, number, number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const cell = r.cells[r.cell[i]!]!, g = cell.roads!, m = cell.model, e = r.edge[i]!;
+    streets.push(g.names[g.edges.name[e]!] ?? "");
+    starts[i + 1] = starts[i]! + g.edges.length[e]!;
+    const [p0, p1] = [g.edges.pointStart[e]!, g.edges.pointStart[e + 1]! - 1];
+    const pt = (k: number) => [g.points[2 * k]!, g.points[2 * k + 1]!] as const;
+    const [a, b, c, d] = r.dir[i]! > 0 ? [pt(p0), pt(p0 + 1), pt(p1 - 1), pt(p1)] : [pt(p1), pt(p1 - 1), pt(p0 + 1), pt(p0)];
+    const dirOf = (u: readonly [number, number], v: readonly [number, number]) => {
+      const [dx, dy] = [v[0] - u[0], v[1] - u[1]], [x, y] = [m[0]! * dx + m[4]! * dy, m[1]! * dx + m[5]! * dy], l = Math.hypot(x, y) || 1;
+      return [x / l, y / l] as const;
+    };
+    const [o, q] = [dirOf(a, b), dirOf(c, d)];
+    ends.push([o[0], o[1], q[0], q[1]]);
+  }
+  for (let i = 1; i < n; i++) {
+    const [ix, iy] = [ends[i - 1]![2], ends[i - 1]![3]], [ox, oy] = [ends[i]![0], ends[i]![1]];
+    const angle = (Math.atan2(ix * oy - iy * ox, ix * ox + iy * oy) * 180) / Math.PI;  // + left (counterclockwise)
+    const renamed = streets[i] !== streets[i - 1] && streets[i] !== "";
+    if (!renamed && Math.abs(angle) < TURN.bend) continue;
+    const side = angle > 0 ? "left" : "right", a = Math.abs(angle);
+    const way = a < TURN.bend / 2 ? "" : a < TURN.slight ? `slight ${side}` : a < TURN.back ? side : "U-turn";
+    // The same street bending on: not a turn worth saying unless it's sharp.
+    if (!renamed && out.length && out[out.length - 1]!.onto === streets[i] && way.startsWith("slight")) continue;
+    out.push({ at: starts[i]!, way, onto: streets[i]! });
+  }
+  return { turns: out, streets, starts };
 }
 
 /**

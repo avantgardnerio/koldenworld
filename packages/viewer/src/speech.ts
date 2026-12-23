@@ -35,6 +35,9 @@ export function say(who: string, line: string, at?: Anchor, voice: Voice = { see
   speak(who, line, voiceFor(voice.seed, voice.woman), at, (seconds = 0) => show(who, line, at, Math.max(SHOW, seconds + 0.5)));
 }
 
+/** The player's own thoughts (an inner monologue: what to do next), in their voice, an italic subtitle without a name. */
+export const think = (line: string, voice: Voice = { seed: seedOf("You") }): void => say("", line, undefined, voice);
+
 /** `line` in `voice`, made ahead (so it's said at once), and when it's made. */
 export const prepare = (line: string, voice: Voice): Promise<void> => make(line, voiceFor(voice.seed, voice.woman));
 
@@ -46,9 +49,11 @@ function show(who: string, line: string, at: Anchor | undefined, seconds: number
     el.id = "subtitle";
     document.body.append(el);
   }
-  el.innerHTML = "<b></b> ";
-  el.firstElementChild!.textContent = `${who}:`;
-  el.append(line);
+  el.innerHTML = who ? "<b></b> " : "<i></i>";
+  if (who) {
+    el.firstElementChild!.textContent = `${who}:`;
+    el.append(line);
+  } else el.firstElementChild!.textContent = line;
   el.hidden = false;
   clearTimeout(hide);
   hide = window.setTimeout(() => (el!.hidden = true), seconds * 1000);

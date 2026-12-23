@@ -26,6 +26,7 @@
       border-radius: 22px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.45), inset 0 0 0 2px #34383e; font: 12px system-ui, sans-serif;
       color: #eef2f6; pointer-events: none; }
     #phone .bar { display: flex; justify-content: space-between; padding: 0 8px 5px; font-size: 11px; font-weight: 600; }
+    #phone .battery.low { color: #ff5a4a; }
     #phone canvas { display: block; border-radius: 12px; }
     #phone .screen { position: relative; }
     #phone .scanner { margin-bottom: 7px; padding: 6px 10px; background: #1c2230; border-radius: 10px; }
@@ -40,9 +41,9 @@
     #phone .alert { position: absolute; inset: 0; padding: 10px; background: rgb(24 20 22 / 0.97); color: #f3eee8;
       font-size: 12px; line-height: 1.35; overflow: hidden; }
     #phone .alert b { display: block; margin-bottom: 6px; color: #ffb02e; font-size: 13px; letter-spacing: 0.02em; }
-    #phone .route { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 5px 8px; border-radius: 9px;
-      background: rgb(47 140 255 / 0.92); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden;
-      text-overflow: ellipsis; }
+    #phone .route { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 3px 7px; border-radius: 7px;
+      background: rgb(47 140 255 / 0.85); color: #fff; font-size: 10px; font-weight: 600; line-height: 1.35; white-space: pre;
+      overflow: hidden; text-overflow: ellipsis; }
     #subtitle { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); padding: 6px 14px; border-radius: 8px;
       background: rgb(10 16 24 / 0.75); color: #fff; font: 600 16px system-ui, sans-serif; pointer-events: none; }
     #subtitle[hidden] { display: none; }
@@ -109,10 +110,20 @@
     #shop h1 { margin: 0 0 4px; font-size: 22px; }
     #shop .balance { margin: 0 0 12px; color: #7fe08c; font-weight: 700; }
     #shop .balance b { font-style: italic; color: #5fb3ff; }
-    #shop .goods { list-style: none; margin: 0 0 14px; padding: 0; }
+    #shop .goods { list-style: none; margin: 0 0 14px; padding: 0; max-height: 46vh; overflow-y: auto; }
+    #shop .pantry[hidden] { display: none; }
+    #shop .pantry { margin: 0 0 10px; }
+    #shop .nudge { margin: 0 0 8px; color: #ffd27a; font-weight: 600; }
+    #shop .bars { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+    #shop .bar { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+    #shop .bar .label { width: 64px; color: #b9c6bf; }
+    #shop .bar .track { flex: 1; height: 6px; background: #262d35; border-radius: 3px; overflow: hidden; }
+    #shop .bar .fill { display: block; height: 100%; }
+    #shop .bar .pct { width: 34px; text-align: right; color: #8b98a4; font-variant-numeric: tabular-nums; }
     #shop .goods li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #262d35; }
     #shop .goods .name { flex: 1; }
     #shop .goods .price { color: #b9c6bf; font-variant-numeric: tabular-nums; }
+    #shop .goods li.gone { opacity: 0.45; }
     #shop button { font: inherit; font-weight: 600; padding: 6px 14px; border: 0; border-radius: 8px; cursor: pointer;
       background: #2f8cff; color: #fff; }
     #shop button:disabled { background: #2a323b; color: #6b7783; cursor: default; }

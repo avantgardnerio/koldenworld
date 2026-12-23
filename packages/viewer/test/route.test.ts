@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { buildRoadGraph, enuFrame, enuProjection, enuUnprojection, type RoadWayInput } from "@game/world";
-import { alongLine, findRoute, routeLine } from "../src/route.ts";
+import { alongLine, findRoute, routeLine, turns } from "../src/route.ts";
 
 // A 100 m square block: a two-way loop round it, except its east side, one-way north; and a cell beyond, joined at the
 // north-east corner (OSM node 3), with a road on east from there.
 const frame = enuFrame({ lat: 0, lon: 0, h: 0 }), ll = enuUnprojection(frame);
-const road = (id: number, nodes: number[], pts: [number, number][], oneway = false): RoadWayInput => ({
-  osmWayId: id, nodeIds: nodes, points: pts.map(([x, y]) => ll(x, y)), class: "residential", name: null,
+const road = (id: number, nodes: number[], pts: [number, number][], oneway = false, name: string | null = null, cls: RoadWayInput["class"] = "residential"): RoadWayInput => ({
+  osmWayId: id, nodeIds: nodes, points: pts.map(([x, y]) => ll(x, y)), class: cls, name,
   lanesFwd: 1, lanesBack: oneway ? 0 : 1, speedLimitMps: 11,
 });
 const block = buildRoadGraph([
@@ -41,3 +41,26 @@ describe("findRoute", () => {
     expect([...alongLine(line, 110, 60).ahead]).toEqual([100, 60, 100, 100]);
   });
 });
+
+describe("turns", () => {
+  // Main Street east 200 m, then College Avenue north; an alley cutting the corner (shorter, but a service road).
+  const g = buildRoadGraph([
+    road(10, [10, 11], [[0, 0], [100, 0]], false, "Main Street"), road(11, [11, 12], [[100, 0], [200, 0]], false, "Main Street"),
+    road(12, [12, 13], [[200, 0], [200, 200]], false, "College Avenue"),
+    road(13, [11, 13], [[100, 0], [110, 100], [200, 200]], false, null, "service"),
+  ], enuProjection(frame));
+  const town = [{ roads: g, model: identity }];
+
+  it("drives the streets, not the alley; turns left onto College 200 m on", () => {
+    const r = findRoute(town, [0, 0], [200, 200], true)!;
+    expect(length(routeLine(r))).toBeCloseTo(400, 0);
+    const t = turns(r);
+    expect(t.turns).toEqual([{ at: expect.closeTo(200, 0), way: "left", onto: "College Avenue" }]);
+    expect(t.streets[0]).toBe("Main Street");
+  });
+
+  it("walks the alley, it being shorter on foot", () => {
+    expect(length(routeLine(findRoute(town, [0, 0], [200, 200], false)!))).toBeLessThan(400);
+  });
+});
+

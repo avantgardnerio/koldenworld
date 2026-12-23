@@ -27,7 +27,7 @@ function street(xs: number[], kind = "house"): { footprints: Buildings; doors: D
 
 describe("pickHome", () => {
   it("picks a house's front door a run away (not a shop's, not too near or far), its truck at the kerb out front", () => {
-    const home = pickHome([{ ...street([200, 50, 300, 900]), roads, model: IDENTITY }], [0, 0, 0], () => 0.99)!;
+    const home = pickHome([{ ...street([200, 50, 300, 900]), roads, model: IDENTITY }], [0, 0, 0], () => 0.99, 120, 500)!;
     expect(home.door[0]).toBe(300);  // 200 is a shop's, 50 too near, 900 too far: of the rest, the last
     expect(home.park[0]).toBeCloseTo(300, 3);
     expect(home.park[1]).toBeCloseTo(edgeHalfWidth(roads, 0) - 1.3, 3);  // north side: in from its edge
@@ -36,7 +36,7 @@ describe("pickHome", () => {
   });
 
   it("finds none where there's no home near", () => {
-    expect(pickHome([{ ...street([50, 900]), roads, model: IDENTITY }], [0, 0, 0], Math.random)).toBeUndefined();
-    expect(pickHome([{ ...street([0, 300], "warehouse"), roads, model: IDENTITY }], [0, 0, 0], Math.random)).toBeUndefined();
+    expect(pickHome([{ ...street([50, 900]), roads, model: IDENTITY }], [0, 0, 0], Math.random, 120, 500)).toBeUndefined();
+    expect(pickHome([{ ...street([0, 300], "warehouse"), roads, model: IDENTITY }], [0, 0, 0], Math.random, 120, 500)).toBeUndefined();
   });
 });

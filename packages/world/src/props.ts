@@ -13,8 +13,8 @@ const SWATCH = {
   frame: 0, panel: 1, handle: 2, wood: 3, top: 4, metal: 5, glass: 6, red: 7, yellow: 8, blue: 9, green: 10, cream: 11,
   pole: 12, lamp: 13, bucket: 14, jug: 15,
 } as const;
-/** Swatches reused under other names: a camping pack's green, a gas can's red, an envelope's manila. */
-const PACK_GREEN = SWATCH.green, GAS_RED = SWATCH.red, MANILA = SWATCH.cream;
+/** Swatches reused under other names: a camping pack's green, a gas can's red, an envelope's manila, a paper bag's kraft. */
+const PACK_GREEN = SWATCH.green, GAS_RED = SWATCH.red, MANILA = SWATCH.cream, KRAFT = SWATCH.wood;
 const PALETTE = [
   "#2b2d31", "#4d6570", "#b9bec4", "#7a5a3c", "#d9d4c7", "#6b6f75", "#9fc7cf", "#c4473a", "#e0b43c", "#3f6fb5",
   "#4f9a5a", "#efe6cf", "#3a3e44", "#fff1d6", "#f1f0ea", "#3d7fd1",
@@ -35,6 +35,7 @@ export const PROPS_PALETTE: Uint8Array = (() => {
 export const PROPS = [
   "door", "table", "chair", "counter", "case", "shelf", "register", "post", "bucket", "radios", "batteries", "jug", "tub",
   "waterbob", "pack", "latrine", "jerry", "cash", "safe", "ecoflow", "panels", "rifleCase", "carrier", "belt",
+  "groceries",
 ] as const;
 export type Prop = (typeof PROPS)[number];
 export const PROP = Object.fromEntries(PROPS.map((p, i) => [p, i])) as Record<Prop, number>;
@@ -46,6 +47,7 @@ export const PROP_SIZE: Record<Prop, [number, number]> = {
   bucket: [0.3, 0.3], radios: [0.5, 0.35], batteries: [0.3, 0.2], jug: [0.27, 0.27], tub: [1.55, 0.78],
   waterbob: [1.35, 0.6], pack: [0.38, 0.28], latrine: [0.66, 0.32], jerry: [0.35, 0.18], cash: [0.24, 0.11], safe: [0.75, 0.6],
   ecoflow: [0.4, 0.21], panels: [0.6, 0.08], rifleCase: [1.0, 0.12], carrier: [0.36, 0.2], belt: [0.4, 0.3],
+  groceries: [0.6, 0.18],
 };
 
 export function propMeshes(): ModelMesh[] {
@@ -53,7 +55,18 @@ export function propMeshes(): ModelMesh[] {
     doorMesh(), tableMesh(), chairMesh(), counterMesh(false), counterMesh(true), shelfMesh(), registerMesh(), postMesh(),
     bucketMesh(), radiosMesh(), batteriesMesh(), jugMesh(), tubMesh(), waterbobMesh(), packMesh(), latrineMesh(), jerryMesh(),
     cashMesh(), safeMesh(), ecoflowMesh(), panelsMesh(), rifleCaseMesh(), carrierMesh(), beltMesh(),
+    groceriesMesh(),
   ];
+}
+
+/** Two paper grocery bags side by side, full: kraft brown, what's in them showing over the tops (greens, a box). */
+function groceriesMesh(): ModelMesh {
+  const b = new Builder(), d = PROP_SIZE.groceries[1] / 2, w = 0.14, h = 0.4;
+  for (const x of [-0.15, 0.15]) {
+    b.box(x - w, x + w, -d, d, 0, h, KRAFT);
+    b.box(x - w * 0.7, x + w * 0.1, -d * 0.6, d * 0.6, h, h + 0.07, x < 0 ? SWATCH.green : SWATCH.yellow);
+  }
+  return b.mesh();
 }
 
 /** A rifle case lying flat: long, black, latched, a handle on its side. */

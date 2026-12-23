@@ -223,6 +223,7 @@ export const BODY_SPECS: readonly CarSpec[] = [
 export const VEHICLE = {
   bounce: 0.15, scrub: 0.25,                           // hitting a wall: velocity into it kept, reversed; along it lost
   gravity: 9.81,
+  maxRise: 4,                                          // m/s: the most it climbs with the ground (a steep ramp, fast)
   lift: 2.5,                                           // m/s: by this much the car's vertical speed must beat the ground's to leave it
   landingScrub: 0.03,                                  // per m/s of landing impact: the share of speed lost (at most a third)
 };
@@ -339,8 +340,10 @@ function rise(v: Vehicle, world: VehicleWorld, dt: number): void {
       return;
     }
   }
-  // On the ground: on its four wheels, moving with it.
-  [v.vz, v.z, v.pitch, v.roll, v.air] = [(g.z - v.z) / dt, g.z, g.pitch, g.roll, 0];
+  // On the ground: on its four wheels, moving with it; but a step in it (a seam between tiles, another car) isn't a
+  // ramp, so what it carries up off it is capped (or it'd fly off the top, ballistic).
+  const up = Math.max(-C.maxRise, Math.min(C.maxRise, (g.z - v.z) / dt));
+  [v.vz, v.z, v.pitch, v.roll, v.air] = [up, g.z, g.pitch, g.roll, 0];
 }
 
 /** The ground under the car's four wheels: their mean height, and the pitch and roll they give. */

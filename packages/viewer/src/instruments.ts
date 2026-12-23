@@ -45,7 +45,7 @@ export interface HandData {
   selected: number;   // the one in hand
   rounds?: string;    // a gun in hand: what's in it ("18/18", "reloading")
   mags: Mag[];        // each gun they have, in inventory order
-  kit: string;        // what they carry not in hand (pockets, backpack), as a line; "" for none
+  kit: string[];      // what they carry not in hand, a line each (wearing, pockets, backpack), top to bottom
   crosshair: boolean; // a gun in hand
   aiming: boolean;
   sway: [number, number];  // the crosshair off the middle, radians right and up
@@ -72,6 +72,8 @@ export interface DriveData {
 const INK = "#f4fbff", OUTLINE = "rgb(10 20 30 / 0.75)", ACCENT = "#7fe0a0", BRAKE = "#ff7a6a";
 /** The waypoint's chevron: half its width (px), how far it keeps from the edge (px), its colour. */
 const WAYPOINT = { size: 14, margin: 40, color: "#ffb02e" };
+/** px between the kit's lines (wearing, pockets, pack) over the inventory. */
+const KIT_LINE = 16;
 /** The fuel gauge goes amber below this share of a tank. */
 const FUEL_LOW = 0.15;
 const FONT = "system-ui, sans-serif";
@@ -159,7 +161,7 @@ export class Instruments {
       this.box(x, y, bw, bh, on ? ACCENT : "rgb(255 255 255 / 0.35)");
       this.text(`${i + 1}  ${name}${on && d.rounds ? `  ${d.rounds}` : ""}`, x, y + 5, 13, "center", on ? INK : "rgb(244 251 255 / 0.6)");
     });
-    if (d.kit) this.text(d.kit, w / 2, y - 26, 12, "center", "rgb(244 251 255 / 0.75)");
+    d.kit.forEach((line, k) => this.text(line, w / 2, y - 26 - KIT_LINE * (d.kit.length - 1 - k), 12, "center", "rgb(244 251 255 / 0.75)"));
     this.mags(w, h, d.mags);
     if (!d.crosshair) return;
     // Off the middle by its sway, as the view projects it.

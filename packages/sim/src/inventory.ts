@@ -3,7 +3,8 @@
 // The inventory: what they can take in hand, in slots, each an item (ITEMS):
 // empty hands first (always there), then whatever they've found or bought, in
 // the order they got it; spare rounds by caliber; suppressors (one a
-// caliber: on that gun, quieter shots); and money, a count (in their wallet).
+// caliber: on that gun, quieter shots); and money: their Vonmo balance (the bank on their phone, good wherever a card
+// reader works) and cash (in their wallet, good anywhere; with the grid down, all that is).
 // Their kit (KIT): what's in their pockets (keys, wallet, phone, a flashlight,
 // a knife), and, if they've a backpack, what only fits in one (night vision; a
 // folding rifle goes in it too, so without one there's no carrying it). One
@@ -85,16 +86,17 @@ export interface Inventory {
   suppressors: Record<Caliber, boolean>;  // a suppressor for the gun of that caliber
   cooldown: number;   // s before the next shot can go
   reloading: number;  // s left reloading (0: not)
-  money: number;      // $
+  money: number;      // $, their Vonmo balance
+  cash: number;       // $, in their wallet
   kit: KitKind[];     // carried, not in hand (KIT), in the order they got it
   pack: boolean;      // whether they've a backpack
 }
 
-/** Nothing but empty hands (selected), no money, no kit, no backpack. */
+/** Nothing but empty hands (selected), no money or cash, no kit, no backpack. */
 export function createInventory(): Inventory {
   return {
     items: ["hands"], selected: 0, rounds: [0], ammo: { "9mm": 0, "300blk": 0, "556": 0 }, suppressors: { "9mm": false, "300blk": false, "556": false },
-    cooldown: 0, reloading: 0, money: 0, kit: [], pack: false,
+    cooldown: 0, reloading: 0, money: 0, cash: 0, kit: [], pack: false,
   };
 }
 
@@ -208,13 +210,14 @@ export function lootCar(inv: Inventory, rand: () => number = Math.random): { mon
 /** A car's loot: cash, $ (cubed toward the low end), and the chance of a pistol. */
 export const LOOT = { money: [2, 400] as const, pistol: 0.25 };
 
-/** Something a store sells: a gun (empty), a box of rounds or a suppressor, at a price ($). */
+/** Something a store sells: a gun (empty), a box of rounds or a suppressor, or food, at a price ($). */
 export interface Good {
   name: string;
   price: number;
   item?: ItemKind;
   ammo?: { caliber: Caliber; rounds: number };
   suppressor?: Caliber;
+  food?: boolean;  // groceries: paid for, and what's done with them is the buyer's (the prepper's pantry)
 }
 
 /** What every store selling guns sells (the game's: every sporting goods store, and the gun shops). */
@@ -232,12 +235,14 @@ export const owned = (inv: Inventory, good: Good): boolean =>
   (!!good.item && inv.items.includes(good.item)) || (!!good.suppressor && inv.suppressors[good.suppressor]);
 
 /**
- * Buys a good, if they've the money, haven't one already, and have somewhere to carry it (a folding rifle: a backpack).
+ * Buys a good, if they've the money (their Vonmo balance; `cash`: from their wallet), haven't one already, and have
+ * somewhere to carry it (a folding rifle: a backpack).
  * Whether they could.
  */
-export function buy(inv: Inventory, good: Good): boolean {
-  if (inv.money < good.price || owned(inv, good) || (good.item && PACKED.includes(good.item) && !inv.pack)) return false;
-  inv.money -= good.price;
+export function buy(inv: Inventory, good: Good, cash = false): boolean {
+  const purse = cash ? "cash" : "money";
+  if (inv[purse] < good.price || owned(inv, good) || (good.item && PACKED.includes(good.item) && !inv.pack)) return false;
+  inv[purse] -= good.price;
   if (good.item) give(inv, good.item, 0);
   if (good.ammo) inv.ammo[good.ammo.caliber] += good.ammo.rounds;
   if (good.suppressor) inv.suppressors[good.suppressor] = true;

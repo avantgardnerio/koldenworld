@@ -79,18 +79,36 @@ export function doorLights(d: Doors): { shops: Float32Array; porches: Float32Arr
 
 /** A building's glow: how bright, by its height (more floors, more windows), from GLOW_LOW to 1 at GLOW_FULL m. */
 const GLOW_LOW = 0.6, GLOW_FULL = 24;
+/**
+ * What keeps its lights on with the grid down, fuel for its generator delivered first (state priority end-user
+ * programs, e.g. Washington's Priority Guidelines: emergency response and lifelines, then critical infrastructure):
+ * buildings so tagged, or holding such a place (OSM).
+ */
+export const PRIORITY_BUILDINGS = new Set(["hospital", "fire_station"]);
+export const PRIORITY_PLACES = new Set(["hospital", "clinic", "police", "fire_station", "ranger_station", "military", "water_works"]);
+
+/** Which of a cell's buildings are priority (PRIORITY_BUILDINGS, or one of PRIORITY_PLACES in it). */
+export function priorityBuildings(b: Buildings, pois: { count: number; kind: ArrayLike<number>; kinds: string[]; building: ArrayLike<number> }): Set<number> {
+  const out = new Set<number>();
+  for (let i = 0; i < b.count; i++) if (PRIORITY_BUILDINGS.has(b.kinds[b.kind[i]!]!)) out.add(i);
+  for (let j = 0; j < pois.count; j++) if (pois.building[j]! >= 0 && PRIORITY_PLACES.has(pois.kinds[pois.kind[j]!]!)) out.add(pois.building[j]!);
+  return out;
+}
+
 /** Floats per building glow (buildingGlows). */
 export const GLOW_STRIDE = 7;
 
 /**
  * The glow of a cell's buildings' lit windows on the ground round them, one per building standing on the ground: its
  * footprint's box along its longest wall (center x, y, z at its foot; the half-length as a vector along that wall;
- * the half-width), and how bright (by its height). The viewer fades it out from the box's edge.
+ * the half-width), and how bright (by its height). The viewer fades it out from the box's edge. Only the buildings
+ * `only` keeps, if given.
  */
-export function buildingGlows(b: Buildings, bottom: Float32Array): Float32Array {
+export function buildingGlows(b: Buildings, bottom: Float32Array, only?: (i: number) => boolean): Float32Array {
   const out: number[] = [];
   for (let i = 0; i < b.count; i++) {
     if (b.minHeight[i]! > 0 || b.height[i]! < 2.5) continue;  // parts up in the air, sheds: nothing at the ground
+    if (only && !only(i)) continue;
     const r = b.ringStart[i]!, q0 = b.pointStart[r]!, q1 = b.pointStart[r + 1]!, p = b.points;
     // Along the longest wall, and across it: the box its points span.
     let ux = 1, uy = 0, longest = 0;

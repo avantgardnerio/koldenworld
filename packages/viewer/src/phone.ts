@@ -42,6 +42,7 @@ export class Phone {
   private el: HTMLElement;
   private clock: HTMLElement;
   private bank: HTMLElement;
+  private battery: HTMLElement;
   private ctx: CanvasRenderingContext2D;
   private canvas: HTMLCanvasElement;
   private hearts: HTMLElement;
@@ -51,12 +52,12 @@ export class Phone {
   private scanner: HTMLElement;
   private stars: HTMLElement;
   private status: HTMLElement;
-  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", hearts: "", route: "", stars: "", status: "" };
+  private last = { x: NaN, y: NaN, heading: NaN, ms: -Infinity, clock: "", bank: "", battery: "", hearts: "", route: "", stars: "", status: "" };
 
   constructor(parent: HTMLElement) {
     this.el = document.createElement("div");
     this.el.id = "phone";
-    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ ▮</span></div>` +
+    this.el.innerHTML = `<div class="bar"><span class="clock"></span><span>▂▄▆ <span class="battery"></span></span></div>` +
       `<div class="scanner"><div><span class="app">scanner</span><span class="stars"></span></div><div class="status"></div></div>` +
       `<div class="screen"><canvas></canvas><div class="route" hidden></div><div class="notice" hidden></div>` +
       `<div class="alert" hidden></div></div>` +
@@ -65,6 +66,7 @@ export class Phone {
     parent.append(this.el);
     this.clock = this.el.querySelector(".clock")!;
     this.bank = this.el.querySelector(".balance")!;
+    this.battery = this.el.querySelector(".battery")!;
     this.hearts = this.el.querySelector(".hearts")!;
     this.notice = this.el.querySelector(".notice")!;
     this.route = this.el.querySelector(".route")!;
@@ -99,12 +101,13 @@ export class Phone {
   }
 
   /**
-   * The time, the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their money; where they're
+   * The time and its battery (0..1), the map around `at` (view frame) facing `heading`, their hearts (of HEARTS), their
+   * Vonmo balance; where they're
    * going, if anywhere (a pin, on the map's edge if it's off it; its name and how far, over the map).
    */
   draw(o: {
-    at: readonly [number, number]; heading: number; time: Date; day?: number; hearts: number; money: number; cells: Iterable<MapCell>;
-    dest?: { at: readonly [number, number]; name: string; left: number }; route?: Float64Array;
+    at: readonly [number, number]; heading: number; time: Date; day?: number; hearts: number; money: number; battery: number; cells: Iterable<MapCell>;
+    dest?: { at: readonly [number, number]; name: string; left: number; turn?: string; street?: string }; route?: Float64Array;
     wanted: { stars: number; calling: boolean; cool: number; units: number; seen: boolean; jail: number };
   }): void {
     // The text only when it changes; the map only once they've moved or turned (and not too often).
@@ -113,6 +116,12 @@ export class Phone {
     const l = this.last, bank = `$${o.money.toLocaleString()}`;
     if (clock !== l.clock) this.clock.textContent = l.clock = clock;
     if (bank !== l.bank) this.bank.textContent = l.bank = bank;
+    // Its battery, a percent (low: red).
+    const battery = `${Math.round(100 * o.battery)}%`;
+    if (battery !== l.battery) {
+      this.battery.textContent = l.battery = battery;
+      this.battery.classList.toggle("low", o.battery < 0.2);
+    }
     const hearts = "♥".repeat(o.hearts) + "♡".repeat(Math.max(0, HEARTS - o.hearts));
     if (hearts !== l.hearts) this.hearts.textContent = l.hearts = hearts;
     if (!this.notice.hidden && performance.now() > this.noticeUntil) this.notice.hidden = true;
@@ -127,8 +136,8 @@ export class Phone {
       this.status.textContent = status;
       this.scanner.classList.toggle("hot", w.stars > 0);
     }
-    const far = o.dest?.left;
-    const route = o.dest ? `${o.dest.name} · ${far! < 1000 ? `${Math.round(far! / 10) * 10} m` : `${(far! / 1000).toFixed(1)} km`}` : "";
+    // The street they're on, and the next turn (where to: the chevron and the pin; how far: the line).
+    const route = !o.dest ? "" : [o.dest.street && `on ${o.dest.street}`, o.dest.turn].filter(Boolean).join("\n");
     if (route !== l.route) {
       l.route = route;
       this.route.hidden = !route;
@@ -209,6 +218,29 @@ export class Phone {
       ctx.fill();
       ctx.stroke();
     }
+    // North: a compass in the corner, its red needle and an N pointing that way (the map turns with them).
+    const r = 11 * devicePixelRatio, [nx, ny] = [-s, -c];  // north (view y) on the map, in px directions
+    ctx.setTransform(1, 0, 0, 1, pw - r - 12 * devicePixelRatio, r + 12 * devicePixelRatio);  // room for its N all round
+    ctx.fillStyle = "rgb(20 26 34 / 0.75)";
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, 2 * Math.PI);
+    ctx.fill();
+    const needle = (sign: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(sign * nx * r * 0.62, sign * ny * r * 0.62);
+      ctx.lineTo(-ny * r * 0.22, nx * r * 0.22);
+      ctx.lineTo(ny * r * 0.22, -nx * r * 0.22);
+      ctx.closePath();
+      ctx.fill();
+    };
+    needle(1, "#ff5a4a");
+    needle(-1, "#e8edf2");
+    ctx.fillStyle = "#fff";
+    ctx.font = `700 ${8 * devicePixelRatio}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("N", nx * r * 1.45, ny * r * 1.45);
     // Them: the arrow, pointing up (where the camera looks).
     ctx.setTransform(1, 0, 0, 1, ax, ay);
     const a = 7 * devicePixelRatio;

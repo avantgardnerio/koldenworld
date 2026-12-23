@@ -37,7 +37,7 @@
 
 import {
   AIRCRAFT_KINDS, AIRCRAFT_PALETTE, aircraftMeshes, TAIL_COLORS, personMesh, pistolMesh, placeVagrants, playerMesh, rifleCarryMesh, rifleMesh, slingMesh, vagrantMesh, womanMesh, buildingMesh, DOOR, furnish, interiorMesh, layoutFor, POI_CATEGORIES, PROPS, PROPS_PALETTE, propMeshes, shopUnits, type Doors,
-  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, withHome, type Prop, LAMP_HEIGHT, CAR_PAINTS, pickupModel, doorLights, buildingGlows, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
+  type Furniture, type Layout, type Staff, type Units, businessSigns, wallGrid, type WallGrid, cellLevel, cellOutline, ecefToGeodetic, ecefToLocal, localToEcef, surface, surfaceHeight, surfaceTriangle, type Surface, enuUnprojection, geodeticToEcef, streetSigns, streetLamps, withHome, type Prop, LAMP_HEIGHT, CAR_PAINTS, pickupModel, doorLights, buildingGlows, GLOW_STRIDE, priorityBuildings, ROAD_CLASSES, builtArea, buildingBeacons, massingBeacons, CELL_LEVEL, placeVehicles, VEHICLE_MODELS, CAR_PALETTE, CAR_PALETTE_SIZE, carFineMeshes, carMeshes, bodyOf, CELL_TABLES, cellFromArrow, cellFrame, cellFromLatLon, cellsWithin, cellToken, flatTerrain,
   frameToFrame, groundFromArrow, growTrees, treeStand, horizonDistance, landCoverFromArrow, moonAt, sunAt, brightStars, siderealAngle, roadLineMesh, terrainHeightAt,
   ACTIONS, CAR_MODEL_COUNT, enuFrame, LIGHTS, officerMesh, SCATTER, scatterPart, type Buildings, type CellGround, type Pois, type CellFiles, type CellId, type RoadGraph, type CellTerrain, type Frame as CellFrame, type StreetSigns, type Vec3,
   GATEWAY, gatewayAround, gatewaysFromArrow, type Gateways, CARGO_PALETTE, cargoMeshes, CONTAINER, CRATE, CRATE_MODEL,
@@ -49,14 +49,14 @@ import type { LoadedWorld } from "./local-world.ts";
 import { ENTER, OnFoot } from "./on-foot.ts";
 import { FIRE, Pursuit, SIGHT } from "./pursuit.ts";
 import { ALERT, HEARTS, Phone } from "./phone.ts";
-import { placeBubbles, prepare, say, seedOf, type Anchor, type Voice } from "./speech.ts";
+import { placeBubbles, prepare, say, seedOf, think, type Anchor, type Voice } from "./speech.ts";
 import { hear, warm } from "./voice.ts";
 import { engineSounds } from "./engines.ts";
 import { Menu } from "./menu.ts";
 import { DevPanel } from "./dev.ts";
 import { GUN_KINDS, nearestPlace, placeAround, searchBusinesses } from "./business-search.ts";
 import { Shop } from "./shop.ts";
-import { alongLine, findRoute, routeLine, type Route } from "./route.ts";
+import { alongLine, findRoute, routeLine, turns, type Route } from "./route.ts";
 import { AirTraffic, emptyAircraftInstances, emptyContrails } from "./air-traffic.ts";
 import { createContrailLayer } from "./contrail-layer.ts";
 import { lightAt, MOON_DEG, MOON_DISC, type Light } from "./light.ts";
@@ -65,9 +65,10 @@ import { createSunLayer, type Body } from "./sun-layer.ts";
 import { createStarsLayer } from "./stars-layer.ts";
 import { createNods } from "./nods.ts";
 import { createLamplight, LIGHT, SKY_FADE } from "./lamplight.ts";
-import { pickHome } from "./home.ts";
+import { parkNear, pickHome } from "./home.ts";
 import { tankOf } from "./fuel.ts";
-import { fill, GALLON, pumps } from "./fuel-stop.ts";
+import { EXIT_REACH, fill, GALLON, HIGHWAY_REACH, pumps } from "./fuel-stop.ts";
+import { emptyPantry, GROCERIES, GROCERY_KINDS, NUTRIENTS, nudge, shares, shelves, stock, storeOpen, type Grocery, type Pantry } from "./grocery.ts";
 import { indoors } from "./indoors.ts";
 import { AT, CAMPING_PACK, ENVELOPE, IN_SAFE, inArms, leftInHouse, stageSupplies, SUPPLIES, WATERBOB, type Supplies } from "./supplies.ts";
 import { beamOf, click, createFlashlight, drain, HL_X, type Flashlight } from "./flashlight.ts";
@@ -173,17 +174,49 @@ const AT_DOOR = 2;
 const RIFLEMAN_MAGS = 7;
 /** A weapon light's beam, as a share of the handheld's on high (lamplight.ts BEAMS): a little shorter. */
 const WML_BEAM = 0.8;
-/** The kit line lists this many of the pack's things, then how many more. */
-const PACK_SHOWN = 3;
+/** The pack's line lists this many of its things, then how many more. */
+const PACK_SHOWN = 6;
 /** Hours after day 0 the law still stands (people call 911 on a man with a gun); s between such calls at most. */
 const LAW_HOURS = 24, GUN_CALL_EVERY = 30;
 /** Hours after the grid goes down that the water tower keeps the pressure up (a placeholder for its own clock). */
 const PRESSURE_HOURS = 12;
 /**
  * A gas stop: within `near` m of the station, at under `still` km/h, `settle` s, he's at the pumps; past `leave` m,
- * he's left the line; turned away (no money), `retry` s before he's served again.
+ * he's left the line; turned away (no money), `retry` s before he's served again; after `flops` dark stations, he's
+ * sent to one that's running.
  */
-const FUEL_STOP = { near: 40, still: 2, settle: 1, leave: 80, retry: 20 };
+const FUEL_STOP = { near: 40, still: 2, settle: 1, leave: 80, retry: 20, flops: 2 };
+/**
+ * The prepper's inner monologue: what he thinks as each step of day 0 comes (said aloud, as subtitles in italics): back
+ * to his truck; the way home; the tub; the gas; groceries; done with them; no cash at the pump, and the envelope found.
+ */
+const THOUGHTS = {
+  truck: "Power's out. Back to the truck.",
+  home: "Home. Fill the tub while there's still water pressure.",
+  tub: "Tub first. The water tower won't hold pressure for long.",
+  gas: "Tub's filling. Top off the truck while the pumps still run.",
+  groceries: "Full tank. Now groceries: rice, beans, things that keep.",
+  stocked: "That'll keep us a while.",
+  cash: "Cash only. Of course. The envelope's at home.",
+  exit: "There. By the exit.",
+  betterStore: "Not enough here. Better find a better store.",
+  cashBack: "Small bills. Back to the pumps.",
+};
+/** The prepper's money at the start ($): in his wallet, and his Vonmo balance. */
+const PREPPER_MONEY = { cash: 40, vonmo: 2350 };
+/**
+ * His phone's battery: what it's at when the grid goes down (charged overnight, used all day), and the game hours it
+ * lasts from full on standby, used lightly (it drains only with the grid down: before, it's on a charger as needed).
+ */
+const PHONE_BATTERY = { start: 0.8, hours: 30 };
+/** A priority building's glow (on its generator, the grid down), so many times an ordinary building's. */
+const PRIORITY_BRIGHT = 4;
+/** A turn's arrow on the phone, by its way (route.ts turns). */
+const TURN_ARROWS: Record<string, string> = { left: "←", right: "→", "slight left": "↖", "slight right": "↗", "U-turn": "↶" };
+/** m past a turn it's behind them (the next one's shown). */
+const TURN_PASSED = 5;
+/** A generator-lit shop's lights (a gas station's canopy, a store's lot: a street lamp's pool): this far out from its door (m), and this far in. */
+const GENERATOR_LIT = { out: 2.5, in: 5 };
 /** A street's this near a point (m) to name it as where it is. */
 const STREET_NEAR = 120;
 /** The prepper's truck: this share of a tank to start. */
@@ -456,6 +489,7 @@ interface CellGpu {
   lamps?: Float32Array;       // its street lamps' heads, x, y, z (world lamps.ts)
   doorLights?: { shops: Float32Array; porches: Float32Array };  // where its shops' windows and porch lights light the ground
   glows?: Float32Array;       // its buildings' lit windows' glow on the ground round them (world buildingGlows)
+  priorityGlows?: Float32Array;  // …those that stay lit with the grid down (hospitals, police, fire: priorityBuildings)
   built?: number;             // the ground its buildings cover (m²): its skyglow
   beacons?: Float32Array;     // aviation lights on its tall buildings, x, y, z (world beacons.ts)
   massingBeacons?: { lights: Float32Array; child: Uint8Array };  // a coarse tile's, on its massing, and their fine cells
@@ -620,7 +654,8 @@ async function start(): Promise<void> {
         (x, y) => { const [lon, lat] = toLonLat(x, y); return treeStand(lat, lon); },
       )),
       // Street name signs at the intersections this cell owns, and its businesses' signs.
-      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), built, beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
+      streetSigns: signTable, lamps, doorLights: doorLights(shops.doors), glows: buildingGlows(c.buildings, low), built,
+      priorityGlows: priorityLit(buildingGlows(c.buildings, low, ((p) => (i: number) => p.has(i))(priorityBuildings(c.buildings, c.pois)))), beacons: buildingBeacons(c.buildings, low), shopSigns: businessSignBoxes(shops.signs), roads: c.graph, footprints: c.buildings, pois: c.pois,
       signs: createSignLayer(gl!, [...streetSignBoxes(signTable), ...businessSignBoxes(shops.signs)]),
       doors: shops.doors, doorOpen: new Float32Array(shops.doors.count),
       shopUnits: units, interiors: new Map(),
@@ -714,8 +749,10 @@ async function start(): Promise<void> {
   // mesh in their frame, and that frame → the view's.
   // g: a cell's street sign; else a dropped one (sign); or, `store`: someone behind its counter.
   let within: {
-    g?: CellGpu; sign: number; action: string; store?: { name: string; goods: Good[] }; stranger?: number; pilot?: boolean;
-    cargo?: "open" | "crate" | "load"; supply?: number; tub?: boolean; safe?: boolean; gearUp?: boolean;
+    g?: CellGpu; sign: number; action: string;
+    store?: { name: string; goods: Good[]; here?: Good[]; grocer?: boolean; closed?: boolean; osm?: number };
+    stranger?: number; pilot?: boolean;
+    cargo?: "open" | "crate" | "load"; supply?: number; tub?: boolean; safe?: boolean; gearUp?: boolean; groceries?: boolean;
   } | undefined;
   // Signs they've put down, lying where they fell (the last few): each in its own frame (ENU at their feet then).
   const dropped: { frame: CellFrame; model: Float32Array; heading: number; texts: readonly [string, string]; layer: SignLayer }[] = [];
@@ -773,34 +810,63 @@ async function start(): Promise<void> {
    */
   const prepper: {
     started: boolean; home?: { lat: number; lon: number }; door?: Vec3; next: number; routed?: boolean; atDoor?: boolean;
-    bag?: boolean; supplies?: Supplies; homeCell?: CellGpu;
-  } = { started: false, next: 0 };
+    bag?: boolean; supplies?: Supplies; homeCell?: CellGpu; homeDoor?: { cell: CellId; row: number }; thought: Set<string>;
+    truck?: Vec3; truckAt?: { lat: number; lon: number }; driven?: boolean;
+  } = { started: false, next: 0, thought: new Set() };
   /**
    * The prepper's first errand, topping off the truck (fuel-stop.ts): whether it's done; the stations tried; the one
    * he's headed for; s stopped at it in the truck; real ms left in its line, once he's in it.
    */
   const fuelStop: {
-    done: boolean; tried: Set<number>; target?: { osmId: number; name: string; ecef: Vec3 }; stopped: number; line?: number;
-    next: number;
+    done: boolean; tried: Set<number>; target?: { osmId: number; name: string; ecef: Vec3; street?: string }; stopped: number;
+    line?: number; next: number; forCash?: boolean; seek?: boolean;
   } = { done: false, tried: new Set(), stopped: 0, next: 0 };
+  /** Turned away for want of cash: home for the envelope (the way there), then back to the station. */
+  const homeForCash = () => {
+    think(THOUGHTS.cash);
+    const s = prepper.supplies, cash = SUPPLIES.indexOf("cash");
+    if (!s || s.at[cash] !== AT.house) {
+      phone.notify("wallet", "no cash, and none at home");
+      fuelStop.line = undefined;
+      fuelStop.stopped = -FUEL_STOP.retry;
+      return;
+    }
+    fuelStop.forCash = true;
+    fuelStop.line = undefined;
+    fuelStop.stopped = 0;
+    if (prepper.home) destination = { name: "home", ...prepper.home };
+    route = undefined;
+    phone.notify("flooble maps", "directions home: the cash envelope's in the house");
+  };
+  /** The envelope picked up, headed for the gas: back to the station. */
+  const backForGas = () => {
+    if (!fuelStop.forCash || !fuelStop.target) return;
+    fuelStop.forCash = false;
+    const vf = viewFrame(camera);
+    destination = { name: fuelStop.target.name, ...geo(vf, ecefToLocal(vf, fuelStop.target.ecef)) };
+    route = undefined;
+    phone.notify("flooble maps", `directions back to ${fuelStop.target.name}`);
+  };
   /** The nearest gas station (OSM fuel) not tried yet: headed for, the way there on the phone; its name and street. */
-  const nextStation = (vf: CellFrame, me: ArrayLike<number>): { name: string; street?: string } | undefined => {
+  // `running`: only one by a freeway exit (with a generator: what an attendant turning them away would know of).
+  const nextStation = (vf: CellFrame, me: ArrayLike<number>, running = false): { name: string; street?: string } | undefined => {
+    // (None running in the cells loaded, a few km round him: none; it's not made up.)
     let best: { osmId: number; name: string; at: Vec3 } | undefined, bd = Infinity;
     for (const g of mapCells) {
       const p = g.pois, m = g.model;
       for (let i = 0; p && i < p.count; i++) {
         if (p.kinds[p.kind[i]!] !== "fuel" || fuelStop.tried.has(p.osmId[i]!)) continue;
         const at = toView(m, p.x[i]!, p.y[i]!, 0), d = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
-        if (d < bd) [best, bd] = [{ osmId: p.osmId[i]!, name: p.names[p.name[i]!] || "a gas station", at }, d];
+        if (d < bd && (!running || byExit(mapCells, at))) [best, bd] = [{ osmId: p.osmId[i]!, name: p.names[p.name[i]!] || "a gas station", at }, d];
       }
     }
     if (!best) return;
-    const g = geo(vf, best.at), h = groundAt(g.lat, g.lon);
-    fuelStop.target = { osmId: best.osmId, name: best.name, ecef: geodeticToEcef({ ...g, h }) };
+    const g = geo(vf, best.at), h = groundAt(g.lat, g.lon), street = streetNear(mapCells, best.at);
+    fuelStop.target = { osmId: best.osmId, name: best.name, ecef: geodeticToEcef({ ...g, h }), street };
     destination = { name: best.name, ...g };
     route = undefined;
     phone.notify("gas", `${best.name}, ${(bd / 1000).toFixed(1)} km: top off while the pumps still run`);
-    return { name: best.name, street: streetNear(mapCells, best.at) };
+    return { name: best.name, street };
   };
   /** The station's attendant, out loud (a subtitle and a voice: theirs, by the station). */
   const attendant = (line: string, station = fuelStop.target?.osmId ?? 0) => say("Attendant", line, undefined, { seed: station });
@@ -816,10 +882,16 @@ async function start(): Promise<void> {
     if (!fuelStop.target) {
       if (performance.now() >= fuelStop.next) {
         fuelStop.next = performance.now() + 2000;
-        nextStation(vf, me);
+        // Looking for one with a generator (none was near): one comes into the cells loaded as he drives toward the
+        // interstate.
+        if (nextStation(vf, me, fuelStop.seek) && fuelStop.seek) {
+          fuelStop.seek = false;
+          think(THOUGHTS.exit);
+        }
       }
       return;
     }
+    if (fuelStop.forCash) return;
     const at = ecefToLocal(vf, fuelStop.target.ecef), off = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
     const atPumps = !!drive && off < FUEL_STOP.near && Math.abs(drive.kmh) < FUEL_STOP.still;
     if (fuelStop.line !== undefined && off > FUEL_STOP.leave) {
@@ -830,37 +902,123 @@ async function start(): Promise<void> {
     if (fuelStop.stopped < FUEL_STOP.settle) return;
     const time = gameTime().getTime(), up = gridOn(collapse, time), hours = (time - collapse.start) / 3_600_000;
     if (fuelStop.line === undefined) {
-      const p = pumps(fuelStop.target.osmId, up, hours);
+      const p = pumps(fuelStop.target.osmId, byExit(mapCells, at), up, hours);
       if (!p.works) {
-        // Turned away, told where else to try.
+        // Turned away, told where else to try: the next one along at first (driving round, as it goes), then, FLOPS
+        // dark ones on, one out by the highway that has a generator: the station they'd really find open, learnt.
         const why = p.why === "dark" ? "pumps are out, no power" : "we're out of gas", here = fuelStop.target.osmId;
         fuelStop.tried.add(here);
-        const next = nextStation(vf, me);
-        attendant(`Sorry bud, ${why}.` + (next ? ` Try the ${next.name}${next.street ? ` on ${next.street}` : ""}.` : ""), here);
-        if (!next) fuelStop.target = undefined;
+        const knows = p.why === "dark" && fuelStop.tried.size >= FUEL_STOP.flops;
+        const next = nextStation(vf, me, knows);
+        if (next) {
+          const where = (next.street ? ` on ${next.street}` : "") + (knows ? ", on the highway. They've got a generator" : "");
+          attendant(`Sorry bud, ${why}. Try the ${next.name}${where}.`, here);
+        } else {
+          // None he knows of running near: out toward the interstate, whose exits' stations get generators first.
+          attendant(`Sorry bud, ${why}. Nobody round here's got power. Try out on the highway.`, here);
+          phone.notify("gas", "head for a highway: stations on them and by freeway exits get generators first");
+          fuelStop.target = undefined;
+          fuelStop.seek = knows;
+          if (destination && !destination.job) destination = route = undefined;
+        }
+        return;
+      }
+      // Cash only, and none on him: home for it, before waiting in line for nothing.
+      if (!up && inventory.cash < 1) {
+        attendant("Cash only, bud. Card reader's dead.");
+        homeForCash();
         return;
       }
       fuelStop.line = (p.wait * 60_000) / timescale;
       attendant(p.wait >= 1 ? `About ${Math.round(p.wait)} minutes.${up ? "" : " Cash only."}` : up ? "Go ahead." : "Cash only. Go ahead.");
+      // Found one running, the grid down: the lesson, for a real outage.
+      if (!up) phone.notify("gas", `remember ${fuelStop.target.name}${fuelStop.target.street ? ` on ${fuelStop.target.street}` : ""}: stations on highways and by freeway exits get generators first`);
     }
     fuelStop.line -= dt * 1000;
     if (fuelStop.line > 0 || !drive) return;
     // His turn: filled with what the money buys (none on him: back for the cash, to the end of the line).
-    const want = tankOf(drive.car.spec).tank - drive.fuel, { litres, cost } = fill(want, inventory.money);
+    const purse = up ? "money" : "cash", want = tankOf(drive.car.spec).tank - drive.fuel, { litres, cost } = fill(want, inventory[purse]);
     if (want >= 1 && litres < 0.1) {
       attendant(up ? "Card's declined, bud." : "Cash only, bud. Card reader's dead.");
-      fuelStop.line = undefined;
-      fuelStop.stopped = -FUEL_STOP.retry;
+      if (!up) homeForCash();
+      else {
+        fuelStop.line = undefined;
+        fuelStop.stopped = -FUEL_STOP.retry;
+      }
       return;
     }
     drive.fuel += litres;
-    inventory.money -= cost;
+    inventory[purse] -= cost;
     if (want >= 1) attendant("There you go.");
     phone.notify("gas", want < 1 ? "the tank's already full" : `+${(litres / GALLON).toFixed(1)} gal, −$${cost.toFixed(2)}${up ? "" : " cash"}`
       + (litres < want - 0.5 ? ": all the money you had" : ""));
     fuelStop.done = true;
     fuelStop.target = undefined;
     if (destination && !destination.job) destination = route = undefined;
+  };
+  /**
+   * His second errand, groceries (grocery.ts): whether it's done (rice or beans bought); the stores tried (closed); the
+   * one he's headed for; what he's bought (his pantry: its nutrients, toward six months).
+   */
+  const groceryRun: {
+    done: boolean; tried: Set<number>; target?: { osmId: number; name: string; ecef: Vec3 }; pantry: Pantry; next: number;
+    bought?: boolean; carrying?: boolean; bags: number; at?: number; elsewhere?: boolean; better?: boolean;
+  } = { done: false, tried: new Set(), pantry: emptyPantry(), next: 0, bags: 0 };
+  /** Where H or T sent them (home, the truck), till they're there. */
+  let quickNav: { name: "home" | "truck"; ecef: Vec3 } | undefined;
+  /** The phone's battery (0..1): full outside a collapse; in one, PHONE_BATTERY's start as the grid goes down, draining since. */
+  const phoneBattery = () => !collapse ? 1
+    : Math.min(1, Math.max(0, PHONE_BATTERY.start - Math.max(0, gameTime().getTime() - collapse.start) / 3_600_000 / PHONE_BATTERY.hours));
+  /** Whether the tub's done with: filling or filled, or past filling (no pressure; no house loaded out). */
+  const tubDone = () => !prepper.supplies || prepper.supplies.filling || prepper.supplies.water > 0 || !waterPressure();
+  /** A step's thought (THOUGHTS), the first time it comes. */
+  const thinkOnce = (step: keyof typeof THOUGHTS) => {
+    if (prepper.thought.has(step)) return;
+    prepper.thought.add(step);
+    think(THOUGHTS[step]);
+  };
+  /**
+   * His front door in cell g (its doors' row): opening onto the house's ground floor, a unit of its own, its walls cut
+   * for the doorway; g his house's cell from now. Whether it could.
+   */
+  const openHome = (g: CellGpu, row: number): boolean => {
+    if (!g.shopUnits || !g.footprints || !g.doors || !g.unitLayouts) return false;
+    g.shopUnits = withHome(g.shopUnits, g.footprints, g.doors, row);
+    g.walls = wallGrid(g.footprints, g.doors, g.shopUnits, row);
+    g.unitLayouts.push({ layout: "home", kind: "home", name: "home" });
+    g.homeDoor = row;
+    prepper.homeCell = g;
+    return true;
+  };
+  /** Paying cash: the grid's down, the card readers dead. */
+  const shopCash = () => !!collapse && light.mains === 0;
+  /** The nearest grocer (a supermarket, a convenience store) not tried yet: headed for, the way there on the phone. */
+  const nextGrocer = (vf: CellFrame, me: ArrayLike<number>) => {
+    let best: { osmId: number; name: string; at: Vec3 } | undefined, bd = Infinity;
+    for (const g of mapCells) {
+      const p = g.pois, m = g.model;
+      for (let i = 0; p && i < p.count; i++) {
+        const kind = p.kinds[p.kind[i]!]!;
+        if (!(kind in GROCERY_KINDS || kind === "fuel") || groceryRun.tried.has(p.osmId[i]!)) continue;
+        // After a store too small: a supermarket that's open (with the grid down, one with a generator).
+        if (groceryRun.better && (kind !== "supermarket" || !storeOpen(p.osmId[i]!, kind, light.mains > 0))) continue;
+        const at = toView(m, p.x[i]!, p.y[i]!, 0), d = Math.hypot(at[0] - me[0]!, at[1] - me[1]!);
+        if (d < bd) [best, bd] = [{ osmId: p.osmId[i]!, name: p.names[p.name[i]!] || "the store", at }, d];
+      }
+    }
+    if (!best) return;
+    const g = geo(vf, best.at);
+    groceryRun.target = { osmId: best.osmId, name: best.name, ecef: geodeticToEcef({ ...g, h: groundAt(g.lat, g.lon) }) };
+    destination = { name: best.name, ...g };
+    route = undefined;
+    phone.notify("groceries", `${best.name}, ${(bd / 1000).toFixed(1)} km: ${groceryRun.better ? "a supermarket, open" : "rice and beans, water if there's any left"}`);
+  };
+  /** Each frame, once the truck's topped off: headed for a grocer (none found yet: looked for every 2 s). */
+  const shop4Groceries = (vf: CellFrame) => {
+    if (!collapse || !fuelStop.done || groceryRun.done || groceryRun.target || performance.now() < groceryRun.next) return;
+    groceryRun.next = performance.now() + 2000;
+    const me = (drive ?? foot)?.pose(vf).pos;
+    if (me) nextGrocer(vf, me);
   };
   /** Their flashlight (flashlight.ts): the prepper carries one; L clicks it, on foot. */
   const flashlight = createFlashlight();
@@ -876,7 +1034,7 @@ async function start(): Promise<void> {
   /** When the next "man with a gun" call can come (performance.now() ms). */
   let gunCallNext = 0;
   /** The way there: found when (performance.now() ms), for driving or not; how far off it they were last frame (m). */
-  let route: { way?: Route; driving: boolean; at: number; off: number } | undefined;
+  let route: { way?: Route; driving: boolean; at: number; off: number; turns?: ReturnType<typeof turns> } | undefined;
   const dev = new DevPanel(gl);
   const paint = createPaint(gl);
   const menu = new Menu(canvas, {
@@ -903,16 +1061,44 @@ async function start(): Promise<void> {
   });
   // A store's counter: buying, from their Vonmo balance, into their backpack.
   const shop = new Shop({
-    money: () => inventory.money,
+    money: () => (shopCash() ? inventory.cash : inventory.money),
     owned: (good) => owned(inventory, good),
     buy: (good) => {
-      if (!buy(inventory, good)) return false;
-      phone.notify("vonmo", `−$${good.price.toLocaleString()} · ${good.name}`);
+      if (!buy(inventory, good, shopCash())) return false;
+      // Groceries: into his pantry (its bars, on the counter), and a word on what he picked (that steak won't keep);
+      // rice or beans bought and that errand's done. Anything else: on the phone.
+      if (good.food) {
+        stock(groceryRun.pantry, good as Grocery);
+        groceryRun.bought = true;
+        think((good as Grocery).says);
+      } else phone.notify(shopCash() ? "wallet" : "vonmo", `−$${good.price.toLocaleString()} · ${good.name}`);
       return true;
+    },
+    cash: () => shopCash(),
+    pantry: (here) => {
+      const s = shares(groceryRun.pantry), n = nudge(groceryRun.pantry, here as Grocery[]);
+      groceryRun.elsewhere = n.elsewhere;
+      return { bars: NUTRIENTS.map((k) => ({ name: k.name, share: s[k.key] })), nudge: n.line };
     },
     done: () => {
       wake();
       canvas.requestPointerLock?.()?.catch?.(() => {});
+      // Groceries bought: carried out in his arms, a bag to load in the truck.
+      // Out of a grocer's, the errand's done: unless what he's short of isn't to be had there (a better store, then:
+      // the nearest supermarket that's open, as the dark gas station's lesson).
+      if (groceryRun.bought) [groceryRun.bought, groceryRun.carrying] = [false, true];
+      if (groceryRun.at !== undefined && collapse && !groceryRun.done) {
+        if (groceryRun.elsewhere) {
+          think(THOUGHTS.betterStore);
+          groceryRun.tried.add(groceryRun.at);
+          [groceryRun.target, groceryRun.better] = [undefined, true];
+        } else if (groceryRun.carrying) {
+          groceryRun.done = true;
+          groceryRun.target = undefined;
+          if (destination && !destination.job) destination = route = undefined;
+        }
+      }
+      groceryRun.at = undefined;
     },
   });
   // The phone (always), and the cells its map draws from (those ready, each frame).
@@ -1814,6 +2000,16 @@ async function start(): Promise<void> {
         }
         if (n > 0 && sum > 0) lamplight.addSky(g.model, sum / n);
       }
+      // The grid down: lit only where a generator runs (an open grocer's, a gas station's; hospitals, police and fire
+      // stations, whose diesel comes first).
+      if (light.mains === 0 && collapse) {
+        for (const g of fine) {
+          const lit = generatorLights(g, mapCells);
+          lamplight.add(lit.out, g.model, LIGHT.street);
+          lamplight.add(lit.in, g.model, LIGHT.shop);
+          if (g.priorityGlows) lamplight.addGlows(g.priorityGlows, g.model);
+        }
+      }
       // Headlights: the traffic's, the police's, theirs.
       const beam = ({ pos, fwd }: { pos: ArrayLike<number>; fwd: ArrayLike<number> }, kind?: "flashlight") => {
         const l = Math.hypot(fwd[0]!, fwd[1]!) || 1;
@@ -1841,6 +2037,10 @@ async function start(): Promise<void> {
         // lock picks; the P365 XL carried concealed, 12 + 1, and a spare magazine.
         for (const k of ["keys", "wallet", "phone", "flashlight", "knife", "tourniquet", "gauze", "lockpicks"] as const) carry(inventory, k);
         give(inventory, "p365xl", 2 * ITEMS.p365xl.gun!.magazine + 1);
+        // A little cash in his wallet, most of what he has in Vonmo (no good once the card readers die).
+        [inventory.cash, inventory.money] = [PREPPER_MONEY.cash, PREPPER_MONEY.vonmo];
+        // His thoughts made ahead (the voice takes a second or two a line on the CPU): said the moment they come.
+        for (const line of Object.values(THOUGHTS)) void prepare(line, { seed: seedOf("You") }).catch(() => {});
         flashlight.has = true;
         if (!foot && !drive) foot = onFoot(new OnFoot(camera.lat, camera.lon, yawPitch(camera.rot)[0] + Math.PI / 2, loaded));
       }
@@ -1857,27 +2057,39 @@ async function start(): Promise<void> {
             const front = geo(vf, home.front);
             foot = onFoot(new OnFoot(front.lat, front.lon, Math.atan2(home.door[1] - home.front[1], home.door[0] - home.front[0]), loaded));
           }
-          // His truck at half a tank: topping up's on his list.
-          foot.park({ ...park, heading: home.heading, spec: PICKUP_TRUCK, station: playerStation, fuel: TRUCK_FUEL * tankOf(PICKUP_TRUCK).tank });
+          // His truck at half a tank (topping up's on his list): parked a walk from him, as he's out (?start=home: at
+          // home, and he's driven it there).
+          const near = params.get("start") === "home" ? undefined : parkNear(mapCells, foot.pose(vf).pos, Math.random);
+          const [at, heading] = near ? [geo(vf, near.park), near.heading] : [park, home.heading];
+          foot.park({ ...at, heading, spec: PICKUP_TRUCK, station: playerStation, fuel: TRUCK_FUEL * tankOf(PICKUP_TRUCK).tank });
+          [prepper.truck, prepper.truckAt] = [geodeticToEcef({ ...at, h: groundAt(at.lat, at.lon) }), at];
+          if (!near) prepper.driven = true;
           playerModel = pickupModel(Math.floor(Math.random() * CAR_PAINTS.length));
-          // His front door opens onto the house's ground floor: a unit of its own, its walls cut for the doorway.
+          // His front door opens onto the house's ground floor; his supplies for the rally point staged inside it
+          // (supplies.ts).
           const g = home.cell;
-          if (g.shopUnits && g.footprints && g.doors && g.unitLayouts) {
-            g.shopUnits = withHome(g.shopUnits, g.footprints, g.doors, home.doorRow);
-            g.walls = wallGrid(g.footprints, g.doors, g.shopUnits, home.doorRow);
-            g.unitLayouts.push({ layout: "home", kind: "home", name: "home" });
-            g.homeDoor = home.doorRow;
-            // His supplies for the rally point, staged inside the door (supplies.ts).
-            prepper.supplies = stageSupplies(g.doors, home.doorRow, g.footprints);
-            prepper.homeCell = g;
-          }
+          // (Its cell's id: the one the streamer holds it under, by the door or next to it.)
+          const id = [cellFromLatLon(door.lat, door.lon, CELL_LEVEL), ...cellsWithin(door.lat, door.lon, 1500, CELL_LEVEL).map((c) => c.cell)]
+            .find((c) => streamer.get(c) === g);
+          if (id !== undefined) prepper.homeDoor = { cell: id, row: home.doorRow };
+          if (openHome(g, home.doorRow) && g.doors && g.footprints) prepper.supplies = stageSupplies(g.doors, home.doorRow, g.footprints);
         }
       }
+      // His house's cell reloaded (dropped while he was away, a drive off): its door opened again, his things where
+      // they were (in its frame).
+      const hd = prepper.homeDoor, hg = hd && streamer.get(hd.cell);
+      if (hd && hg && hg !== prepper.homeCell && !hg.missing) openHome(hg, hd.row);
       // Once the power's out and its alert's off the phone, the way home (before, he's just where he is).
       if (prepper.home && !prepper.routed && light.mains === 0 && performance.now() >= alertClears) {
         prepper.routed = true;
-        destination = { name: "home", ...prepper.home };
-        phone.notify("flooble maps", "directions home");
+        if (prepper.driven) {
+          destination = { name: "home", ...prepper.home };
+          phone.notify("flooble maps", "directions home");
+          think(THOUGHTS.home);
+        } else {
+          destination = { name: "your truck", ...prepper.truckAt! };
+          think(THOUGHTS.truck);
+        }
       }
     }
     // Inside a building, the camera's at their eyes (on-foot.ts).
@@ -1974,11 +2186,22 @@ async function start(): Promise<void> {
       let near = CLERK_REACH;
       for (const g of visible) {
         for (const [unit, inside] of g.interiors ?? []) {
-          const { kind, name } = g.unitLayouts![unit]!, goods = goodsFor(kind);
+          // Its counter: guns at a gun store; groceries at a grocer (in a collapse, what's not sold out yet, and only
+          // if it's open: grocery.ts).
+          // (A gas station's shop: a convenience store's shelves, open if its pumps are.)
+          const { kind, name } = g.unitLayouts![unit]!, station = kind === "fuel", grocer = station || kind in GROCERY_KINDS;
+          const time = gameTime().getTime(), hours = collapse && (time - collapse.start) / 3_600_000;
+          const here = grocer ? shelves(station ? "convenience" : kind, hours === undefined || hours < 0 ? undefined : hours) : undefined;
+          const goods = grocer ? [...GROCERIES] : goodsFor(kind);
+          const poi = g.doors && g.shopUnits && g.pois ? g.doors.poi[g.shopUnits.door[unit]!]! : -1;
+          const id = poi >= 0 ? g.pois!.osmId[poi]! : 0, up = light.mains > 0;
+          const closed = grocer && !!collapse && poi >= 0
+            && !(station ? up || stationPowered(id, toView(g.model, g.pois!.x[poi]!, g.pois!.y[poi]!, 0), mapCells) : storeOpen(id, kind, up));
           for (let k = 0; goods && k < inside.staff.count; k++) {
             const s = inside.staff, at = toView(g.model, s.x[k]!, s.y[k]!, s.z[k]!);
             const d = Math.hypot(at[0] - walker[0], at[1] - walker[1], at[2] - walker[2]);
-            if (d < near) [near, within] = [d, { sign: -1, action: ACTIONS.clerk[0], store: { name: name || "The store", goods } }];
+            const osm = poi >= 0 ? g.pois!.osmId[poi]! : undefined;
+            if (d < near) [near, within] = [d, { sign: -1, action: ACTIONS.clerk[0], store: { name: name || "The store", goods, here, grocer, closed, osm } }];
           }
         }
       }
@@ -1996,33 +2219,35 @@ async function start(): Promise<void> {
       }
     }
     if (crateInArms && foot?.car && foot.nearCar && !within) within = { sign: -1, action: ACTIONS.load[0], cargo: "load" };
+    if (groceryRun.carrying && foot?.car && foot.nearCar && !within) within = { sign: -1, action: "load the groceries in the truck", groceries: true };
     // The prepper's supplies: one staged in the house picked up (empty-handed); the one in their arms loaded, at the truck.
     const sup = prepper.supplies, hc = prepper.homeCell;
     if (sup && hc && walker && foot && !foot.aiming && !within) {
+      // Empty-handed, whichever's nearest: a staged supply to pick up, the gun safe to open, the tub to fill (its
+      // WaterBOB put in), or how that's coming along.
       const held = inArms(sup);
-      if (held < 0 && foot.holding === "hands" && !foot.carrying && !crateInArms) {
-        let near: number = JOB.reach;
+      let near = Infinity;
+      const offer = (at: Vec3, reach: number, w: NonNullable<typeof within>) => {
+        const d = Math.hypot(at[0] - walker[0], at[1] - walker[1]);
+        if (d < reach && d < near) [near, within] = [d, w];
+      };
+      if (held < 0 && foot.holding === "hands" && !foot.carrying && !crateInArms && !groceryRun.carrying) {
         for (let i = 0; i < SUPPLIES.length; i++) {
           if (sup.at[i] !== AT.house) continue;
-          const p = toView(hc.model, sup.x[i]!, sup.y[i]!, sup.z[i]!), d = Math.hypot(p[0] - walker[0], p[1] - walker[1]);
           const kind = SUPPLIES[i]!, action = kind === "cash" ? "take the cash" : `pick up the ${SUPPLY_NAMES[kind]}`;
-          if (d < near) [near, within] = [d, { sign: -1, action, supply: i }];
+          offer(toView(hc.model, sup.x[i]!, sup.y[i]!, sup.z[i]!), JOB.reach, { sign: -1, action, supply: i });
         }
       } else if (held >= 0 && foot.car && foot.nearCar) within = { sign: -1, action: "load it in the truck", supply: held };
+      if (held < 0 && !groceryRun.carrying) {
+        if (!sup.safeOpen) offer(toView(hc.model, ...sup.safe), JOB.reach + 0.5, { sign: -1, action: "open the gun safe", safe: true });
+        if (sup.water < WATERBOB.gallons) {
+          offer(toView(hc.model, ...sup.tub), JOB.reach + 0.6, sup.filling ? { sign: -1, action: `filling the WaterBOB: ${Math.floor(sup.water)} gal` }
+            : { sign: -1, action: "put in the WaterBOB and fill it", tub: true });
+        }
+      }
       // At the truck, empty-handed, with the safe's gear in its bed: gear up.
       if (!within && held < 0 && foot.car && foot.nearCar && SUPPLIES.some((k, i) => sup.at[i] === AT.truck && IN_SAFE.includes(k))) {
         within = { sign: -1, action: "gear up from the truck", gearUp: true };
-      }
-      // The gun safe, opened (empty-handed).
-      const safe = toView(hc.model, ...sup.safe);
-      if (!within && held < 0 && !sup.safeOpen && Math.hypot(safe[0] - walker[0], safe[1] - walker[1]) < JOB.reach + 0.5) {
-        within = { sign: -1, action: "open the gun safe", safe: true };
-      }
-      // The tub: his WaterBOB put in and filled (empty-handed), or how it's coming along.
-      const tub = toView(hc.model, ...sup.tub);
-      if (!within && held < 0 && Math.hypot(tub[0] - walker[0], tub[1] - walker[1]) < JOB.reach + 0.6 && sup.water < WATERBOB.gallons) {
-        within = sup.filling ? { sign: -1, action: `filling the WaterBOB: ${Math.floor(sup.water)} gal` }
-          : { sign: -1, action: "put in the WaterBOB and fill it", tub: true };
       }
     }
     // The pilot, at a pickup.
@@ -2093,6 +2318,13 @@ async function start(): Promise<void> {
           const B = UNLOAD_AT.bed, k = bed++;
           addCar(propInstances, prop, pose(truck, (k % 2 ? 1 : -1) * 0.4, B.rows[Math.floor(k / 2) % B.rows.length]!, B.floor));
         }
+      }
+      // The groceries: in his arms, or bagged in the bed.
+      const bag = PROPS.indexOf("groceries");
+      if (groceryRun.carrying && foot) addCar(propInstances, bag, pose(foot.pose(vf), 0, 0.42, CARRIED_UP));
+      for (let k = 0; truck && k < groceryRun.bags; k++, bed++) {
+        const B = UNLOAD_AT.bed;
+        addCar(propInstances, bag, pose(truck, (bed % 2 ? 1 : -1) * 0.4, B.rows[Math.floor(bed / 2) % B.rows.length]!, B.floor));
       }
     }
     propRenderer.draw(f, sun, 0, propInstances);
@@ -2217,8 +2449,9 @@ async function start(): Promise<void> {
           }
         }
       }
-      // Aiming at a car: kept on it a moment, it stops and its driver bails.
-      if (foot.aiming) {
+      // Aiming at a car: kept on it a moment, it stops and its driver bails (not in a collapse: the prepper aims for
+      // his weapon light, and isn't carjacking anyone).
+      if (foot.aiming && !collapse) {
         const { from, d } = foot.crosshairRay(), m = frameToFrame(foot.local.anchorFrame, vf, smashFrame);
         const range = foot.local.raycast(from, d, GUNPOINT_RANGE).t;
         const at = (p: number[], w: number) => [0, 1, 2].map((k) => m[k]! * p[0]! + m[4 + k]! * p[1]! + m[8 + k]! * p[2]! + w * m[12 + k]!);
@@ -2361,15 +2594,48 @@ async function start(): Promise<void> {
     }
     [lastEcef, lastH] = [ecef, camera.h];
     const [yaw, pitch] = yawPitch(camera.rot);
-    // The errand: topping off the truck (fuel-stop.ts), once he's home.
-    if (prepper.atDoor) topOff(dt, vf);
+    // The errands, each said to himself as it comes: the tub filled, once he's home (while there's pressure); topping off
+    // the truck (fuel-stop.ts); then groceries (grocery.ts).
+    if (prepper.atDoor && !tubDone() && !prepper.thought.has("tub")) thinkOnce("tub");
+    if (prepper.atDoor && tubDone()) {
+      if (!fuelStop.done) thinkOnce("gas");
+      topOff(dt, vf);
+    }
+    if (fuelStop.done && !groceryRun.done) thinkOnce("groceries");
+    if (groceryRun.done) thinkOnce("stocked");
+    shop4Groceries(vf);
     // Their home's front door, once the way there's been given, till they're at it (on foot, AT_DOOR m) or inside: a
     // chevron over it on the HUD (prepper.door: ECEF, just out in front of it), and how far. (The maps' "arrived"
     // comes tens of metres off: not enough to find a door by.)
     // Then the gas station he's headed for, while topping off's his errand.
     let waypoint: Waypoint | undefined;
-    const homeing = prepper.door && prepper.routed && !prepper.atDoor;
-    const target = homeing ? { at: prepper.door!, name: "home" } : fuelStop.target && { at: fuelStop.target.ecef, name: "gas" };
+    const homeing = prepper.door && prepper.routed && prepper.driven && !prepper.atDoor;
+    const toTruck = prepper.truck && prepper.routed && !prepper.driven && !drive;
+    // Where H or T sent them first, till they're there (home: at the door or in; the truck: by it or in it); then the
+    // errand's way again.
+    const atHome = () => {
+      if (!foot || !quickNav) return false;
+      const [x, y] = ecefToLocal(vf, quickNav.ecef), me = foot.pose(vf).pos;
+      return foot.indoors || Math.hypot(x - me[0]!, y - me[1]!) < AT_DOOR;
+    };
+    if (quickNav && (quickNav.name === "truck" ? !!drive || !!foot?.nearCar : atHome())) {
+      quickNav = undefined;
+      const back = fuelStop.forCash ? undefined : fuelStop.target ?? groceryRun.target;
+      destination = back && { name: back.name, ...geo(vf, ecefToLocal(vf, back.ecef)) };
+      route = undefined;
+    }
+    // In the house (its cell's frame → ECEF): the tub, the cash envelope.
+    const inHouse = (p: readonly number[]) => localToEcef(prepper.homeCell!.frame, [p[0]!, p[1]!, p[2]!]);
+    const house = prepper.homeCell && prepper.supplies, cash = SUPPLIES.indexOf("cash");
+    const target = quickNav ? { at: quickNav.ecef, name: quickNav.name }
+      : toTruck ? { at: prepper.truck!, name: "truck" }
+      : homeing ? { at: prepper.door!, name: "home" }
+      : house && prepper.atDoor && !tubDone() ? { at: inHouse(house.tub), name: "tub" }
+      : house && fuelStop.forCash && foot?.indoors && house.at[cash] === AT.house
+        ? { at: inHouse([house.x[cash]!, house.y[cash]!, house.z[cash]!]), name: "cash" }
+      : fuelStop.forCash && prepper.door ? { at: prepper.door, name: "home" }
+      : fuelStop.target ? { at: fuelStop.target.ecef, name: "gas" }
+      : groceryRun.target && { at: groceryRun.target.ecef, name: "groceries" };
     if (target) {
       const [x, y, z0] = ecefToLocal(vf, target.at), z = z0 + WAYPOINT_ABOVE, v = f.view;
       const cw = v[3]! * x + v[7]! * y + v[11]! * z + v[15]!, aw = Math.abs(cw) || 1e-6;
@@ -2393,19 +2659,28 @@ async function start(): Promise<void> {
     const player = (drive ?? foot)?.pose(vf).pos ?? [0, 0];
     // Where they're going: on the map, the way there along the streets (found again if they stray from it, or swap
     // car and feet), till they're there.
-    let dest: { at: [number, number]; name: string; left: number } | undefined, line: Float64Array | undefined;
+    let dest: { at: [number, number]; name: string; left: number; turn?: string; street?: string } | undefined, line: Float64Array | undefined;
     if (destination) {
       const [x, y] = ecefToLocal(vf, geodeticToEcef({ lat: destination.lat, lon: destination.lon, h: 0 }));
       const now = performance.now(), driving = !!drive;
       if (route?.driving !== driving || (route.off > REROUTE.off && now - route.at > REROUTE.every)) {
         const found = findRoute(mapCells, [player[0], player[1]], [x, y], driving);
-        route = { way: found, driving, at: now, off: 0 };
+        route = { way: found, driving, at: now, off: 0, turns: found && turns(found) };
       }
       line = route.way && routeLine(route.way);
       const along = line && alongLine(line, player[0], player[1]);
       route.off = along?.off ?? 0;
       line = along?.ahead;  // only what's still ahead
       dest = { at: [x, y], name: destination.name, left: along ? along.off + along.left : Math.hypot(x - player[0], y - player[1]) };
+      // The street they're on, and the next turn (not a street's going on straight under a new name): which way, onto
+      // what.
+      const t = route.turns;
+      if (t && along) {
+        const done = t.starts[t.starts.length - 1]! - along.left, i = t.starts.findIndex((v, k) => k + 1 < t.starts.length && t.starts[k + 1]! > done);
+        dest.street = i >= 0 && t.streets[i] ? spoken(t.streets[i]!) : undefined;
+        const next = t.turns.find((u) => u.at > done + TURN_PASSED && u.way);
+        if (next) dest.turn = `${TURN_ARROWS[next.way]} ${next.way}${next.onto ? ` on ${spoken(next.onto)}` : ""}`;
+      }
       if (!destination.job && Math.hypot(x - player[0], y - player[1]) < ARRIVED) {
         phone.notify("flooble maps", `you've arrived at ${destination.name}`);
         destination = dest = line = route = undefined;
@@ -2422,7 +2697,7 @@ async function start(): Promise<void> {
         stars: wanted.stars, calling: calling(wanted), cool: wanted.stars ? COOL[wanted.stars]! - wanted.cool : 0,
         units: pursuit?.count ?? 0, seen: policeSeen, jail: jail ? Math.max(0, (jail.until - performance.now()) / 1000) : 0,
       },
-      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: localTime(gameTime(), camera.lon), day: collapse && dayOf(collapse, gameTime().getTime()), hearts, money: inventory.money, cells: mapCells, dest, route: line,
+      at: [player[0], player[1]], heading: yaw + Math.PI / 2, time: localTime(gameTime(), camera.lon), day: collapse && dayOf(collapse, gameTime().getTime()), hearts, money: inventory.money, battery: phoneBattery(), cells: mapCells, dest, route: line,
     });
     placeBubbles(f.view, canvas.clientWidth, canvas.clientHeight);
     dev.mark("phone & route");
@@ -2507,9 +2782,24 @@ async function start(): Promise<void> {
       // On foot: WASD relative to the camera, Shift to run, Space to jump; the mouse turns the camera behind them. A
       // click with empty hands does what's in reach: yanks a street sign out, into their arms.
       if (input.fire && within?.store && !foot.aiming) {
-        // Talking to them: their counter.
-        menu.letGo();
-        shop.open(within.store.name, within.store.goods);
+        // Talking to them: their counter. A grocer, with the grid down: closed (no generator), or cash only and what's
+        // left on the shelves.
+        const st = within.store, down = !!collapse && light.mains === 0;
+        if (st.closed) {
+          say("Clerk", "Sorry, we're closed. No power.");
+          // Headed here for groceries: on to the next.
+          if (groceryRun.target && st.osm === groceryRun.target.osmId) {
+            groceryRun.tried.add(st.osm);
+            groceryRun.target = undefined;
+          }
+        }
+        else if (st.grocer && down && st.here?.length === 0) say("Clerk", "Shelves are bare, sorry.");
+        else {
+          if (st.grocer && down) say("Clerk", "Cash only. Generator's just for the lights and the register.");
+          menu.letGo();
+          groceryRun.at = st.grocer ? st.osm : undefined;
+          shop.open(st.name, st.goods, st.grocer, st.here);
+        }
         input.fire = 0;
       }
       if (input.fire && within?.cargo) {
@@ -2546,6 +2836,11 @@ async function start(): Promise<void> {
         input.fire = 0;
       }
       // The WaterBOB in the tub, filling, if there's pressure.
+      if (input.fire && within?.groceries) {
+        [groceryRun.carrying, groceryRun.bags] = [false, groceryRun.bags + 1];
+        within = undefined;
+        input.fire = 0;
+      }
       if (input.fire && within?.tub && prepper.supplies) {
         if (waterPressure()) prepper.supplies.filling = true;
         else phone.notify("water", "no pressure: the tower's drained");
@@ -2557,8 +2852,10 @@ async function start(): Promise<void> {
         const s = prepper.supplies, i = within.supply, kind = SUPPLIES[i]!;
         if (s.at[i] === AT.house && kind === "cash") {
           s.at[i] = AT.gone;
-          inventory.money += ENVELOPE;
+          inventory.cash += ENVELOPE;
           phone.notify("wallet", `+$${ENVELOPE.toLocaleString()} cash, small bills`);
+          if (fuelStop.forCash) think(THOUGHTS.cashBack);
+          backForGas();
         } else if (s.at[i] === AT.house) {
           s.at[i] = AT.arms;
           if (kind === "pack") phone.notify("camping pack", CAMPING_PACK.join(" · "));
@@ -2697,7 +2994,7 @@ async function start(): Promise<void> {
       phone.notify("job", "load the crate first (click by your vehicle)");
       return;
     }
-    if (prepper.supplies && inArms(prepper.supplies) >= 0) {
+    if ((prepper.supplies && inArms(prepper.supplies) >= 0) || groceryRun.carrying) {
       phone.notify("supplies", "load it first (click by your truck)");
       return;
     }
@@ -2719,6 +3016,14 @@ async function start(): Promise<void> {
         carry(inventory, "armor");
         give(inventory, "rifle", 3 * ITEMS.rifle.gun!.magazine);
         phone.notify("truck", "your bag: soft armor (on), night vision, the 300blk folder, 3 mags");
+      }
+      // In his own truck the first time, the grid down: now home.
+      if (collapse && prepper.home && !stolen && !prepper.driven && prepper.routed) {
+        prepper.driven = true;
+        destination = { name: "home", ...prepper.home };
+        route = undefined;
+        phone.notify("flooble maps", "directions home");
+        think(THOUGHTS.home);
       }
     } else if (foot && traffic.take(foot.pose(viewFrame(camera)).pos, ENTER, smashed)) {
       // A carjacked car: out of the traffic, theirs to drive, as it is (its broken window too).
@@ -2810,6 +3115,21 @@ async function start(): Promise<void> {
     click(flashlight);
     phone.notify("flashlight", flashlight.mode < 0 ? (flashlight.battery > 0 ? "off" : "batteries dead") : HL_X.modes[flashlight.mode]!.name);
     render();
+  });
+  // H, T: the way home, or back to the truck (the prepper's): the chevron and directions till they're there.
+  addEventListener("keydown", (e) => {
+    if ((e.code !== "KeyH" && e.code !== "KeyT") || e.repeat || e.ctrlKey || e.metaKey || e.altKey
+      || (e.target as HTMLElement).tagName === "INPUT" || !collapse || !prepper.home) return;
+    const home = e.code === "KeyH", truck = foot?.car;
+    if (!home && !truck) {
+      phone.notify("flooble maps", drive ? "you're in it" : "no truck parked");
+      return;
+    }
+    const at = home ? prepper.home : { lat: truck!.lat, lon: truck!.lon };
+    quickNav = { name: home ? "home" : "truck", ecef: home && prepper.door ? prepper.door : geodeticToEcef({ ...at, h: groundAt(at.lat, at.lon) }) };
+    destination = { name: quickNav.name, ...at };
+    route = undefined;
+    phone.notify("flooble maps", `directions to your ${quickNav.name}`);
   });
   // N: night vision (nods.ts).
   addEventListener("keydown", (e) => {
@@ -2917,15 +3237,20 @@ export function failed(err: unknown): void {
 /** What the instruments show of what's in hand, on foot. */
 function handData(foot: OnFoot, light: Flashlight): HandData {
   const inv = foot.inventory, gun = heldGun(inv);
-  // Their kit: in their pockets, and their backpack's, if they've one (its flashlight's mode and charge).
-  const name = (k: KitKind) => k !== "flashlight" ? KIT[k].name
-    : `${KIT[k].name} (${light.mode < 0 ? "off" : HL_X.modes[light.mode]!.name} · ${Math.round(100 * light.battery)}%)`;
-  const where = (pack: boolean, worn: boolean) => inv.kit.filter((k) => !!KIT[k].pack === pack && !!KIT[k].worn === worn).map(name);
+  // Their kit: what they wear, what's in their pockets, and their backpack's, if they've one (the flashlight's mode and
+  // charge, the cash in the wallet).
+  const name = (k: KitKind) => k === "flashlight"
+    ? `${KIT[k].name} (${light.mode < 0 ? "off" : HL_X.modes[light.mode]!.name} · ${Math.round(100 * light.battery)}%)`
+    : k === "wallet" ? `${KIT[k].name} ($${inv.cash.toLocaleString()})` : KIT[k].name;
+  // (Not the phone: it's on screen.)
+  const where = (pack: boolean, worn: boolean) =>
+    inv.kit.filter((k) => k !== "phone" && !!KIT[k].pack === pack && !!KIT[k].worn === worn).map(name);
   const [pockets, packed, worn] = [where(false, false), where(true, false), where(false, true)];
   // A full pack's too long to list: its first few, and how many more.
   const pack = packed.length > PACK_SHOWN ? `${packed.slice(0, PACK_SHOWN).join(" · ")} (+${packed.length - PACK_SHOWN})` : packed.join(" · ");
-  const kit = inv.kit.length === 0 ? "" : (worn.length ? `wearing: ${worn.join(" · ")}   ` : "") + `pockets: ${pockets.join(" · ")}`
-    + (inv.pack ? `   pack: ${pack || "—"}` : "");
+  const kit = inv.kit.length === 0 ? [] : [
+    ...(worn.length ? [`wearing: ${worn.join(" · ")}`] : []), `pockets: ${pockets.join(" · ")}`, ...(inv.pack ? [`pack: ${pack || "—"}`] : []),
+  ];
   const rounds = gun && (inv.reloading > 0 ? "reloading" : `${inv.rounds[inv.selected]}/${gun.magazine}`);
   const mags = inv.items.flatMap((k, i) => {
     const g = ITEMS[k].gun;
@@ -2987,8 +3312,7 @@ function nearestPoi(cells: readonly CellGpu[], me: readonly number[], kinds: Rea
 }
 
 /**
- * The named street nearest `at` (view frame) in the loaded cells, as people say it: its name without its direction or
- * its kind ("East Leetsdale Drive": "Leetsdale"); undefined if none's near.
+ * The named street nearest `at` (view frame) in the loaded cells, as people say it (spoken); undefined if none's near.
  */
 function streetNear(cells: readonly CellGpu[], at: readonly number[]): string | undefined {
   let best: string | undefined, bd = STREET_NEAR;
@@ -3003,9 +3327,72 @@ function streetNear(cells: readonly CellGpu[], at: readonly number[]): string | 
       }
     }
   }
-  return best?.replace(/^(North|South|East|West|N|S|E|W)\s+/, "")
-    .replace(/\s+(Street|Avenue|Drive|Boulevard|Road|Lane|Way|Place|Court|Parkway|Highway|St|Ave|Dr|Blvd|Rd)$/, "");
+  return best && spoken(best);
 }
+
+/** A street's name as people say it: without its direction or its kind ("East Leetsdale Drive": "Leetsdale"). */
+const spoken = (name: string) => name.replace(/^(North|South|East|West|N|S|E|W)\s+/, "")
+  .replace(/\s+(Street|Avenue|Drive|Boulevard|Road|Lane|Way|Place|Court|Parkway|Highway|St|Ave|Dr|Blvd|Rd)$/, "");
+
+/**
+ * A cell's shops lit by their own generator with the grid down (an open grocer's: grocery.ts; a gas station's:
+ * fuel-stop.ts): a light at each one's door, out front (a street lamp's) and in the store (cell frame, as doorLights). Kept by cell.
+ */
+function generatorLights(g: CellGpu, cells: readonly CellGpu[]): { out: Float32Array; in: Float32Array } {
+  const kept = generatorLit.get(g);
+  if (kept && kept.cells === cells.length) return kept.lights;
+  const d = g.doors, p = g.pois, out: number[] = [], inside: number[] = [];
+  for (let i = 0; d && p && i < d.count; i++) {
+    const j = d.poi[i]!;
+    if (j < 0) continue;
+    const kind = p.kinds[p.kind[j]!]!, id = p.osmId[j]!;
+    if (!(kind === "fuel" ? byExit(cells, toView(g.model, p.x[j]!, p.y[j]!, 0)) : storeOpen(id, kind, false))) continue;
+    out.push(d.x[i]! + d.uy[i]! * GENERATOR_LIT.out, d.y[i]! - d.ux[i]! * GENERATOR_LIT.out, d.z[i]!);
+    inside.push(d.x[i]! - d.uy[i]! * GENERATOR_LIT.in, d.y[i]! + d.ux[i]! * GENERATOR_LIT.in, d.z[i]!);
+  }
+  const lights = { out: new Float32Array(out), in: new Float32Array(inside) };
+  generatorLit.set(g, { lights, cells: cells.length });
+  return lights;
+}
+/** Each cell's generator lights, and how many cells were loaded then (more: a freeway exit may have come in). */
+const generatorLit = new WeakMap<CellGpu, { lights: { out: Float32Array; in: Float32Array }; cells: number }>();
+
+/** Priority buildings' glows (hospitals, police, fire), PRIORITY_BRIGHT times a building's: every window on, the lot floodlit. */
+function priorityLit(glows: Float32Array): Float32Array {
+  for (let i = 0; i < glows.length; i += GLOW_STRIDE) glows[i + 6]! *= PRIORITY_BRIGHT;
+  return glows;
+}
+
+/** Whether a gas station (its OSM id; where, view frame) has a generator, by byExit: kept by station, while the cells loaded stay as many. */
+function stationPowered(osmId: number, at: readonly number[], cells: readonly CellGpu[]): boolean {
+  const kept = powered.get(osmId);
+  if (kept && kept.cells === cells.length) return kept.on;
+  const on = byExit(cells, at);
+  powered.set(osmId, { on, cells: cells.length });
+  return on;
+}
+const powered = new Map<number, { on: boolean; cells: number }>();
+
+/**
+ * Whether a point (view frame) is on an evacuation route, in the loaded cells: by a freeway exit (a motorway_link within
+ * EXIT_REACH), or on a US highway (a trunk road within HIGHWAY_REACH: OSM's class for them, there being no route
+ * numbers in our roads).
+ */
+function byExit(cells: readonly CellGpu[], at: readonly number[]): boolean {
+  for (const g of cells) {
+    const r = g.roads, m = g.model;
+    for (let e = 0; r && e < r.edges.count; e++) {
+      const c = r.edges.class[e]!, reach = c === MOTORWAY_LINK ? EXIT_REACH : c === TRUNK ? HIGHWAY_REACH : 0;
+      if (!reach) continue;
+      for (let q = r.edges.pointStart[e]!; q < r.edges.pointStart[e + 1]!; q++) {
+        const [x, y] = toView(m, r.points[2 * q]!, r.points[2 * q + 1]!, 0);
+        if (Math.hypot(x - at[0]!, y - at[1]!) < reach) return true;
+      }
+    }
+  }
+  return false;
+}
+const MOTORWAY_LINK = ROAD_CLASSES.indexOf("motorway_link"), TRUNK = ROAD_CLASSES.indexOf("trunk");
 
 /** The road node in the loaded cells nearest `at` (view frame), at least `beyond` m from it. */
 function nearestRoad(cells: readonly CellGpu[], at: readonly number[], beyond: number): [number, number] | undefined {

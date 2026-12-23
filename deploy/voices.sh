@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts the voices on S3, once (and again when the model or ONNX Runtime changes): Kokoro-82M (Apache-2.0, the ONNX
-# export at a pinned revision: its config, tokenizer and 8-bit model), the voices speech.ts picks from, and ONNX
+# export at a pinned revision: its config, tokenizer, 8-bit model (wasm) and full one (WebGPU)), the voices speech.ts picks from, and ONNX
 # Runtime Web's wasm (the version @huggingface/transformers bundles, from node_modules), into
 # s3://koldenworld-data-2/world/kokoro/<MODEL>/. The browser loads them from /world/kokoro/ (CloudFront straight from
 # the bucket; cellgen locally) and runs the model itself (voice.ts). Files are kept in data/kokoro/ between runs.
@@ -24,7 +24,7 @@ DIR=data/kokoro/$MODEL
 S3=s3://koldenworld-data-2/world/kokoro/$MODEL
 
 mkdir -p "$DIR/onnx" "$DIR/voices" "$DIR/ort"
-for f in config.json tokenizer.json tokenizer_config.json onnx/model_quantized.onnx $(printf 'voices/%s.bin ' $VOICES); do
+for f in config.json tokenizer.json tokenizer_config.json onnx/model_quantized.onnx onnx/model.onnx $(printf 'voices/%s.bin ' $VOICES); do
   [ -s "$DIR/$f" ] || curl -sfL -o "$DIR/$f" "$REPO/$f"
 done
 cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{mjs,wasm,jsep.mjs,jsep.wasm} "$DIR/ort/"
